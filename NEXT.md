@@ -59,7 +59,7 @@ long's figures back. Check after the deploy:
 
 - New trade, Short: the form asks for the asset and its quantity, "Settled in" for
   the coin, and the interest hint is in the asset.
-- The cards run Borrowed, Sold, Bought back, Repaid; the bell is on Sold.
+- The cards run Borrowed, Sold, Rebought, Repaid; the bell is on Sold.
 - A Telegram alert on a short fires on a fall, and `/holding` lists it as owed.
 
 ## 3.0.0 (28 Nov): Long or short on a trade, year tabs on Trades

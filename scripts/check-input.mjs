@@ -453,7 +453,7 @@ check('a short address keeps the 0x, four characters and the last four', () => {
 check('a short\'s loan and repayment are quantities of its asset, to its places', () => {
   const t = { side: 'short', asset: 'eth', borrow_amount: 10, sell_amount: 34500 };
   assert.equal(labelOf('borrow_amount', t), 'ETH borrowed');
-  assert.equal(labelOf('buy_eth', t), 'ETH bought back');
+  assert.equal(labelOf('buy_eth', t), 'ETH rebought');
   // 0.004 is a long's 0.00 USDC, but 0.0040 ETH on a short.
   assert.equal(validateField('borrow_amount', '0.004', t), null);
   assert.equal(validateField('borrow_amount', '0.00001', t), 'ETH borrowed must be at least 0.0001.');
@@ -474,7 +474,7 @@ check('a short sells no more than it borrowed, at a price its asset could trade 
 
 check('a short\'s dates run borrow, sale, buy-back, repayment', () => {
   const t = { side: 'short', borrow_date: '2026-09-01', sell_date: '2026-09-02', buy_date: '2026-09-10' };
-  assert.equal(validateField('buy_date', '2026-09-01', t), 'Buy-back date cannot be before the sale.');
+  assert.equal(validateField('buy_date', '2026-09-01', t), 'Rebought date cannot be before the sale.');
   assert.equal(validateField('sell_date', '2026-09-11', t), 'Sale date cannot be after the buy-back.');
   assert.equal(validateField('repay_date', '2026-09-09', t), 'Repayment date cannot be before the buy-back.');
 });

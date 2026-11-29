@@ -586,14 +586,14 @@ was sold, `coverCost`), then the interest at the buy-back's price (`interestPaid
 the rest of the buy-back), then fees. Its loan has no dollar size until the sale
 (`borrowUsd` is the asset at the sale's price; `unsizedShort` counts the unsold
 ones apart from missing rates, the page's "not sold" chip). Status is OPEN, HOLDING
-from the sale (the position is open), SOLD once bought back (its pill reads BOUGHT
-BACK, `statusLabel`), CLOSED once repaid. Its estimate is the sale (at today's rate)
+from the sale (the position is open), SOLD once bought back (its pill reads
+REBOUGHT, `statusLabel`), CLOSED once repaid. Its estimate is the sale (at today's rate)
 less buying back what is owed now (`owed`) at the price, less fees (`shortMarkedUsd`).
 
 `stageOrder(t)` is the cards' order (`stagesOf` on the page): Borrowed, Sold, Bought
 back, Repaid for a short, whose asset is picked on Borrowed (`shortLoanFields`: asset,
 quantity, APR, redrawn live by `applySide`); its Sold form asks the quantity, the
-amount received, then the coin, and Bought back the quantity, then the amount spent. The alert bell and the Alert row sit on the card that
+coin (Settled in), then the amount received, and Rebought the quantity, then the amount spent. The alert bell and the Alert row sit on the card that
 opened the position (`openingStage`); a goal below the price fires on a fall
 (`directionFor` needs nothing new). `HOLDING` in alerts.js and `/holding`'s query ask
 the short's own test (sold, not bought back, not repaid); `/holding` lists a short's

@@ -610,7 +610,7 @@ const FILTER_TIPS = {
   open:
     'Only the borrowed amount: the loan is out, but no leveraged position is open. ' +
     'Before the first swap, or after the second and not yet repaid.',
-  holding: 'A leveraged position is open: a long bought and not yet sold, or a short sold and not yet bought back.',
+  holding: 'A leveraged position is open: a long bought and not yet sold, or a short sold and not yet rebought.',
 };
 
 /** A list of chip keys as state.filter holds it: known status chips only, once
@@ -2079,8 +2079,8 @@ function buyFields(t, saved = t) {
   if (isShort(t)) {
     const date = t.buy_date || todayISO();
     return `<div class="grid">
-    ${field({ name: 'buy_date', label: 'Buy-back date', tip: `Day you bought the ${ticker} back.`, type: 'date', value: date, autofocus: true })}
-    ${field({ name: 'buy_eth', label: `${ticker} bought back`, tip: `${ticker} received: what the repayment needs, the loan and its interest.`, type: 'number', value: t.buy_eth ?? suggestedRepayOn(t, date), suffix: ticker, placeholder })}
+    ${field({ name: 'buy_date', label: 'Rebought date', tip: `Day you bought the ${ticker} back.`, type: 'date', value: date, autofocus: true })}
+    ${field({ name: 'buy_eth', label: `${ticker} rebought`, tip: `${ticker} received: what the repayment needs, the loan and its interest.`, type: 'number', value: t.buy_eth ?? suggestedRepayOn(t, date), suffix: ticker, placeholder })}
     ${field({ name: 'buy_amount', label: 'Amount spent', tip: `Stablecoins spent buying the ${ticker} back.`, type: 'number', value: t.buy_amount ?? '', suffix: unitOf(t) })}
     ${gasField(t, 'buy_gas_usd', SWAP_FEE, `What the swap back into ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
   </div>`;
@@ -2108,8 +2108,8 @@ function sellFields(t) {
     return `<div class="grid">
     ${field({ name: 'sell_date', label: 'Sale date', tip: `Day you sold the borrowed ${ticker}.`, type: 'date', value: t.sell_date || t.borrow_date || todayISO(), autofocus: true })}
     ${field({ name: 'sell_eth', label: `${ticker} sold`, tip: `${ticker} swapped to stablecoins: the loan, or part of it.`, type: 'number', value: t.sell_eth ?? t.borrow_amount ?? '', suffix: ticker })}
+    ${field({ name: 'borrow_currency', label: 'Settled in', tip: `The stablecoin received for the ${ticker}, a dollar one (USDC, USDT, DAI, GHO) or a euro one (EURC). The buy-back is paid in it too.`, value: unitOf(t), options: CURRENCIES })}
     ${field({ name: 'sell_amount', label: 'Amount received', tip: 'Stablecoins received from the sale.', type: 'number', value: t.sell_amount ?? '', suffix: unitOf(t) })}
-    ${field({ name: 'borrow_currency', label: 'Received in', tip: `The stablecoin received for the ${ticker}, a dollar one (USDC, USDT, DAI, GHO) or a euro one (EURC). The buy-back is paid in it too.`, value: unitOf(t), options: CURRENCIES })}
     ${gasField(t, 'sell_gas_usd', SWAP_FEE, `What the swap out of ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
   </div>`;
   }
@@ -2446,7 +2446,7 @@ const STAGES = [
 const stagesOf = (t) =>
   stageOrder(t).map((key) => {
     const s = STAGES.find((x) => x.key === key);
-    return isShort(t) && key === 'buy' ? { ...s, name: 'Bought back' } : s;
+    return isShort(t) && key === 'buy' ? { ...s, name: 'Rebought' } : s;
   });
 
 /** A stage's name on this trade's card. */
@@ -2666,7 +2666,7 @@ function shortSummary(stage, t, d, { row, row2, gasRow, c }) {
       return (
         row('Date', fmtDate(t.buy_date)) +
         row2('Spent', money(t.buy_amount, c), fxNote(d.buyUsd, d.fx.buy)) +
-        row('Bought back', assetAmount(t.buy_eth, t), '', 'stage__row--gap') +
+        row('Rebought', assetAmount(t.buy_eth, t), '', 'stage__row--gap') +
         priceRow(d.buyPriceUsd) +
         // What buying back the quantity sold cost: Received on the Sold card
         // less this is the Gross gain under it.
@@ -3051,7 +3051,7 @@ const rowQty = (t) => (isShort(t) ? t.borrow_amount : t.buy_eth);
  * A status as its pill reads it. A short bought back and not repaid is SOLD to
  * `derive`, the second swap done, and says what it did.
  */
-const statusLabel = (d) => (d.side === 'short' && d.status === STATUS.SOLD ? 'BOUGHT BACK' : d.status);
+const statusLabel = (d) => (d.side === 'short' && d.status === STATUS.SOLD ? 'REBOUGHT' : d.status);
 
 function tradeRow(t, index, total, { readOnly = false } = {}) {
   const d = t.derived || derive(t);

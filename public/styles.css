@@ -2894,10 +2894,26 @@ th[aria-sort="ascending"] .th-sort__caret {
   gap: 10px;
 }
 
+/* As tall as its Edit or + Add button on every card: a card with no button
+   (Repaid before its turn) had a 20px heading beside 32px ones, and its title
+   and "Not yet." sat 6 and 12px higher than the cards next to it. */
 .stage__head {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  min-height: 32px;
+  /* A longer ticker (cbBTC, WBTC) still outgrows the line at 249px: then +
+     Add takes a line of its own rather than running out of the card. */
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+/* Edit and + Add, a little narrower than a small button elsewhere: a short's
+   Rebought card carries its name, the asset badge and + Add on one line, and
+   at four cards across (249px) + Add ran 10px into the card's padding. */
+.stage__head > .btn--sm:not(.alert-bell) {
+  padding-left: 7px;
+  padding-right: 7px;
 }
 
 .stage__name {
