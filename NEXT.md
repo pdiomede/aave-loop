@@ -46,11 +46,12 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 `/home/paolo/backup/aaveloop` holds one `myaave-...db` from 03:00 every night, 11 to
 24 Nov, fourteen in all as `--keep 14` asks.
 
-## Unreleased: real shorts
+## 3.0.1 (29 Nov): Real shorts, chip tips, stage cards four across
 
-Not released yet (3.0.1 went out on 29 Nov; the next bump is on a later day, a
-**major**, 4.0.0: a short's `borrow_amount` and `repay_amount` now hold quantities of
-its asset). No migration and no new setting: pull and restart. **Never run an
+Not deployed yet. Real shorts went into 3.0.1 the day it was cut (one release a
+day, no second bump), so the footer reads v3.0.1 with them in; a short's
+`borrow_amount` and `repay_amount` now hold quantities of its asset. No migration
+and no new setting: pull and restart. **Never run an
 older version on a database holding a real short, and never restore a newer backup
 onto an older install:** an older copy reads a short as a long, so its 10 ETH loan
 is 10 USDC, its alert is judged as a long's, and a save from its page writes the
