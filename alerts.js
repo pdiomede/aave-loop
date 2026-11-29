@@ -38,6 +38,9 @@ import {
   todayISO,
   intervalMs,
   marketOf,
+  assetOf,
+  qtyAsPrinted,
+  shortProceedsUsd,
   ASSETS,
   ASSET_META,
 } from './lib/calc.js';
@@ -108,12 +111,21 @@ const selectLog = () => prepare('SELECT * FROM alerts ORDER BY id DESC');
 // with no full sale - which the API refuses now, but older rows can carry -
 // was listed by /holding, its alert never closed, and the sweep fired it with
 // interest counted to today on a loan repaid months before.
-export const HOLDING = `
-      t.buy_date IS NOT NULL
-      AND t.buy_amount IS NOT NULL
-      AND t.buy_eth IS NOT NULL
-      AND (t.sell_date IS NULL OR t.sell_amount IS NULL OR t.sell_eth IS NULL)
-      AND (t.repay_date IS NULL OR t.repay_amount IS NULL OR t.repay_amount <= 0)`;
+//
+// A short's position runs the other way (`deriveShort`): open from its sale
+// until its buy-back, so it is HOLDING while sold and not bought back. Any
+// buy-back closes its alert, as any sale closes a long's. Wrapped in brackets,
+// as it is spliced into other conditions.
+export const HOLDING = `(
+      (t.repay_date IS NULL OR t.repay_amount IS NULL OR t.repay_amount <= 0)
+      AND (
+        (COALESCE(t.side, 'long') <> 'short'
+          AND t.buy_date IS NOT NULL AND t.buy_amount IS NOT NULL AND t.buy_eth IS NOT NULL
+          AND (t.sell_date IS NULL OR t.sell_amount IS NULL OR t.sell_eth IS NULL))
+        OR (t.side = 'short'
+          AND t.sell_date IS NOT NULL AND t.sell_amount IS NOT NULL AND t.sell_eth IS NOT NULL
+          AND (t.buy_date IS NULL OR t.buy_amount IS NULL OR t.buy_eth IS NULL))
+      ))`;
 
 // The trade's asset rides along, so the sweep judges each goal against its
 // own market.
@@ -255,7 +267,9 @@ export const directionFor = (goal, reference) =>
 /** What a goal is judged against: the live price, or failing that what was paid. */
 function referenceFor(trade, price) {
   if (Number.isFinite(price)) return price;
-  const basis = derive(trade).buyPriceUsd;
+  // A short's position was opened at its sale's price.
+  const d = derive(trade);
+  const basis = d.side === 'short' ? d.sellPriceUsd : d.buyPriceUsd;
   return Number.isFinite(basis) ? basis : null;
 }
 
@@ -387,6 +401,8 @@ export function alertMessage(trade, alert, price, fxNow = {}, { when = 'now' } =
   const at =
     n2(price) === n2(alert.goal_price) ? '' : when === 'then' ? ` at $${n2(price)}` : ` - now $${n2(price)}`;
 
+  if (d.side === 'short') return shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at });
+
   const lines = [
     // "Reached" either way. "Fell to" read as bad news on a goal set below
     // the price, which is often the one somebody is waiting to buy at.
@@ -451,6 +467,47 @@ export function alertMessage(trade, alert, price, fxNow = {}, { when = 'now' } =
 
   if (value.length) lines.push('', ...value);
 
+  return lines.join('\n');
+}
+
+/**
+ * `alertMessage` for an open short: what its sale brought in, what is owed,
+ * what buying that back costs at the price, and the gain, whose lines add up -
+ * the sale's dollars (at today's rate for a coin that is not a dollar, said
+ * so) less the buy-back less the fees (`estimatedGainUsd`).
+ */
+function shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at }) {
+  const c = trade.borrow_currency;
+  const lines = [
+    `${market} reached your $${n2(alert.goal_price)} goal${at}`,
+    '',
+    `Trade #${trade.id}: short, borrowed ${qty(trade.borrow_amount, trade)} on ${fmtDate(trade.borrow_date)}`,
+    `Sold: ${qty(trade.sell_eth, trade)}`,
+    `Received: ${n2(trade.sell_amount)} ${c}${d.isUsdPegged || typeof d.sellUsd !== 'number' ? '' : ` ($${n2(d.sellUsd)})`}`,
+  ];
+  if (typeof d.sellPriceUsd === 'number') lines.push(`Sale price: $${n2(d.sellPriceUsd)}`);
+
+  const value = [];
+  const then = when === 'then' ? 'then' : 'now';
+  if (Number.isFinite(d.owed)) {
+    const interest = d.owed - qtyAsPrinted(trade.borrow_amount, assetOf(trade));
+    value.push(`Owed ${then}: ${qty(d.owed, trade)} (${qty(interest, trade)} interest)`);
+  }
+  const cost = Number.isFinite(d.owed) && Number.isFinite(price) ? asPrinted(d.owed * price) : null;
+  if (cost !== null) value.push(`Buy back ${then}: $${n2(cost)}`);
+
+  const gain = estimatedGainUsd(trade, d, price, fxNow);
+  if (gain !== null && cost !== null) {
+    const fees = Number.isFinite(d.feesUsd) ? ` and $${n2(d.feesUsd)} fees` : '';
+    const rate = estimateRate(trade, d, fxNow);
+    const marked = rate !== null && !d.isUsdPegged;
+    const proceeds = shortProceedsUsd(trade, d, rate);
+    const note = marked ? ` (${c} at ${rate.toFixed(4)} today: $${n2(proceeds)} received)` : '';
+    const pct = estimatedGainPct(trade, d, price, fxNow);
+    if (pct !== null) value.push(`Gain (%): ${signedPct2(pct)}`);
+    value.push(`Gain ($): ${signedUsd(gain)} after $${n2(cost)} to buy back${fees}${note}`);
+  }
+  if (value.length) lines.push('', ...value);
   return lines.join('\n');
 }
 

@@ -27,6 +27,7 @@ import {
   isUsdPegged,
   PLATFORMS,
   SIDES,
+  isShort,
   ASSETS,
   ASSET_META,
   MARKETS,
@@ -347,7 +348,7 @@ function toDate(value, field, label) {
  */
 const GRAPHEMES = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-function normalise(body, { requireBorrow, asset = null }) {
+function normalise(body, { requireBorrow, asset = null, side = null }) {
   const out = {};
   const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
 
@@ -360,8 +361,14 @@ function normalise(body, { requireBorrow, asset = null }) {
     out[key] = isBlank(body[key]) ? null : toDate(body[key], key, label);
   };
 
+  // A short borrows its asset and repays it, so its loan and repayment are
+  // quantities, read as a purchase's is (`buy_eth`): not to the cent, where
+  // 0.0062 ETH of interest is 0.01. The side this request sets, else the
+  // trade's own (`side`, read by the caller).
+  const sideNow = has('side') && typeof body.side === 'string' ? body.side.trim().toLowerCase() : side;
+  const short = sideNow === 'short';
   dateField('borrow_date', 'Borrow date');
-  numericField('borrow_amount', 'Borrow amount', { money: true });
+  numericField('borrow_amount', 'Borrow amount', { money: !short });
   // A promotional or incentivised borrow really can sit at 0%.
   numericField('borrow_apr', 'Borrow APR', { allowZero: true });
   // Gas can genuinely be nothing - a sponsored or batched transaction - so 0
@@ -429,14 +436,19 @@ function normalise(body, { requireBorrow, asset = null }) {
   // refused above for printing 0.00.
   const assetKey = out.asset ?? (ASSETS.includes(asset) ? asset : ASSETS[0]);
   const dp = ASSET_META[assetKey].dp;
-  for (const [key, verb] of [['buy_eth', 'purchased'], ['sell_eth', 'sold']]) {
+  const qtyKeys = [['buy_eth', 'purchased'], ['sell_eth', 'sold']];
+  if (short) qtyKeys.push(['borrow_amount', 'borrowed']);
+  for (const [key, verb] of qtyKeys) {
     if (typeof out[key] === 'number' && qtyAsPrinted(out[key], assetKey) === 0) {
       throw new BadRequest(`${ticker} ${verb} must be at least ${(10 ** -dp).toFixed(dp)}.`, key);
     }
   }
 
   dateField('repay_date', 'Repayment date');
-  numericField('repay_amount', 'Repaid amount', { money: true });
+  numericField('repay_amount', 'Repaid amount', { money: !short });
+  if (short && typeof out.repay_amount === 'number' && qtyAsPrinted(out.repay_amount, assetKey) === 0) {
+    throw new BadRequest(`${ticker} repaid must be at least ${(10 ** -dp).toFixed(dp)}.`, 'repay_amount');
+  }
   numericField('repay_gas_usd', 'Repayment gas fee', { allowZero: true });
 
   if (has('notes')) {
@@ -483,6 +495,7 @@ function normalise(body, { requireBorrow, asset = null }) {
 
 /** A stage cannot be dated before the loan that funded it. */
 function checkChronology(row) {
+  if (isShort(row)) return checkShortChronology(row);
   const ticker = assetMeta(row).ticker;
   const order = [
     ['buy_date', 'The purchase'],
@@ -554,6 +567,74 @@ function checkChronology(row) {
         'repay_amount',
       );
     }
+  }
+}
+
+/**
+ * `checkChronology` for a short, whose stages run borrow, sale, buy-back,
+ * repayment: each dated on or after the one before, each recorded only after
+ * it, and its loan and repayment quantities of the asset. A sale of more than
+ * was borrowed sells what was never there; a repayment under the loan made
+ * the interest negative and counted it as profit, as on a long.
+ */
+function checkShortChronology(row) {
+  const asset = assetOf(row);
+  const { ticker, dp } = ASSET_META[asset];
+  const steps = [
+    ['sell_date', 'The sale', 'borrow_date', 'the borrow'],
+    ['buy_date', 'The buy-back', 'sell_date', 'the sale'],
+    ['repay_date', 'The repayment', 'buy_date', 'the buy-back'],
+  ];
+  for (const [key, label, prev, prevLabel] of steps) {
+    if (row[key] && parseDate(row[key]) < parseDate(row.borrow_date)) {
+      throw new BadRequest(`${label} cannot be dated before the borrow.`, key);
+    }
+    if (row[key] && row[prev] && parseDate(row[key]) < parseDate(row[prev])) {
+      throw new BadRequest(`${label} cannot be dated before ${prevLabel}.`, key);
+    }
+  }
+  const st = stages(row);
+  if ((row.buy_date != null || st.bought) && !st.sold) {
+    throw new BadRequest(`Record the ${ticker} sale before the buy-back.`, row.buy_date != null ? 'buy_date' : 'sell_amount');
+  }
+  if ((row.repay_date != null || st.repaid) && !st.bought) {
+    throw new BadRequest(`Record the ${ticker} buy-back before the repayment.`, 'repay_date');
+  }
+  const q = (v) => qtyAsPrinted(v, asset);
+  const shown = (v) => q(v).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  if (row.sell_eth != null && row.borrow_amount != null && q(row.sell_eth) > q(row.borrow_amount)) {
+    throw new BadRequest(`That is more than the ${shown(row.borrow_amount)} ${ticker} borrowed.`, 'sell_eth');
+  }
+  if (row.repay_amount != null && row.borrow_amount != null) {
+    if (q(row.repay_amount) < q(row.borrow_amount)) {
+      throw new BadRequest(`A repayment cannot be less than the ${shown(row.borrow_amount)} ${ticker} borrowed.`, 'repay_amount');
+    }
+    if (row.repay_amount > row.borrow_amount * 2) {
+      throw new BadRequest(
+        `That is a long way above the ${shown(row.borrow_amount)} ${ticker} borrowed. Check the figure.`,
+        'repay_amount',
+      );
+    }
+  }
+}
+
+/**
+ * A trade's side decides what its loan is - the coin on a long, the asset on a
+ * short - so it can change only while nothing but the loan is recorded, and
+ * then with the loan's amount sent again in the new unit: 4,000 USDC kept as a
+ * short read as 4,000 ETH.
+ */
+function checkSideChange(patch, current) {
+  if (!('side' in patch) || (patch.side ?? null) === (current.side ?? null)) return;
+  // A side recorded for the first time on a trade from before it was asked
+  // for, as Long, changes nothing: it was worked out as a long already.
+  if (current.side == null && patch.side !== 'short') return;
+  const st = stages(current);
+  if (st.bought || st.sold || st.repaid) {
+    throw new BadRequest('Long or short cannot change once a swap is recorded.', 'side');
+  }
+  if (!('borrow_amount' in patch)) {
+    throw new BadRequest('Enter the borrow amount again for the new side.', 'borrow_amount');
   }
 }
 
@@ -702,7 +783,8 @@ app.patch('/api/trades/:id', async (req, res, next) => {
     // rather than after waiting behind someone else's rate lookup.
     // The trade's asset only names the fields in an error ("cbBTC purchased
     // must be a number"); the checks below run on the row as read in the lock.
-    const patch = normalise(req.body || {}, { requireBorrow: false, asset: selectOne.get(id)?.asset });
+    const stored = selectOne.get(id);
+    const patch = normalise(req.body || {}, { requireBorrow: false, asset: stored?.asset, side: stored?.side });
 
     const row = await withTradeLock(id, async () => {
       // The lock only orders writers in this process. The other copy of the
@@ -725,6 +807,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
         const changed = changedSince(req.body?.base, patch, current);
         if (changed) throw new Conflict(conflictMessage(changed, current), changed, current);
 
+        checkSideChange(patch, current);
         const merged = { ...current, ...patch };
         checkChronology(merged);
         checkSwapFee(patch, merged);

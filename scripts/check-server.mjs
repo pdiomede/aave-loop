@@ -408,10 +408,59 @@ await check('a new trade must say whether it was opened long or short, by id in 
   const cleared = await api('PATCH', `/api/trades/${upper.data.id}`, { side: '' });
   assert.equal(cleared.status, 400);
   assert.equal(cleared.data.field, 'side');
-  const moved = await api('PATCH', `/api/trades/${upper.data.id}`, { side: 'long' });
+  // A side changes what the loan is in, so the amount comes with it.
+  const bare = await api('PATCH', `/api/trades/${upper.data.id}`, { side: 'long' });
+  assert.equal(bare.status, 400);
+  assert.equal(bare.data.field, 'borrow_amount');
+  const moved = await api('PATCH', `/api/trades/${upper.data.id}`, { side: 'long', borrow_amount: '30000' });
   assert.equal(moved.status, 200);
   assert.equal(moved.data.side, 'long');
   await api('DELETE', `/api/trades/${upper.data.id}`);
+});
+
+await check('a short borrows its asset, sells it, buys it back and repays it, in that order', async () => {
+  // 10 ETH borrowed at 2%, sold for 34,500 USDC.
+  const tiny = await api('POST', '/api/trades', borrow({ side: 'short', asset: 'eth', borrow_amount: '0.00001', borrow_apr: '2' }));
+  assert.equal(tiny.status, 400);
+  assert.equal(tiny.data.field, 'borrow_amount');
+  const made = await api('POST', '/api/trades', borrow({ side: 'short', asset: 'eth', borrow_amount: '10', borrow_apr: '2' }));
+  assert.equal(made.status, 201);
+  const id = made.data.id;
+  assert.equal(made.data.derived.status, 'OPEN');
+  assert.equal(made.data.derived.borrowUsd, null, 'no dollar size until the sale');
+  const early = await api('PATCH', `/api/trades/${id}`, { ...buy, buy_eth: '10.0164' });
+  assert.equal(early.status, 400);
+  assert.equal(early.data.error, 'Record the ETH sale before the buy-back.');
+  const over = await api('PATCH', `/api/trades/${id}`, { sell_date: '2026-09-01', sell_amount: '34500', sell_eth: '10.5', sell_gas_usd: '5' });
+  assert.equal(over.status, 400);
+  assert.equal(over.data.field, 'sell_eth');
+  const sold = await api('PATCH', `/api/trades/${id}`, { sell_date: '2026-09-01', sell_amount: '34500', sell_eth: '10', sell_gas_usd: '5' });
+  assert.equal(sold.status, 200);
+  assert.equal(sold.data.derived.status, 'HOLDING');
+  assert.equal(sold.data.derived.borrowUsd, 34500);
+  const flip = await api('PATCH', `/api/trades/${id}`, { side: 'long', borrow_amount: '30000' });
+  assert.equal(flip.status, 400);
+  assert.equal(flip.data.field, 'side');
+  const back = await api('PATCH', `/api/trades/${id}`, { buy_date: '2026-10-01', buy_amount: '30000', buy_eth: '10.0164', buy_gas_usd: '4' });
+  assert.equal(back.status, 200);
+  assert.equal(back.data.derived.status, 'SOLD');
+  const short = await api('PATCH', `/api/trades/${id}`, { repay_date: '2026-10-01', repay_amount: '9.9' });
+  assert.equal(short.status, 400);
+  assert.equal(short.data.field, 'repay_amount');
+  const repaid = await api('PATCH', `/api/trades/${id}`, { repay_date: '2026-10-01', repay_amount: '10.0164', repay_gas_usd: '0' });
+  assert.equal(repaid.status, 200);
+  assert.equal(repaid.data.repay_amount, 10.0164, 'a quantity, not rounded to the cent');
+  // 34,500 less 30,000 less $9 of fees.
+  assert.equal(repaid.data.derived.netGainUsd, 4491);
+  await api('DELETE', `/api/trades/${id}`);
+});
+
+await check('a short with nothing sold yet can turn long, its amount sent again', async () => {
+  const made = (await api('POST', '/api/trades', borrow({ side: 'short', asset: 'sol', borrow_amount: '50' }))).data;
+  const r = await api('PATCH', `/api/trades/${made.id}`, { side: 'long', borrow_amount: '7500' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.derived.borrowUsd, 7500);
+  await api('DELETE', `/api/trades/${made.id}`);
 });
 
 await check('/api/year-end answers only a year that is over, nulls offline whatever is fixed, and the year-end rate', async () => {
@@ -2186,6 +2235,35 @@ await check('a refusal of the message itself is final', async () => {
   assert.equal(mock.sent.length, 0);
 });
 
+await check('a short\'s alert fires on a fall, its lines adding up, and closes on the buy-back', async () => {
+  prepare(`UPDATE alerts SET status = 'closed' WHERE status = 'armed'`).run();
+  // 4 ETH borrowed and sold today for 10,000 USDC ($2,500 each), $1 + $3 of fees.
+  const now = new Date().toISOString();
+  const id = prepare(`
+    INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, borrow_gas_usd, side, asset,
+                        sell_date, sell_amount, sell_eth, sell_gas_usd, created_at, updated_at)
+    VALUES (@d, 4, 'USDC', 2, 1, 'short', 'eth', @d, 10000, 4, 3, @now, @now)
+  `).run({ d: today, now }).lastInsertRowid;
+  const trade = prepare('SELECT * FROM trades WHERE id = ?').get(id);
+  const alert = saveAlert(trade, 2400, 2450); // below the price: waits for a fall
+  assert.equal(alert.direction, 'below');
+  mock.sent.length = 0;
+  await priceAt(2390);
+  await runAlertSweep();
+  assert.equal(getAlertById(alert.id).status, 'fired');
+  assert.equal(mock.sent.length, 1);
+  // Owed 4.0000 ETH today (no interest yet): 9,560.00 to buy back at 2,390,
+  // so 10,000.00 less 9,560.00 less $4.00 of fees is +$436.00.
+  assert.match(mock.sent[0], /Trade #\d+: short, borrowed 4\.0000 ETH/);
+  assert.match(mock.sent[0], /\nBuy back now: \$9,560\.00\n/);
+  assert.match(mock.sent[0], /Gain \(\$\): \+\$436\.00 after \$9,560\.00 to buy back and \$4\.00 fees/);
+  // Armed again, then the buy-back ends it.
+  const again = saveAlert(prepare('SELECT * FROM trades WHERE id = ?').get(id), 2300, 2390);
+  prepare(`UPDATE trades SET buy_date = @d, buy_amount = 9200, buy_eth = 4, buy_gas_usd = 3 WHERE id = @id`).run({ d: today, id });
+  await runAlertSweep();
+  assert.equal(getAlertById(again.id).status, 'closed');
+});
+
 await check('an alert waiting on its send closes when the trade sells', async () => {
   const trade = holding();
   const alert = saveAlert(trade, 2550, 2600);
@@ -2408,6 +2486,18 @@ await check('/holding values each asset at its own market and totals them apart'
   // No BTC price: the cbBTC row is left out for that, not for a rate.
   assert.match(holdingText(rows, { ETH: 3000 }, {}), /Unrealised \+\$1,998\.00 after interest and fees \(1 without a BTC price is not counted\)/);
   assert.match(holdingText([row(2, 'cbbtc', 0.1)], { ETH: 3000 }, {}), /No BTC price right now, so the gain is not known\./);
+});
+
+await check('/holding lists an open short by what it owes, never added to what is held', async () => {
+  const long = { id: 1, asset: 'eth', platform: 'aave', borrow_currency: 'USDC', borrow_amount: 10000,
+    borrow_apr: 4, borrow_date: today, buy_date: today, buy_amount: 10000, buy_eth: 4, buy_gas_usd: 2 };
+  const short = { id: 2, side: 'short', asset: 'eth', platform: 'aave', borrow_currency: 'USDC', borrow_amount: 3,
+    borrow_apr: 2, borrow_date: today, sell_date: today, sell_amount: 9600, sell_eth: 3, sell_gas_usd: 2 };
+  const text = holdingText([long, short], { ETH: 3000 }, {});
+  assert.match(text, /^<b>Holding 2 trades<\/b>\n4\.0000 ETH · \$12,000\.00 at \$3,000\.00\nShort 3\.0000 ETH · \$9,000\.00 to buy back at \$3,000\.00\n/);
+  // +$1,998.00 on the long, 9,600 less 9,000 less $2 on the short.
+  assert.match(text, /\nUnrealised \+\$2,596\.00 after interest and fees\n/);
+  assert.match(text, /#2  Aave  -3\.0000 ETH  sold \$3,200\.00/);
 });
 
 await check('/holding gives a line per platform, adding up to its Unrealised', async () => {

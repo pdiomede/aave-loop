@@ -450,5 +450,34 @@ check('a short address keeps the 0x, four characters and the last four', () => {
   assert.equal(shortAddress('0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'), '0x5aAe…eAed');
 });
 
+check('a short\'s loan and repayment are quantities of its asset, to its places', () => {
+  const t = { side: 'short', asset: 'eth', borrow_amount: 10, sell_amount: 34500 };
+  assert.equal(labelOf('borrow_amount', t), 'ETH borrowed');
+  assert.equal(labelOf('buy_eth', t), 'ETH bought back');
+  // 0.004 is a long's 0.00 USDC, but 0.0040 ETH on a short.
+  assert.equal(validateField('borrow_amount', '0.004', t), null);
+  assert.equal(validateField('borrow_amount', '0.00001', t), 'ETH borrowed must be at least 0.0001.');
+  assert.equal(validateField('borrow_amount', '0.004', {}), 'Amount borrowed must be at least 0.01.');
+  assert.equal(validateField('repay_amount', '9.9999', t), 'A repayment cannot be less than the 10.0000 ETH borrowed.');
+  assert.equal(validateField('repay_amount', '10.0164', t), null);
+  assert.equal(validateField('repay_amount', '21', t), 'That is a long way above the 10.0000 ETH borrowed.');
+});
+
+check('a short sells no more than it borrowed, at a price its asset could trade at', () => {
+  const t = { side: 'short', asset: 'eth', borrow_amount: 10, sell_amount: 34500 };
+  assert.equal(validateField('sell_eth', '10', t), null);
+  assert.equal(validateField('sell_eth', '10.5', t), 'That is more than the 10.0000 ETH borrowed.');
+  // 34,500 for 0.5 ETH is $69,000 an ETH.
+  assert.match(validateField('sell_eth', '0.5', t), /^That is 69,000 DAI per ETH/);
+  assert.equal(validateField('borrow_amount', '9', { ...t, sell_eth: 10 }), 'You already sold 10.0000 ETH.');
+});
+
+check('a short\'s dates run borrow, sale, buy-back, repayment', () => {
+  const t = { side: 'short', borrow_date: '2026-09-01', sell_date: '2026-09-02', buy_date: '2026-09-10' };
+  assert.equal(validateField('buy_date', '2026-09-01', t), 'Buy-back date cannot be before the sale.');
+  assert.equal(validateField('sell_date', '2026-09-11', t), 'Sale date cannot be after the buy-back.');
+  assert.equal(validateField('repay_date', '2026-09-09', t), 'Repayment date cannot be before the buy-back.');
+});
+
 if (process.exitCode) console.error(`\n${passed} passed, some failed.`);
 else console.log(`ok - ${passed} input checks`);

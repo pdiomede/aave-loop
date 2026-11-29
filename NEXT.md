@@ -46,6 +46,21 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 `/home/paolo/backup/aaveloop` holds one `myaave-...db` from 03:00 every night, 11 to
 24 Nov, fourteen in all as `--keep 14` asks.
 
+## Unreleased: real shorts
+
+Not released yet (3.0.1 went out on 29 Nov; the next bump is on a later day, a
+**major**, 4.0.0: a short's `borrow_amount` and `repay_amount` now hold quantities of
+its asset). No migration and no new setting: pull and restart. **Never run an
+older version on a database holding a real short, and never restore a newer backup
+onto an older install:** an older copy reads a short as a long, so its 10 ETH loan
+is 10 USDC, its alert is judged as a long's, and a save from its page writes the
+long's figures back. Check after the deploy:
+
+- New trade, Short: the form asks for the asset and its quantity, "Settled in" for
+  the coin, and the interest hint is in the asset.
+- The cards run Borrowed, Sold, Bought back, Repaid; the bell is on Sold.
+- A Telegram alert on a short fires on a fall, and `/holding` lists it as owed.
+
 ## 3.0.0 (28 Nov): Long or short on a trade, year tabs on Trades
 
 Deployed on 28 Nov at 11:24 for Long/Short: every existing trade marked Long
@@ -378,6 +393,10 @@ help - what this bot can do
   - **Cost:** two Etherscan calls per hash the first time (about 3 minutes for 200
     stages on the free plan), then from the cache until a restart. Solana the same
     way, through Helius.
+- **Onchain search and audit for a short's loan and repayment.** They move the
+  asset (WETH or native ETH, cbBTC, WBTC, wSOL or native SOL), not the coin, so the
+  search answers "not searched for yet" (`shortLoanLeg` in etherscan.js). Match the
+  asset's token by contract and its quantity, as the swaps' asset legs are read.
 - **The wallet everywhere (done 26 Nov).** Stats has By wallet, the CSV the wallet's
   name, address and chain, and `/holding` a wallet column and a line per wallet.
 

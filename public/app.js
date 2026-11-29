@@ -37,6 +37,11 @@ import {
   estimateRate,
   hasEstimate,
   estimateNeedsPrice,
+  isShort,
+  stageOrder,
+  qtyAsPrinted,
+  unsizedShort,
+  STATUS,
 } from '/lib/calc.js';
 import { tradesCsv, csvFileName } from '/lib/csv.js';
 import { statementPdf, statementFileName, closedTrades } from '/lib/statement.js';
@@ -441,6 +446,12 @@ const warnChip = (label, tip) =>
     tip,
   )}</span></span>`;
 
+// Beside a dollar total that leaves out a short not sold yet (`unsizedShort`):
+// its loan is a quantity of its asset, with no dollar size until the sale.
+// Not "no rate", which would send the reader to fetch rates that cannot help.
+const NOT_SOLD = warnChip('not sold', 'A short not sold yet is left out: its loan is in its asset, and has a size in dollars once sold.');
+const notSold = (n) => (n ? ` ${NOT_SOLD}` : '');
+
 /**
  * What stands between an open position and a sound estimate on the price side:
  * no price for its market at all, or only one the server calls stale (older
@@ -598,8 +609,8 @@ const FILTER_TIPS = {
   closed: 'Sold and repaid: the result is final.',
   open:
     'Only the borrowed amount: the loan is out, but no leveraged position is open. ' +
-    'Nothing bought yet, or already sold and not yet repaid.',
-  holding: 'A leveraged position is open: the asset is bought and not yet sold.',
+    'Before the first swap, or after the second and not yet repaid.',
+  holding: 'A leveraged position is open: a long bought and not yet sold, or a short sold and not yet bought back.',
 };
 
 /** A list of chip keys as state.filter holds it: known status chips only, once
@@ -1794,6 +1805,8 @@ function field({
     control = coinSelect({ id, name, value, options, req, kind: 'wallet' });
   } else if (options && name === 'side') {
     control = coinSelect({ id, name, value, options, req, kind: 'side' });
+  } else if (options && name === 'asset') {
+    control = coinSelect({ id, name, value, options, req, kind: 'asset' });
   } else if (options && name === 'wallet_network') {
     control = coinSelect({ id, name, value, options, req, kind: 'network' });
   } else if (options) {
@@ -1999,11 +2012,46 @@ function borrowFields(t = {}, { platform = false } = {}) {
       : ''
   }
     ${field({ name: 'borrow_date', label: 'Borrow date', tip: 'Day the loan was opened.', type: 'date', value: t.borrow_date || todayISO(), autofocus: true })}
-    ${field({ name: 'borrow_currency', label: 'Currency', tip: 'The stablecoin you borrowed.', value: unitOf(t), options: CURRENCIES })}
+    ${isShort(t) ? shortLoanFields(t) : `${field({ name: 'borrow_currency', label: 'Currency', tip: 'The stablecoin you borrowed.', value: unitOf(t), options: CURRENCIES })}
     ${field({ name: 'borrow_amount', label: 'Amount borrowed', tip: 'Stablecoins borrowed.', type: 'number', value: t.borrow_amount ?? '', suffix: unitOf(t), placeholder: '25000' })}
-    ${field({ name: 'borrow_apr', label: 'Borrow APR', tip: 'Borrow rate on the day, as a percent.', type: 'number', value: t.borrow_apr ?? '', suffix: '%', placeholder: '4.27' })}
+    ${field({ name: 'borrow_apr', label: 'Borrow APR', tip: 'Borrow rate on the day, as a percent.', type: 'number', value: t.borrow_apr ?? '', suffix: '%', placeholder: '4.27' })}`}
     ${gasField(t, 'borrow_gas_usd', 'Gas fee', 'Gas paid to borrow, in USD. Optional.')}
   </div>`;
+}
+
+/**
+ * A short's loan: the asset borrowed, picked here since it is what the loan is
+ * in, its quantity in that asset, the asset's borrow rate, and the stablecoin
+ * its sale is settled in (`deriveShort`).
+ */
+function shortLoanFields(t) {
+  const { ticker, placeholder } = ASSET_META[assetOf(t)];
+  return `${field({ name: 'asset', label: 'Asset borrowed', tip: `What was borrowed, to sell: ${ASSET_WORDS}.`, value: assetOf(t), options: ASSETS })}
+    ${field({ name: 'borrow_amount', label: `${ticker} borrowed`, tip: `${ticker} borrowed, to sell for a stablecoin.`, type: 'number', value: t.borrow_amount ?? '', suffix: ticker, placeholder })}
+    ${field({ name: 'borrow_currency', label: 'Settled in', tip: `The stablecoin the ${ticker} is sold for, and bought back with.`, value: unitOf(t), options: CURRENCIES })}
+    ${field({ name: 'borrow_apr', label: 'Borrow APR', tip: `Borrow rate on the ${ticker} on the day, as a percent.`, type: 'number', value: t.borrow_apr ?? '', suffix: '%', placeholder: '2.10' })}`;
+}
+
+/**
+ * Redraw a borrow form's fields for the side, or a short's asset, picked: a
+ * short's loan is a quantity of its asset, with the asset picked beside it,
+ * where a long's is the coin. Everything typed is kept, as `applyAsset` keeps
+ * it, and the amount is judged again in its new unit - 4,000 typed as USDC and
+ * left there is 4,000 ETH once Short is picked.
+ */
+function applySide(form, trade = {}) {
+  const grid = form.querySelector('.grid');
+  const editor = form.dataset.stageForm === 'borrow';
+  if (!grid || !(editor || form.id === 'borrow-form')) return;
+  const back = keepingFocus(form);
+  grid.outerHTML = borrowFields({ ...trade, ...payloadOf(form) }, { platform: editor });
+  syncGasFields(form);
+  back();
+  const amount = form.elements.borrow_amount?.value ?? '';
+  if (amount.trim() !== '') {
+    const error = validateField('borrow_amount', amount, formContext(form, trade, 'borrow_amount'));
+    if (error) showFormError(form, error, 'borrow_amount', { focus: false });
+  }
 }
 
 /**
@@ -2027,6 +2075,17 @@ const assetBadge = (t) =>
 // picked one while the form is open (`applyAsset`), the saved one otherwise.
 function buyFields(t, saved = t) {
   const { ticker, placeholder } = ASSET_META[assetOf(t)];
+  // A short buys its asset back: what the repayment needs, the loan and its
+  // interest to the day, is where the quantity starts.
+  if (isShort(t)) {
+    const date = t.buy_date || todayISO();
+    return `<div class="grid">
+    ${field({ name: 'buy_date', label: 'Buy-back date', tip: `Day you bought the ${ticker} back.`, type: 'date', value: date, autofocus: true })}
+    ${field({ name: 'buy_amount', label: 'Amount spent', tip: `Stablecoins spent buying the ${ticker} back.`, type: 'number', value: t.buy_amount ?? '', suffix: unitOf(t) })}
+    ${field({ name: 'buy_eth', label: `${ticker} bought back`, tip: `${ticker} received: what the repayment needs, the loan and its interest.`, type: 'number', value: t.buy_eth ?? suggestedRepayOn(t, date), suffix: ticker, placeholder })}
+    ${gasField(t, 'buy_gas_usd', SWAP_FEE, `What the swap back into ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
+  </div>`;
+  }
   // A sold trade picked over to another asset: its sale's quantity is of the
   // old one, and the server re-reads both for the new (`checkUnitPrice`). Its
   // field joins the form, so both change in one save. Without it the Bought
@@ -2045,6 +2104,15 @@ function buyFields(t, saved = t) {
 
 function sellFields(t) {
   const { ticker } = ASSET_META[assetOf(t)];
+  // A short's sale is its first swap: the asset borrowed, sold the day it was.
+  if (isShort(t)) {
+    return `<div class="grid">
+    ${field({ name: 'sell_date', label: 'Sale date', tip: `Day you sold the borrowed ${ticker}.`, type: 'date', value: t.sell_date || t.borrow_date || todayISO(), autofocus: true })}
+    ${field({ name: 'sell_amount', label: 'Amount received', tip: 'Stablecoins received from the sale.', type: 'number', value: t.sell_amount ?? '', suffix: unitOf(t) })}
+    ${field({ name: 'sell_eth', label: `${ticker} sold`, tip: `${ticker} swapped to stablecoins: the loan, or part of it.`, type: 'number', value: t.sell_eth ?? t.borrow_amount ?? '', suffix: ticker })}
+    ${gasField(t, 'sell_gas_usd', SWAP_FEE, `What the swap out of ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
+  </div>`;
+  }
   return `<div class="grid">
     ${field({ name: 'sell_date', label: 'Sale date', tip: `Day you swapped the ${ticker} back.`, type: 'date', value: t.sell_date || todayISO(), autofocus: true })}
     ${field({ name: 'sell_amount', label: 'Amount received', tip: 'Stablecoins received from the sale.', type: 'number', value: t.sell_amount ?? '', suffix: unitOf(t) })}
@@ -2088,22 +2156,26 @@ function applyAsset(form, trade) {
 
 function suggestedRepayOn(t, dateISO) {
   const interest = accruedInterest(t.borrow_amount, t.borrow_apr, daysBetween(t.borrow_date, dateISO));
-  return isNum(interest) ? Math.round((t.borrow_amount + interest) * 100) / 100 : '';
+  if (!isNum(interest)) return '';
+  // A short repays its asset, to the asset's places.
+  return isShort(t) ? qtyAsPrinted(t.borrow_amount + interest, assetOf(t)) : Math.round((t.borrow_amount + interest) * 100) / 100;
 }
 
 function repayFields(t) {
-  // Loans are almost always repaid the day the ETH is sold, so start there.
-  const date = t.repay_date || t.sell_date || todayISO();
+  // Loans are almost always repaid the day the ETH is sold, so start there:
+  // a short's the day it is bought back.
+  const short = isShort(t);
+  const date = t.repay_date || (short ? t.buy_date : t.sell_date) || todayISO();
   const amount = t.repay_amount ?? suggestedRepayOn(t, date);
   return `<div class="grid">
     ${field({ name: 'repay_date', label: 'Repayment date', tip: 'Day the loan was repaid.', type: 'date', value: date, autofocus: true })}
     ${field({
       name: 'repay_amount',
-      label: 'Amount repaid',
-      tip: 'Principal plus interest paid back.',
+      label: short ? `${tickerOf(t)} repaid` : 'Amount repaid',
+      tip: short ? `The ${tickerOf(t)} paid back: the loan and its interest.` : 'Principal plus interest paid back.',
       type: 'number',
       value: amount,
-      suffix: unitOf(t),
+      suffix: short ? tickerOf(t) : unitOf(t),
       // Stays in step with the date until the user types their own figure.
       auto: t.repay_amount == null,
     })}
@@ -2173,10 +2245,13 @@ function refreshHints(form, trade, stage) {
   // interest-per-day hint never appeared at all.
   const c = unitOf(merged);
 
+  const short = isShort(merged);
   if (stage === 'borrow') {
     const days = daysBetween(merged.borrow_date, todayISO());
-    set('borrow_apr', isNum(merged.borrow_amount) && isNum(merged.borrow_apr)
-      ? `About <strong>${money((merged.borrow_amount * merged.borrow_apr) / 100 / 365, c)}</strong> of interest per day`
+    // A short's interest runs in its asset.
+    const perDay = isNum(merged.borrow_amount) && isNum(merged.borrow_apr) ? (merged.borrow_amount * merged.borrow_apr) / 100 / 365 : null;
+    set('borrow_apr', perDay !== null
+      ? `About <strong>${short ? assetAmount(perDay, merged) : money(perDay, c)}</strong> of interest per day`
       : '');
     set('borrow_date', isNum(days) && days > 0 ? `${days} day${days === 1 ? '' : 's'} ago` : '');
   }
@@ -2189,13 +2264,30 @@ function refreshHints(form, trade, stage) {
     isNum(usdValue) ? `<strong>${usd(usdValue)}</strong>` : `<strong>${money(nativeValue, c)}</strong>`;
   const asSaved = isUsdPegged(c) ? '' : ' <span class="muted">(converted on save)</span>';
 
-  if (stage === 'buy') {
+  // A short sells first and buys back second: its sale's hint is the price,
+  // its buy-back's the price and the gross gain, as a long's sale is.
+  if (short && stage === 'sell') {
+    set('sell_amount', isNum(d.sellPrice)
+      ? `${tickerOf(merged)} price ${previewPrice(d.sellPriceUsd, d.sellPrice)}${isNum(d.sellPriceUsd) ? '' : asSaved}`
+      : '');
+  }
+  if (short && stage === 'buy') {
+    const grossInCoin = !isUsdPegged(c) && isNum(d.grossGain) && !isNum(d.grossGainUsd);
+    const gross = !isUsdPegged(c) && isNum(d.grossGainUsd) ? signedUsd(d.grossGainUsd) : signedMoney(d.grossGain, c);
+    set('buy_amount', isNum(d.buyPrice)
+      ? `${tickerOf(merged)} price ${previewPrice(d.buyPriceUsd, d.buyPrice)}${isNum(d.grossGain) ? `<br>Gross ${gross}` : ''}${
+          isNum(d.buyPriceUsd) && !grossInCoin ? '' : asSaved
+        }`
+      : '');
+  }
+
+  if (stage === 'buy' && !short) {
     set('buy_eth', isNum(d.buyPrice)
       ? `${tickerOf(merged)} price ${previewPrice(d.buyPriceUsd, d.buyPrice)}${isNum(d.buyPriceUsd) ? '' : asSaved}`
       : '');
   }
 
-  if (stage === 'sell') {
+  if (stage === 'sell' && !short) {
     // The gross gain the way the Sold card prints it: dollars first for a coin
     // that is not one, once both rates are there. In the coin it previewed
     // "ETH price $2,083.03, gross +306.00 EURC" while the card under the form
@@ -2272,7 +2364,7 @@ function refreshHints(form, trade, stage) {
           : realized
             ? 'Net gain <span class="muted">worked out in dollars on save</span>'
           : isNum(after.suggestedRepay)
-            ? `Suggested ${money(after.suggestedRepay, c)} from the APR`
+            ? `Suggested ${short ? assetAmount(after.suggestedRepay, merged) : money(after.suggestedRepay, c)} from the APR`
             : '');
   }
 }
@@ -2284,6 +2376,17 @@ function refreshHints(form, trade, stage) {
  * passed down, the same way the stage cards already read `state.editing`.
  */
 const alertFor = (id) => state.alerts?.[id] ?? null;
+
+/**
+ * Whether the trade's position is open, from the stage flags the cards have: a
+ * long bought and not sold, a short sold and not bought back. The bell and the
+ * Alert row show only then, on the card that opened it (Bought, or a short's
+ * Sold), as `derive` calls it HOLDING.
+ */
+const positionOpen = (d) => (d.side === 'short' ? d.stages.sold && !d.stages.bought : d.stages.bought && !d.stages.sold);
+
+/** The card a trade's position opens on: Bought, or a short's Sold. */
+const openingStage = (t) => (isShort(t) ? 'sell' : 'buy');
 
 /**
  * The summary row the Bought card grows once an alert is set.
@@ -2298,7 +2401,7 @@ function alertRow(row, t, d) {
   // a card still naming the goal was the one thing on screen presenting a
   // suspended alert as a live one. The bell is gone by then, so there was not
   // even a way to clear it from here.
-  if (!d.stages.bought || d.stages.sold) return '';
+  if (!positionOpen(d)) return '';
   const a = alertFor(t.id);
   // The goal is a price of the market, which for cbBTC is BTC, so it says so.
   return a ? row('Alert', `${a.market ?? 'ETH'} ${usd(a.goalPrice)} goal`) : '';
@@ -2318,7 +2421,7 @@ const BELL_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" st
  * trade HOLDING, written from the stage flags the card already has.
  */
 function alertBell(t, d) {
-  if (!d.stages.bought || d.stages.sold) return '';
+  if (!positionOpen(d)) return '';
   const a = alertFor(t.id);
   // The goal's own market, which the alert carries: the trade's could have
   // changed since it was set.
@@ -2338,6 +2441,16 @@ const STAGES = [
   { key: 'sell', name: 'Sold', done: (s) => s.sold, fields: sellFields },
   { key: 'repay', name: 'Repaid', done: (s) => s.repaid, fields: repayFields },
 ];
+
+/** A trade's stage cards in the order they happen (`stageOrder`), a short's buy-back named so. */
+const stagesOf = (t) =>
+  stageOrder(t).map((key) => {
+    const s = STAGES.find((x) => x.key === key);
+    return isShort(t) && key === 'buy' ? { ...s, name: 'Bought back' } : s;
+  });
+
+/** A stage's name on this trade's card. */
+const stageName = (t, key) => stagesOf(t).find((s) => s.key === key)?.name ?? key;
 
 const NOT_RECORDED = '<span class="muted">not recorded</span>';
 
@@ -2413,6 +2526,8 @@ function stageSummary(stage, t, d) {
   // An optional Aave fee left blank is a leg that was not taken, not one that
   // went unrecorded, so it gets no row rather than a "not recorded" one.
   const optionalGasRow = (key, label) => (!d.gasless && isNum(t[key]) ? row(label, usd(t[key])) : '');
+
+  if (isShort(t)) return shortSummary(stage, t, d, { row, row2, gasRow, c });
 
   switch (stage) {
     case 'borrow':
@@ -2513,6 +2628,72 @@ function stageSummary(stage, t, d) {
   }
 }
 
+/**
+ * A short's cards: the loan in its asset, the sale, the buy-back with the
+ * gross gain - the sale less buying back what was sold - and the repayment
+ * with the interest in the asset and what it cost at the buy-back's price.
+ * Gross gain less that cost and the fees is the Net gain under it.
+ */
+function shortSummary(stage, t, d, { row, row2, gasRow, c }) {
+  const ticker = tickerOf(t);
+  const priceRow = (v) => row(`${ticker} price`, isNum(v) ? usd(v) : RATE_MISSING);
+  switch (stage) {
+    case 'borrow':
+      return (
+        row('Platform', PLATFORM_META[t.platform]
+          ? `<span class="platform-name">${platformMark(t.platform)}${esc(PLATFORM_META[t.platform].label)}</span>`
+          : '<span class="muted">-</span>') +
+        row('Open as', `<span class="platform-name">${sideArrow(t.side)}${esc(SIDE_META[t.side].label)}</span>`) +
+        row('Wallet', walletCell(t.wallet_id)) +
+        row('Date', fmtDate(t.borrow_date)) +
+        row('Amount', assetAmount(t.borrow_amount, t)) +
+        row('Settled in', `<span class="platform-name">${coin(c)}${esc(c)}</span>`) +
+        row('APR', pct(t.borrow_apr), '', 'stage__row--gap') +
+        row(d.stages.repaid ? 'Loan length' : 'Running for', isNum(d.days) ? `${d.days} day${d.days === 1 ? '' : 's'}` : '') +
+        (isNum(d.owed) ? row('Owed now', assetAmount(d.owed, t)) : '') +
+        gasRow('borrow')
+      );
+    case 'sell':
+      return (
+        row('Date', fmtDate(t.sell_date)) +
+        row2('Received', money(t.sell_amount, c), fxNote(d.sellUsd, d.fx.sell)) +
+        row('Sold', assetAmount(t.sell_eth, t), '', 'stage__row--gap') +
+        priceRow(d.sellPriceUsd) +
+        (d.unsoldQty > 0 ? row('Not sold', assetAmount(d.unsoldQty, t)) : '') +
+        alertRow(row, t, d) +
+        gasRow('sell', esc(SWAP_FEE))
+      );
+    case 'buy':
+      return (
+        row('Date', fmtDate(t.buy_date)) +
+        row2('Spent', money(t.buy_amount, c), fxNote(d.buyUsd, d.fx.buy)) +
+        row('Bought back', assetAmount(t.buy_eth, t), '', 'stage__row--gap') +
+        priceRow(d.buyPriceUsd) +
+        // What buying back the quantity sold cost: Received on the Sold card
+        // less this is the Gross gain under it.
+        row2(`Cost of ${ticker} sold`, money(d.coverCost, c), fxNote(d.coverCostUsd, d.fx.buy)) +
+        resultRow(row, row2, d, 'Gross gain', d.grossGain, d.grossGainUsd, c) +
+        gasRow('buy', esc(SWAP_FEE))
+      );
+    case 'repay': {
+      const interestQty = qtyAsPrinted(t.repay_amount, assetOf(t)) - qtyAsPrinted(t.borrow_amount, assetOf(t));
+      return (
+        row('Date', fmtDate(t.repay_date)) +
+        row('Repaid', assetAmount(t.repay_amount, t)) +
+        row('Interest', assetAmount(interestQty, t)) +
+        // The interest at the buy-back's price: the rest of what was spent.
+        row2('Interest cost', money(d.interestPaid, c), fxNote(d.interestPaidUsd, null), '', 'stage__row--gap') +
+        gasRow('repay', 'Gas fee', 'stage__row--gap') +
+        (d.gasless ? '' : row('Total fees paid', feesText(d))) +
+        resultRow(row, row2, d, 'Net gain', d.netGain, d.netGainUsd, c, 'stage__row--gap stage__row--rule stage__row--strong') +
+        row('Annualized', pct(d.pct), pctClass(d.pct), 'stage__row--strong')
+      );
+    }
+    default:
+      return '';
+  }
+}
+
 function stageCard(stage, t, d) {
   const done = stage.done(d.stages);
   const editing = state.editing && state.editing.id === t.id && state.editing.stage === stage.key;
@@ -2532,7 +2713,7 @@ function stageCard(stage, t, d) {
     body = `<p class="stage__empty">Not yet.</p>`;
   }
 
-  const canEdit = stage.key === 'borrow' || done || prerequisiteMet(stage.key, d.stages);
+  const canEdit = stage.key === 'borrow' || done || prerequisiteMet(stage.key, d.stages, isShort(t));
 
   return `<article class="stage ${done ? 'is-done' : ''}">
     <header class="stage__head">
@@ -2544,7 +2725,7 @@ function stageCard(stage, t, d) {
           ? ''
           : `<button class="btn btn--ghost btn--sm" type="button" data-edit-stage="${stage.key}" data-trade="${t.id}">${done ? 'Edit' : '+ Add'}</button>`
       }
-      ${stage.key === 'buy' && !editing ? alertBell(t, d) : ''}
+      ${stage.key === openingStage(t) && !editing ? alertBell(t, d) : ''}
     </header>
     ${body}
   </article>`;
@@ -2557,13 +2738,21 @@ function stageCard(stage, t, d) {
  * would state a choice nobody has made.
  */
 function stageAsset(key, t, d, editing, formId) {
+  // A short's asset is its loan's, picked on Borrowed: named on every swap card.
+  if (isShort(t)) return key === 'buy' || key === 'sell' ? assetBadge(t) : '';
   if (key === 'buy' && editing) return assetHeadPicker(t, formId);
   if ((key === 'buy' || key === 'sell') && d.stages.bought) return assetBadge(t);
   return '';
 }
 
-/** A stage only opens once the one before it is filled in. */
-function prerequisiteMet(key, s) {
+/** A stage only opens once the one before it is filled in: a short sells first. */
+function prerequisiteMet(key, s, short = false) {
+  if (short) {
+    if (key === 'sell') return s.borrowed;
+    if (key === 'buy') return s.sold;
+    if (key === 'repay') return s.bought;
+    return true;
+  }
   if (key === 'buy') return s.borrowed;
   if (key === 'sell') return s.bought;
   if (key === 'repay') return s.sold;
@@ -2620,7 +2809,7 @@ function gainCellHtml(t, d) {
  */
 function closeAlertsOnSale(id, { assetChanged = false } = {}) {
   const t = state.trades.find((x) => x.id === id);
-  if (!t || (isNum(derive(t).ethHeld) && !assetChanged)) return;
+  if (!t || (positionOpen(derive(t)) && !assetChanged)) return;
   if (!state.alerts[id]) return;
   delete state.alerts[id];
   if (state.alertLog) {
@@ -2856,6 +3045,15 @@ function underUsersHands() {
   return !!document.querySelector('main')?.contains(document.activeElement);
 }
 
+/** The quantity the Amount column shows: what a long bought, what a short borrowed. */
+const rowQty = (t) => (isShort(t) ? t.borrow_amount : t.buy_eth);
+
+/**
+ * A status as its pill reads it. A short bought back and not repaid is SOLD to
+ * `derive`, the second swap done, and says what it did.
+ */
+const statusLabel = (d) => (d.side === 'short' && d.status === STATUS.SOLD ? 'BOUGHT BACK' : d.status);
+
 function tradeRow(t, index, total, { readOnly = false } = {}) {
   const d = t.derived || derive(t);
   // A read-only row (the Wallets tab's Onchain Data) never opens the stage
@@ -2900,14 +3098,17 @@ function tradeRow(t, index, total, { readOnly = false } = {}) {
         ${readOnly && !simToggle ? '' : '<span class="caret"></span>'}
         ${sideMark(t)}${coin(t.borrow_currency)}
         <span class="row__stack">
-          <span>${isNum(d.borrowUsd) ? usd(d.borrowUsd) : RATE_MISSING}</span>
+          <span>${isNum(d.borrowUsd) ? usd(d.borrowUsd) : unsizedShort(d) ? '<span class="muted">-</span>' : RATE_MISSING}</span>
           ${
             // Only for a coin that is not a dollar. On a dollar stablecoin the
             // native amount and the line above it are the same number, and
-            // printing it twice is noise.
-            d.isUsdPegged
-              ? ''
-              : `<small class="row__native">${money(t.borrow_amount, t.borrow_currency)}</small>`
+            // printing it twice is noise. A short's loan is its asset, said
+            // always: its dollars are only known from the sale.
+            isShort(t)
+              ? `<small class="row__native">${assetAmount(t.borrow_amount, t)}</small>`
+              : d.isUsdPegged
+                ? ''
+                : `<small class="row__native">${money(t.borrow_amount, t.borrow_currency)}</small>`
           }
           <small>${dates}</small>
         </span>
@@ -2917,8 +3118,9 @@ function tradeRow(t, index, total, { readOnly = false } = {}) {
       // The logo says which asset; the ticker is there for a screen reader
       // and on hover, since 0.1000 cbBTC and 8.0773 ETH are not one scale.
       // Four places here (`tableQty`); the hover carries the asset's own.
-      isNum(t.buy_eth)
-        ? `<span class="asset-cell" title="${esc(assetAmount(t.buy_eth, t))}">${assetMark(t)}${tableQty(t.buy_eth, t)}<span class="sr-only"> ${esc(tickerOf(t))}</span></span>`
+      // A short's is what it borrowed, from the start.
+      isNum(rowQty(t))
+        ? `<span class="asset-cell" title="${esc(assetAmount(rowQty(t), t))}">${assetMark(t)}${tableQty(rowQty(t), t)}<span class="sr-only"> ${esc(tickerOf(t))}</span></span>`
         : '<span class="muted">-</span>'
     }</td>
     <td data-label="Buy price" class="num">${isNum(d.buyPriceUsd) ? usd(d.buyPriceUsd) : '<span class="muted">-</span>'}</td>
@@ -2926,13 +3128,13 @@ function tradeRow(t, index, total, { readOnly = false } = {}) {
     <td data-label="Days" class="num">${isNum(d.days) ? d.days : ''}</td>
     <td data-label="Net gain" class="num">${gainCell}</td>
     <td data-label="Annualized" class="num">${isNum(d.pct) ? `<span class="${pctClass(d.pct)}">${pct(d.pct)}</span>` : '<span class="muted">-</span>'}</td>
-    <td data-label="Status"><span class="pill pill--${d.status}">${d.status}</span></td>
+    <td data-label="Status"><span class="pill pill--${d.status}">${statusLabel(d)}</span></td>
   </tr>
   ${simOpen ? `<tr class="detail"><td colspan="8"><div class="stages stages--sim">${simStageCards(t, d)}</div></td></tr>` : ''}
   ${
     isOpen
       ? `<tr class="detail"><td colspan="8">
-          <div class="stages">${STAGES.map((s) => stageCard(s, t, d)).join('')}</div>
+          <div class="stages">${stagesOf(t).map((s) => stageCard(s, t, d)).join('')}</div>
           <div class="detail__foot">
             <span class="detail__note">${
               // The id first, and the position said in words. `#N` is the
@@ -2995,8 +3197,21 @@ function restoreDraft(draft) {
   // handler ever updated it. A currency changed in the form and then carried
   // across a re-render came back labelled with the old coin, beside a hint
   // already in the new one.
+  // A side or a short's asset picked but not saved: the loan's fields drawn
+  // again for it, with the values put back.
+  const resided =
+    form.dataset.stageForm === 'borrow' &&
+    ((draft.values.side ?? '') !== (trade?.side ?? '') ||
+      (draft.values.side === 'short' && draft.values.asset && draft.values.asset !== assetOf(trade ?? {})));
+  if (trade && resided) {
+    applySide(form, trade);
+    for (const [name, value] of Object.entries(draft.values)) {
+      const input = form.elements[name];
+      if (input && input.value !== value) input.value = value;
+    }
+  }
   const unit = form.querySelector('[data-field="borrow_amount"] .control__suffix');
-  if (unit && draft.values.borrow_currency) unit.textContent = draft.values.borrow_currency;
+  if (unit && draft.values.borrow_currency && draft.values.side !== 'short') unit.textContent = draft.values.borrow_currency;
   // And the pickers, whose buttons are drawn from the saved trade too - the
   // asset's among them, in the heading outside the form.
   const outside = form.id ? document.querySelectorAll(`[data-field-of="${form.id}"] [data-coin-select]`) : [];
@@ -3761,10 +3976,12 @@ function perfGrid(r, app = '') {
       perfTile(
         'Total borrowed',
         r.totalBorrowed > 0
-          ? `${usd(r.totalBorrowed)}${r.totalBorrowedMissingFx ? ` ${RATE_MISSING}` : ''}`
+          ? `${usd(r.totalBorrowed)}${r.totalBorrowedMissingFx ? ` ${RATE_MISSING}` : ''}${notSold(r.totalBorrowedUnsized)}`
           : r.totalBorrowedMissingFx
             ? RATE_MISSING
-            : '',
+            : r.totalBorrowedUnsized
+              ? NOT_SOLD
+              : '',
         '',
         tip(TIPS.totalBorrowed),
       )
@@ -4001,7 +4218,7 @@ function statTiles(s, { open = true, estimate = false, view } = {}) {
       // The chip, not a quietly short total: the count includes every open
       // trade while the dollars can only include the ones with a rate.
       value: s.openCount
-        ? `${s.openCount}${isNum(s.deployed) ? ` (${usd(s.deployed)})` : ''}${s.deployedMissingFx ? ` ${RATE_MISSING}` : ''}`
+        ? `${s.openCount}${isNum(s.deployed) ? ` (${usd(s.deployed)})` : ''}${s.deployedMissingFx ? ` ${RATE_MISSING}` : ''}${notSold(s.deployedUnsized)}`
         : '0',
       // The header's and Stats' overview, each redrawn on every quote and rate
       // (`renderHeroStats`, `refreshStatsOverview`): drawn once with the rest of
@@ -4632,16 +4849,20 @@ function simStageCards(t, d, only = null) {
   const platform = PLATFORM_META[t.platform]
     ? `<span class="platform-name">${platformMark(t.platform)}${esc(PLATFORM_META[t.platform].label)}</span>`
     : '<span class="muted">-</span>';
-  const cards = [
-    ['borrow', 'Borrowed', row('Platform', platform) + row('Date', fmtDate(t.borrow_date)) +
-      row2('Amount', money(t.borrow_amount, c), fxNote(d.borrowUsd, d.fx.borrow))],
-    ['buy', 'Bought', row('Date', fmtDate(t.buy_date)) +
-      row2('Spent', money(t.buy_amount, c), fxNote(d.buyUsd, d.fx.buy)) + row('Bought', assetAmount(t.buy_eth, t))],
-    ['sell', 'Sold', row('Date', fmtDate(t.sell_date)) + row('Sold', assetAmount(t.sell_eth, t)) +
+  // A short's loan and repayment are quantities of its asset, and its cards
+  // run in its own order (`stageOrder`).
+  const short = isShort(t);
+  const byKey = {
+    borrow: ['borrow', 'Borrowed', row('Platform', platform) + row('Date', fmtDate(t.borrow_date)) +
+      (short ? row('Amount', assetAmount(t.borrow_amount, t)) : row2('Amount', money(t.borrow_amount, c), fxNote(d.borrowUsd, d.fx.borrow)))],
+    buy: ['buy', stageName(t, 'buy'), row('Date', fmtDate(t.buy_date)) +
+      row2('Spent', money(t.buy_amount, c), fxNote(d.buyUsd, d.fx.buy)) + row(stageName(t, 'buy'), assetAmount(t.buy_eth, t))],
+    sell: ['sell', 'Sold', row('Date', fmtDate(t.sell_date)) + row('Sold', assetAmount(t.sell_eth, t)) +
       row2('Received', money(t.sell_amount, c), fxNote(d.sellUsd, d.fx.sell))],
-    ['repay', 'Repaid', row('Date', fmtDate(t.repay_date)) +
-      row2('Repaid', money(t.repay_amount, c), fxNote(d.repayUsd, d.fx.repay))],
-  ];
+    repay: ['repay', 'Repaid', row('Date', fmtDate(t.repay_date)) +
+      (short ? row('Repaid', assetAmount(t.repay_amount, t)) : row2('Repaid', money(t.repay_amount, c), fxNote(d.repayUsd, d.fx.repay)))],
+  };
+  const cards = stageOrder(t).map((key) => byKey[key]);
   const noWallet = t.wallet_id == null;
   return cards
     .filter(([stage]) => only === null || stage === only)
@@ -5227,7 +5448,7 @@ function simTotals(trades) {
   const parts = [
     `<span>Realized net gain ${realized}</span>`,
     `<span>Closed ${s.closedCount}</span>`,
-    `<span>Open ${s.openCount}${isNum(s.deployed) ? ` (${usd(s.deployed)})` : ''}${s.deployedMissingFx ? ` ${RATE_MISSING}` : ''}</span>`,
+    `<span>Open ${s.openCount}${isNum(s.deployed) ? ` (${usd(s.deployed)})` : ''}${s.deployedMissingFx ? ` ${RATE_MISSING}` : ''}${notSold(s.deployedUnsized)}</span>`,
   ];
   if (g?.rows.length) {
     // Marked as the header marks it: a position with no price, or an old one,
@@ -5777,7 +5998,7 @@ async function submitStage(form) {
     loadFxNow().catch(() => {});
     // The asset a purchase or sale was of is in the card's heading now, not
     // its name, so the toast says it: "Bought cbBTC saved."
-    const name = STAGES.find((s) => s.key === stage).name;
+    const name = stageName(updated, stage);
     toast(`${stage === 'buy' || stage === 'sell' ? `${name} ${tickerOf(updated)}` : name} saved.`);
   } catch (err) {
     // Changed elsewhere since the form was opened: the card behind it is
@@ -7191,7 +7412,8 @@ function wire() {
       return;
     }
 
-    if (input.name === 'borrow_currency') {
+    // A short's amount is in its asset, whatever coin it is settled in.
+    if (input.name === 'borrow_currency' && form.elements.side?.value !== 'short') {
       const unit = form.querySelector('[data-field="borrow_amount"] .control__suffix');
       if (unit) unit.textContent = input.value;
     }
@@ -7202,12 +7424,19 @@ function wire() {
     // the card's heading, outside its form, and `closest` on the input missed
     // it - the pick changed nothing on screen.
     const stageForm = form.closest('[data-stage-form]');
+    // Long or short, or a short's asset, picked: the loan's fields are redrawn
+    // in its unit.
+    const resides = input.name === 'side' || (input.name === 'asset' && form.elements.side?.value === 'short');
     if (!stageForm) {
-      if (form.id === 'borrow-form') refreshHints(form, {}, 'borrow');
+      if (form.id === 'borrow-form') {
+        if (resides) applySide(form, {});
+        refreshHints(form, {}, 'borrow');
+      }
       return;
     }
     if (input.name === 'repay_amount' && e.isTrusted) delete input.dataset.auto;
     const trade = state.trades.find((t) => t.id === Number(stageForm.dataset.trade));
+    if (resides && stageForm.dataset.stageForm === 'borrow') applySide(stageForm, trade);
     // Every label, unit and tip on the form follows the asset picked.
     if (input.name === 'asset') applyAsset(stageForm, trade);
     refreshHints(stageForm, trade, stageForm.dataset.stageForm);

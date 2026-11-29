@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **A short is worked out as one:** it borrows the asset (ETH, cbBTC, WBTC, SOL or PSOL), sells it for a stablecoin, buys it back and repays the asset, gaining when the price falls. Until now Short was only a label on a long. Its cards run Borrowed, Sold, Bought back, Repaid; its interest is in the asset; its alert fires on a fall; `/holding` lists what it owes. The CSV gains a `side` column, and a short's loan and repayment are written as quantities.
+- **Long or short can change only while nothing past the borrow is recorded,** with the amount entered again: it decides whether the loan is the coin or the asset.
+
 ## [3.0.1] - 2026-11-29
 
 ### Changed

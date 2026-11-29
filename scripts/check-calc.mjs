@@ -40,6 +40,9 @@ import {
   tradeYears,
   activeInYear,
   tradeAt,
+  shortNow,
+  unsizedShort,
+  isRealized,
 } from '../lib/calc.js';
 import { tradesCsv, csvFileName } from '../lib/csv.js';
 
@@ -887,11 +890,17 @@ check('Trades years: a gain counts once, in its closing year; a Dec->Jan loan is
 check('Stats: By Long/Short splits closed trades by side, Long, Short, unrecorded last, and adds up', () => {
   // Closed 1,000 loans at 0% on 1 ETH: two longs +50 and +30, a short -20,
   // one recorded nowhere +10 and one naming a side this ledger does not know,
-  // +5, counted as not recorded; plus a long still open, in no row.
+  // +5, counted as not recorded; plus a long still open, in no row. The short
+  // is a real one: 1 ETH borrowed, sold for 1,000, bought back for 1,020.
   const open = { id: 9, borrow_currency: 'USDC', borrow_date: '2026-09-01', borrow_amount: 2000, borrow_apr: 0, side: 'long' };
+  const short = {
+    id: 3, side: 'short', asset: 'eth', borrow_currency: 'USDC', borrow_date: '2026-03-01', borrow_amount: 1,
+    borrow_apr: 0, sell_date: '2026-03-01', sell_amount: 1000, sell_eth: 1, sell_gas_usd: 0,
+    buy_date: '2026-03-11', buy_amount: 1020, buy_eth: 1, buy_gas_usd: 0, repay_date: '2026-03-11', repay_amount: 1,
+  };
   const r = summaryReport([
     shut(4, '2026-03-11', 10),
-    shut(3, '2026-03-11', -20, { side: 'short' }),
+    short,
     open,
     shut(1, '2026-03-11', 50, { side: 'long' }),
     shut(2, '2026-03-21', 30, { side: 'long' }),
@@ -1088,6 +1097,151 @@ check('the CSV names the asset after the platform, and its quantity in full', ()
   assert.equal(at(row, 'sell_qty'), '0,01234567');
   // Nothing bought: the picker's ETH is not a fact about the trade.
   assert.equal(at(rows.find((r) => at(r, 'id') === '2'), 'asset'), '');
+});
+
+/* ------------------------------------------------------------------ shorts */
+
+// A short: 10 ETH borrowed at 2% on 1 September and sold at once for 34,500
+// USDC ($3 + $5 gas). 30 days of interest is 10 x 2% x 30/365 = 0.016438 ETH,
+// so 10.0164 is owed on 1 October, bought back for 30,000 ($4 gas) and repaid.
+const OWED = 10.0164;
+const shortOpen = (over = {}) => ({
+  id: 41,
+  side: 'short',
+  asset: 'eth',
+  borrow_date: '2026-09-01',
+  borrow_amount: 10,
+  borrow_currency: 'USDC',
+  borrow_apr: 2,
+  borrow_gas_usd: 3,
+  sell_date: '2026-09-01',
+  sell_amount: 34500,
+  sell_eth: 10,
+  sell_gas_usd: 5,
+  ...over,
+});
+const shortBack = (over = {}) =>
+  shortOpen({ buy_date: '2026-10-01', buy_amount: 30000, buy_eth: OWED, buy_gas_usd: 4, ...over });
+const shortClosed = (over = {}) =>
+  shortBack({ repay_date: '2026-10-01', repay_amount: OWED, repay_gas_usd: 0, ...over });
+
+check('short closed at a profit: the sale less the buy-back and the fees', () => {
+  const d = derive(shortClosed(), AS_OF);
+  assert.equal(d.status, 'CLOSED');
+  // Buying back the 10 sold, at 30,000 / 10.0164 an ETH.
+  const cover = c2((10 * 30000) / OWED);
+  near(d.coverCost, cover, 'cover');
+  near(d.grossGain, 34500 - cover, 'gross');
+  // The 0.0164 ETH of interest is the rest of the 30,000.
+  near(d.interestPaid, 30000 - cover, 'interest');
+  near(d.netGain, 34500 - 30000 - 12, 'net');
+  near(d.netGainUsd, 4488, 'net usd');
+  near(d.borrowUsd, 34500, 'loan size is the sale');
+  near(d.pct, (4488 / 34500) * (365 / 30) * 100, 'annualized');
+  assert.ok(isRealized(d) && d.fxComplete);
+});
+
+check('short closed at a loss when the asset rose', () => {
+  const d = derive(shortClosed({ buy_amount: 36000 }), AS_OF);
+  near(d.netGainUsd, 34500 - 36000 - 12, 'net usd');
+  near(d.grossGain + 0, 34500 - c2((10 * 36000) / OWED), 'gross');
+});
+
+check('short in EURC: each swap at its own rate, no borrow or repay rate needed', () => {
+  const t = shortClosed({ borrow_currency: 'EURC', sell_amount: 31000, sell_fx: 1.1, buy_amount: 28000, buy_fx: 1.05 });
+  const d = derive(t, AS_OF);
+  assert.ok(d.fxComplete, 'no rate missing for the loan');
+  const cover = c2((10 * 28000) / OWED);
+  const coverUsd = c2(cover * 1.05);
+  near(d.grossGainUsd, 34100 - coverUsd, 'gross usd');
+  near(d.interestPaidUsd, 29400 - coverUsd, 'interest usd');
+  near(d.netGainUsd, 34100 - 29400 - 12, 'net usd');
+  // Fees in the coin: the borrow's at the sale's rate, the repay's at the buy-back's.
+  near(d.netGain, 31000 - 28000 - (3 / 1.1 + 5 / 1.1 + 4 / 1.05), 'net native');
+  near(d.borrowNative, 31000, 'loan in the coin');
+});
+
+check('short bought back past the repayment: the change is not charged', () => {
+  // 10.02 bought for 30,012 where 10.0164 was repaid: 30,012 / 10.02 an ETH.
+  const t = shortClosed({ buy_amount: 30012, buy_eth: 10.02 });
+  const d = derive(t, AS_OF);
+  const price = 30012 / 10.02;
+  near(d.repaidCost, c2(price * OWED), 'repaid cost');
+  near(d.netGainUsd, 34500 - c2(price * OWED) - 12, 'net usd');
+});
+
+check('short with part of the loan unsold: it goes back in the repayment at no cost', () => {
+  // 9.5 of 10 sold at 3,450; 9.5164 bought back for 28,500, which with the
+  // 0.5 kept repays 10.0164.
+  const t = shortClosed({ sell_amount: 32775, sell_eth: 9.5, buy_amount: 28500, buy_eth: 9.5164 });
+  const d = derive(t, AS_OF);
+  near(d.netGainUsd, 32775 - 28500 - 12, 'net usd');
+  near(d.coverCost, c2((9.5 * 28500) / 9.5164), 'cover');
+  near(d.borrowUsd, 34500, 'loan at the sale price');
+});
+
+check('open short: the sale less buying back what is owed now, less the fees', () => {
+  const t = shortOpen();
+  const d = derive(t, AS_OF);
+  assert.equal(d.status, 'HOLDING');
+  assert.equal(d.owed, OWED);
+  near(est(t, 3000), 34500 - c2(OWED * 3000) - 8, 'estimate');
+  near(estimatedGainPct(t, d, 3000), ((34500 - c2(OWED * 3000) - 8) / 34500) * 100, 'pct of the sale');
+  assert.ok(estimateNeedsPrice(d));
+  assert.equal(est(t, null), null);
+  assert.equal(ethHeldNow(d), 0, 'a short holds none');
+  assert.equal(shortNow(d), OWED);
+});
+
+check('open short in EURC is marked at today\'s rate when known', () => {
+  const t = shortOpen({ borrow_currency: 'EURC', sell_amount: 31000, sell_fx: 1.1 });
+  near(est(t, 3000, { EURC: 1.2 }), 37200 - c2(OWED * 3000) - 8, 'today\'s rate');
+  near(est(t, 3000), 34100 - c2(OWED * 3000) - 8, 'the sale\'s own');
+});
+
+check('short bought back and not repaid: the projection, whatever the price does', () => {
+  const t = shortBack();
+  const d = derive(t, AS_OF);
+  assert.equal(d.status, 'SOLD');
+  const cover = c2((10 * 30000) / OWED);
+  const interest = c2((30000 / OWED) * ((10 * 0.02 * 30) / 365));
+  near(est(t, 9999), 34500 - cover - interest - 12, 'projection');
+  assert.ok(!estimateNeedsPrice(d));
+});
+
+check('short not sold yet: no estimate, and no dollar size rather than a missing rate', () => {
+  const t = { ...shortOpen(), sell_date: null, sell_amount: null, sell_eth: null, sell_gas_usd: null };
+  const d = derive(t, AS_OF);
+  assert.equal(d.status, 'OPEN');
+  assert.ok(!hasEstimate(d) && unsizedShort(d));
+  const s = summarize([t], AS_OF);
+  assert.equal(s.deployed, null);
+  assert.equal(s.deployedUnsized, 1);
+  assert.equal(s.deployedMissingFx, 0);
+});
+
+check('longs and shorts together still add up in Stats', () => {
+  const r = summaryReport([closed(), shortClosed()], AS_OF);
+  near(r.netGain, derive(closed(), AS_OF).netGainUsd + 4488, 'net gain');
+  near(r.bySide.reduce((a, b) => a + b.netGain, 0), r.netGain, 'by side');
+  near(r.byAsset.reduce((a, b) => a + b.netGain, 0), r.netGain, 'by asset');
+  near(r.byCurrency.reduce((a, b) => a + b.borrowed, 0), r.totalBorrowed, 'borrowed');
+  near(r.totalBorrowed, 30000 + 34500, 'the short\'s loan at its sale');
+});
+
+check('a short at a year\'s end keeps its sale and loses the later buy-back', () => {
+  const d = derive(tradeAt(shortClosed(), '2026-09-15'), '2026-09-15');
+  assert.equal(d.status, 'HOLDING');
+});
+
+check('the CSV writes a short\'s loan and repayment as quantities, and its side', () => {
+  const { rows, at } = csvRows([shortClosed()]);
+  assert.equal(at(rows[0], 'side'), 'short');
+  assert.equal(at(rows[0], 'asset'), 'eth');
+  assert.equal(at(rows[0], 'borrow_amount'), '10');
+  assert.equal(at(rows[0], 'repay_amount'), '10,0164');
+  assert.equal(at(rows[0], 'borrow_fx'), '');
+  assert.equal(at(rows[0], 'net_gain_usd'), '4488');
 });
 
 if (process.exitCode) console.error(`\n${passed} passed, some failed.`);

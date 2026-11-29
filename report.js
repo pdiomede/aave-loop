@@ -21,6 +21,7 @@ import {
   cents,
   asPrinted,
   ethHeldNow,
+  shortNow,
   PLATFORM_META,
   PLATFORMS,
   ASSETS,
@@ -146,12 +147,12 @@ export function priceText(quotes) {
  * and 2.2346, and summed raw they were headed 3.4691. Kept per asset, because
  * ETH and cbBTC added together are a figure in no coin.
  */
-function heldTotals(rows) {
+function heldTotals(rows, amountOf = ethHeldNow) {
   const sums = new Map();
   for (const t of rows) {
     const asset = assetOf(t);
     const { dp } = ASSET_META[asset];
-    const held = ethHeldNow(derive(t, derivedOn(t)));
+    const held = amountOf(derive(t, derivedOn(t)));
     // In units of the last printed place: ten-thousandths of an ETH,
     // hundred-millionths (satoshis) of a cbBTC.
     const printed = Math.round(Number(units(held, t).replace(/,/g, '')) * 10 ** dp);
@@ -195,12 +196,23 @@ const selectHolding = () =>
       FROM trades t
       LEFT JOIN alerts a ON a.trade_id = t.id AND a.status = 'armed'
       LEFT JOIN wallets w ON w.id = t.wallet_id
-     WHERE t.buy_date IS NOT NULL AND t.buy_amount IS NOT NULL AND t.buy_eth IS NOT NULL
+     WHERE ((COALESCE(t.side, 'long') <> 'short'
+              AND t.buy_date IS NOT NULL AND t.buy_amount IS NOT NULL AND t.buy_eth IS NOT NULL)
+            OR (t.side = 'short'
+              AND t.sell_date IS NOT NULL AND t.sell_amount IS NOT NULL AND t.sell_eth IS NOT NULL))
        AND (t.repay_date IS NULL OR t.repay_amount IS NULL OR t.repay_amount <= 0)
      ORDER BY t.borrow_date, t.id
   `);
 
-const heldRows = () => selectHolding().all().filter((t) => ethHeldNow(derive(t, derivedOn(t))) > 0);
+// An open short is here too, sold and not bought back (`shortNow`): what it
+// owes is a position as much as what a long holds, and /watch is for it too.
+const heldRows = () =>
+  selectHolding()
+    .all()
+    .filter((t) => {
+      const d = derive(t, derivedOn(t));
+      return ethHeldNow(d) > 0 || shortNow(d) > 0;
+    });
 
 /**
  * `prices` is keyed by `MARKETS`, in dollars, and each row is valued at its own
@@ -252,7 +264,9 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
 
   const cells = rows.map((t) => {
     const d = derive(t, derivedOn(t));
-    const held = ethHeldNow(d);
+    const short = d.side === 'short';
+    // A short's quantity is what it owes, signed so it is never read as held.
+    const held = short ? shortNow(d) : ethHeldNow(d);
 
     const price = priceOf(t);
     const g = price === null ? null : estimatedGainUsd(t, d, price, fxNow);
@@ -288,12 +302,14 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
       // share of the line, since a name is as long as its owner typed it.
       wallet: walletLabel(t),
       // To the asset's own decimals, its ticker in a column of its own.
-      qty: units(held, t),
+      qty: `${short ? '-' : ''}${units(held, t)}`,
       ticker: ASSET_META[assetOf(t)].ticker,
       // A trade whose exchange rate has not been fetched has no dollar price
       // per unit, and a dash is the honest answer rather than a euro figure
       // wearing a dollar sign.
-      paid: Number.isFinite(d.buyPriceUsd) ? usd(d.buyPriceUsd) : MISSING,
+      // A long's purchase price, a short's sale price, each named.
+      basis: short ? 'sold' : 'paid',
+      paid: Number.isFinite(short ? d.sellPriceUsd : d.buyPriceUsd) ? usd(short ? d.sellPriceUsd : d.buyPriceUsd) : MISSING,
       gain: g === null ? MISSING : signedUsd(g),
       days: `${Number.isFinite(d.elapsedDays) ? d.elapsedDays : 0}d`,
       bell: Number.isFinite(t.alert_goal) ? `\u{1F514} ${usd(t.alert_goal)}` : '',
@@ -322,7 +338,7 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
       // the same place rather than a word adrift.
       // On a ledger of ETH alone the ticker column is "ETH" every time, and
       // the line reads exactly as it did before cbBTC.
-      `${padRight(c.id, wId)}  ${padRight(c.platform, wPlatform)}  ${withWallet ? `${padRight(c.wallet, wWallet)}  ` : ''}${padLeft(c.qty, wQty)} ${padRight(c.ticker, wTicker)}  paid ${padLeft(c.paid, wPaid)}  ` +
+      `${padRight(c.id, wId)}  ${padRight(c.platform, wPlatform)}  ${withWallet ? `${padRight(c.wallet, wWallet)}  ` : ''}${padLeft(c.qty, wQty)} ${padRight(c.ticker, wTicker)}  ${c.basis} ${padLeft(c.paid, wPaid)}  ` +
       // The bell goes last on purpose: an emoji is one character but takes
       // about two cells, so any column after it would sit crooked.
       `${padLeft(c.gain, wGain)}  ${padLeft(c.days, wDays)}${c.bell ? `  ${c.bell}` : ''}`,
@@ -339,6 +355,13 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
     const worth = Number.isFinite(p) ? ` · ${escHtml(usd(h.total * p))} at ${escHtml(usd(p))}` : '';
     return `${escHtml(totalText(h))}${worth}`;
   });
+  // What the shorts owe, per asset and apart from what is held: the two are
+  // never added, a quantity owed is not one held.
+  for (const h of heldTotals(rows, shortNow)) {
+    const p = prices?.[h.market];
+    const cost = Number.isFinite(p) ? ` · ${escHtml(usd(h.total * p))} to buy back at ${escHtml(usd(p))}` : '';
+    totals.push(`Short ${escHtml(totalText(h))}${cost}`);
+  }
   const title = `<b>Holding ${rows.length} trade${rows.length === 1 ? '' : 's'}</b>`;
   const head = totals.length === 1 ? [`${title} · ${totals[0]}`] : [title, ...totals];
   // A price the service could not refresh is the cached one, possibly hours
@@ -402,7 +425,10 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
     return keys.map((k) => {
       const { rows: mine, gain: g, known } = groups.get(k);
       const n = mine.length;
-      const held = heldTotals(mine).map(totalText).join(' · ');
+      const held = [
+        ...heldTotals(mine).map(totalText),
+        ...heldTotals(mine, shortNow).map((h) => `short ${totalText(h)}`),
+      ].join(' · ');
       const short = n - known;
       const fig = known === 0 ? '' : ` · ${signedUsd(g / 100)}${short ? ` (${short} not counted)` : ''}`;
       return escHtml(`${labelOf(k, mine)}: ${n} trade${n === 1 ? '' : 's'}${held ? ` · ${held}` : ''}${fig}`);
@@ -510,7 +536,7 @@ export function summaryText(s, held = []) {
       s.openCount
         ? `${s.openCount}${Number.isFinite(s.deployed) ? ` (${usd(s.deployed)})` : ''}${
             s.deployedMissingFx ? ' (some without a rate)' : ''
-          }`
+          }${s.deployedUnsized ? ' (a short not sold yet left out)' : ''}`
         : '0',
     ],
     // ETH and cbBTC held now, a line each, totalled as /holding totals them.

@@ -562,6 +562,7 @@ export async function findStageTx(t, stage, wallet, claimed = new Set(), own = {
   // A chain read from its node needs no Etherscan key; Solana needs its own.
   const node = nodeFor(network);
   const { key, reason } = solana ? { key: null, reason: solanaNode().reason } : etherscanKey();
+  if (shortLoanLeg(t, stage)) return { found: false, reason: SHORT_LOAN_REASON, kind: 'unsupported' };
   if (solana ? !solanaNode().url : !key && !node) return { found: false, reason, kind: 'setup' };
   // Not searchable, as an uncovered chain is not: tagged so, Get onchain data
   // counts it as not searched rather than as searched and not found.
@@ -672,6 +673,16 @@ export async function txTransfers(network, hash, address = null) {
 }
 
 /**
+ * A short's loan and repayment move its asset, not the coin, and are not
+ * searched for or audited yet: the rules here match the coin's transfers. Said
+ * as not searchable, as a coin with no contract is, so Get onchain data counts
+ * them as not searched rather than as searched and not found. Its sale and
+ * buy-back move the coin as a long's swaps do, and are found as theirs are.
+ */
+const shortLoanLeg = (t, stage) => t.side === 'short' && (stage === 'borrow' || stage === 'repay');
+const SHORT_LOAN_REASON = "A short's loan and repayment move its asset, which is not searched for yet. Paste the hash instead.";
+
+/**
  * Whether a stored hash is the stage it is stored as, by the rules a search
  * goes by: `{ verdict: 'ok' | 'check' | 'wrong' | 'unchecked', notes }`, on
  * this trade alone; a hash other trades hold too is weighed across them by
@@ -692,6 +703,7 @@ export function auditStage(t, stage, wallet, tx) {
   };
   // A stage blanked since: the hash stands for nothing the trade records.
   if (!stageRecorded(t, stage)) return { verdict: 'wrong', notes: [`the ${r.noun} is no longer recorded on the trade`] };
+  if (shortLoanLeg(t, stage)) return { verdict: 'unchecked', notes: [`a short's ${r.noun} moves its asset, which is not checked yet`] };
   const tokens = STABLE[network]?.[coin] ?? [];
   // No contract known for the coin there: nothing to judge it by, which is
   // not the same as wrong - a pasted EURC hash on Arbitrum read "moves no EURC".

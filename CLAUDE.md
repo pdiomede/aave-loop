@@ -565,18 +565,44 @@ server takes its own tomorrow from a reader ahead of it.
 ### Long or short
 
 `SIDES` / `SIDE_META` in `lib/calc.js` are the side a trade was opened as (`long`,
-`short`), stored lowercase in `trades.side`. **A label only for now:** `derive` and
-every figure still work a trade out as a long (borrow the coin, buy the asset), so a
-short reads its result as a long would; the real logic comes later. Like the
-platform it is required on a new trade (the "open as" picker in the heading,
-`sideHeadPicker`, starts empty), refused blank by a PATCH, and nullable: a trade from
-before it was asked for has none until `scripts/set-side.mjs` marks it Long (dry run
-unless `--apply`; a side that is neither refuses the run). `tradeRow` draws its arrow
-before the coin (`sideMark`, a CSS tip, not a tab stop), so the Trades table and
-Onchain Data both show it; the Borrowed card shows it and its editor changes it.
-Stats' By Long/Short is `summaryReport().bySide`, built like `byMonth` over closed
-trades with a dollar result, so its rows add up to Realized net gain, with a
-not-recorded row. The CSV, the Statement PDF and Telegram do not name it yet.
+`short`), stored lowercase in `trades.side`. Like the platform it is required on a
+new trade (the "open as" picker in the heading, `sideHeadPicker`, starts empty),
+refused blank by a PATCH, and nullable: a trade from before it was asked for has none
+until `scripts/set-side.mjs` marks it Long (dry run unless `--apply`), and is worked
+out as a long meanwhile (`isShort` is true only for `'short'`).
+
+**A short runs the other way** (`deriveShort`, which `derive` hands a short to): it
+borrows the asset, sells it for the stablecoin, buys it back and repays the asset.
+The columns keep their *direction*, not their order: `sell_*` is always asset out
+and coin in, `buy_*` always coin out and asset in, so a short's sale is its first
+swap and the onchain search, `stage_tx`, the CSV's `buy_qty`/`sell_qty` all hold.
+On a short `borrow_amount` and `repay_amount` are **quantities of the asset** (read
+to `ASSET_META.dp`, never to the cent: `normalise`'s `side`, `validateField`'s
+`shortQtyError`), `borrow_apr` is the asset's rate, interest runs in the asset, and
+`borrow_currency` is the coin the sale is settled in. Its result is the sale less
+what the repaid asset cost to buy back: Gross gain (the sale less buying back what
+was sold, `coverCost`), then the interest at the buy-back's price (`interestPaid`,
+the rest of the buy-back), then fees. Its loan has no dollar size until the sale
+(`borrowUsd` is the asset at the sale's price; `unsizedShort` counts the unsold
+ones apart from missing rates, the page's "not sold" chip). Status is OPEN, HOLDING
+from the sale (the position is open), SOLD once bought back (its pill reads BOUGHT
+BACK, `statusLabel`), CLOSED once repaid. Its estimate is the sale (at today's rate)
+less buying back what is owed now (`owed`) at the price, less fees (`shortMarkedUsd`).
+
+`stageOrder(t)` is the cards' order (`stagesOf` on the page): Borrowed, Sold, Bought
+back, Repaid for a short, whose asset is picked on Borrowed (`shortLoanFields`,
+redrawn live by `applySide`). The alert bell and the Alert row sit on the card that
+opened the position (`openingStage`); a goal below the price fires on a fall
+(`directionFor` needs nothing new). `HOLDING` in alerts.js and `/holding`'s query ask
+the short's own test (sold, not bought back, not repaid); `/holding` lists a short's
+quantity owed as negative, `shortNow`, never added to what is held. The side can
+change only while nothing past the borrow is recorded, and with `borrow_amount` sent
+again (`checkSideChange`). A short's loan and repayment are not searched onchain or
+audited yet (`kind: 'unsupported'`, `shortLoanLeg` in etherscan.js): they move the
+asset, which the rules there do not match. `tradeRow` draws the side's arrow before
+the coin (`sideMark`). Stats' By Long/Short is `summaryReport().bySide`, built like
+`byMonth` over closed trades with a dollar result, so its rows add up to Realized net
+gain, with a not-recorded row. The CSV writes `side`; the Statement PDF does not name it.
 
 ### Platforms
 
