@@ -270,13 +270,15 @@ const TIPS = {
     'Return on the capital used, weighted by loan size and days held. ' +
     'Not an average of the rates in the table.',
   interestPaid:
-    'Interest on closed loans with a dollar result, at each repay date\'s rate. Open loans and trades waiting on a rate are left out.',
+    'Interest on closed loans with a dollar result, at each repay date\'s rate; a short\'s, paid in its asset, ' +
+    'at the price it was rebought at. Open loans and trades waiting on a rate are left out.',
   currencyEffect:
     'How the currency moved the principal between borrowing and repaying. ' +
-    'Negative means it moved your way. Always zero on a dollar loan.',
+    'Negative means it moved your way. Always zero on a dollar loan, and on a short, whose loan is its asset: ' +
+    'what the euro does between its sale and its rebuy is in its gain.',
   totalBorrowed:
-    "Everything borrowed by this tab's trades, open ones included, at each borrow date's rate. " +
-    'A running total, not what is at risk today.',
+    "Everything borrowed by this tab's trades, open ones included, at each borrow date's rate; " +
+    'a short at what its asset sold for, and one not sold yet left out. A running total, not what is at risk today.',
   avgHold: 'Average days from borrowing to repaying, over closed trades with a dollar result.',
   feesPaid:
     "Every fee on this tab's trades, open ones too: the borrow and repay gas, the swaps' costs and fees, " +
@@ -288,14 +290,14 @@ const TIPS = {
   worst: 'The smallest dollar result among closed trades that have one. With a loss, it is the biggest one.',
   bestPct:
     'The best annualized return among closed trades with a dollar result, often not the biggest dollar gain. ' +
-    'Short trades are scaled to a full year, so one good day can show a huge rate.',
+    'Trades held briefly are scaled to a full year, so one good day can show a huge rate.',
   worstPct:
     'The weakest annualized return among closed trades with a dollar result, or the biggest loss by rate. ' +
     'Trades whose rate cannot be worked out are left out, not counted as zero.',
   // Closed is sold and repaid (`isRealized`): "Repaid trades" also described an
   // older row repaid with nothing sold, which is counted in neither column.
   cur: {
-    currency: 'The stablecoin borrowed. Trades are grouped by what you borrowed.',
+    currency: 'The stablecoin borrowed, or a short\'s sold for. A short not sold yet has no coin, and a row of its own.',
     closed: 'Trades sold and repaid in this currency.',
     open: 'Trades in this currency not yet repaid.',
     borrowed:
@@ -514,7 +516,10 @@ const SORT_KEYS = {
   // Quantities of two assets are not one scale - 0.1 cbBTC is worth more than
   // 8 ETH - so the column groups by asset first, ETH then cbBTC, and sorts by
   // quantity within each. The key keeps its old name so a saved sort survives.
-  eth: (t) => (isNum(t.buy_eth) ? [ASSETS.indexOf(assetOf(t)), t.buy_eth] : null),
+  // A short's cell shows what it borrowed (`rowQty`), so it sorts on that: on
+  // `buy_eth` an open short sorted as empty, and a closed one by a figure its
+  // cell does not show.
+  eth: (t) => (isNum(rowQty(t)) ? [ASSETS.indexOf(assetOf(t)), rowQty(t)] : null),
   buy: (t, d) => d.buyPriceUsd,
   sell: (t, d) => d.sellPriceUsd,
   days: (t, d) => d.days,
@@ -2080,7 +2085,7 @@ function buyFields(t, saved = t) {
     const date = t.buy_date || todayISO();
     return `<div class="grid">
     ${field({ name: 'buy_date', label: 'Rebought date', tip: `Day you bought the ${ticker} back.`, type: 'date', value: date, autofocus: true })}
-    ${field({ name: 'buy_eth', label: `${ticker} rebought`, tip: `${ticker} received: what the repayment needs, the loan and its interest.`, type: 'number', value: t.buy_eth ?? suggestedRepayOn(t, date), suffix: ticker, placeholder })}
+    ${field({ name: 'buy_eth', label: `${ticker} rebought`, tip: `${ticker} received: what the repayment needs, the loan and its interest, less any of the loan never sold.`, type: 'number', value: t.buy_eth ?? rebuyOn(t, date), suffix: ticker, placeholder })}
     ${field({ name: 'buy_amount', label: 'Amount spent', tip: `Stablecoins spent buying the ${ticker} back.`, type: 'number', value: t.buy_amount ?? '', suffix: unitOf(t) })}
     ${gasField(t, 'buy_gas_usd', SWAP_FEE, `What the swap back into ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
   </div>`;
@@ -2152,6 +2157,18 @@ function applyAsset(form, trade) {
     const error = validateField('buy_eth', qty, formContext(form, trade ?? {}, 'buy_eth'));
     if (error) showFormError(form, error, 'buy_eth', { focus: false });
   }
+}
+
+/**
+ * What a short has to buy back on `dateISO`: the repayment then, less any of
+ * the loan never sold, which goes back as it is. Started on the whole
+ * repayment, a short that sold 9.5 of 10 ETH was offered 10.0164 to buy.
+ */
+function rebuyOn(t, dateISO) {
+  const repay = suggestedRepayOn(t, dateISO);
+  if (repay === '' || !isNum(t.sell_eth)) return repay;
+  const unsold = Math.max(t.borrow_amount - t.sell_eth, 0);
+  return qtyAsPrinted(Math.max(repay - unsold, 0), assetOf(t));
 }
 
 function suggestedRepayOn(t, dateISO) {
@@ -3625,15 +3642,17 @@ function currencyTable(rows, total) {
       ${rows
         .map(
           (r) => `<tr>
-        <td data-label="Currency"><span class="row__asset">${coin(r.currency)}<span>${esc(r.currency)}</span>${
-          r.missingFx ? ` ${RATE_MISSING}` : ''
-        }</span></td>
+        <td data-label="Currency">${
+          r.currency === null
+            ? '<span class="muted">Not sold yet</span>'
+            : `<span class="row__asset">${coin(r.currency)}<span>${esc(r.currency)}</span>${r.missingFx ? ` ${RATE_MISSING}` : ''}</span>`
+        }</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
         <td data-label="Borrowed" class="num">${
           isNum(r.borrowed)
             ? `${usd(r.borrowed)}${
-                isNum(r.borrowedNative) && !isUsdPegged(r.currency)
+                isNum(r.borrowedNative) && r.currency !== null && !isUsdPegged(r.currency)
                   ? `<small class="fx-note">${money(r.borrowedNative, r.currency)}</small>`
                   : ''
               }`
@@ -6145,10 +6164,16 @@ function alertDialogBody(t, d, a) {
   // and "Trade amount" read as the table's Trade date column - the borrow's -
   // and the two differ whenever the ETH was bought another day or for another
   // amount than was borrowed.
+  // A short's position opened on its sale, and its goal is judged against the
+  // sale's price (`referenceFor` in alerts.js): shown its empty purchase, the
+  // window read "Bought on", a blank "Spent" and a "no rate" chip.
+  const short = isShort(t);
+  const basis = short ? d.sellPriceUsd : d.buyPriceUsd;
+  const basisName = short ? 'sale price' : 'purchase price';
   const rows = [
-    ['Bought on', fmtDate(t.buy_date)],
-    ['Spent', money(t.buy_amount, c)],
-    [`${ticker} purchase price`, isNum(d.buyPriceUsd) ? usd(d.buyPriceUsd) : RATE_MISSING],
+    short ? ['Sold on', fmtDate(t.sell_date)] : ['Bought on', fmtDate(t.buy_date)],
+    short ? ['Received', money(t.sell_amount, c)] : ['Spent', money(t.buy_amount, c)],
+    [`${ticker} ${basisName}`, isNum(basis) ? usd(basis) : RATE_MISSING],
     [
       `${market} now`,
       isNum(now)
@@ -6165,7 +6190,7 @@ function alertDialogBody(t, d, a) {
   // and with neither that nor a purchase price to compare against it can only
   // read upward. Rare, and worth saying rather than leaving to be discovered.
   const noBasis =
-    !isNum(now) && !isNum(d.buyPriceUsd)
+    !isNum(now) && !isNum(basis)
       ? `<p class="modal__note">The ${market} price could not be fetched, so this will alert when ${market}
          <strong>rises</strong> to the goal.</p>`
       : !isNum(now)
@@ -6173,7 +6198,7 @@ function alertDialogBody(t, d, a) {
           // of 155 on SOL bought at 150 was saved to wait for a rise with no
           // word of it, and fired the moment SOL came back at 160.
           `<p class="modal__note">${old ? `That ${market} price is not recent` : `There is no recent ${market} price`},
-           so whether this waits for a rise or a fall is set against the purchase price, ${usd(d.buyPriceUsd)}.</p>`
+           so whether this waits for a rise or a fall is set against the ${basisName}, ${usd(basis)}.</p>`
         : '';
 
   // A goal already reached whose message has not gone (a send refused, or

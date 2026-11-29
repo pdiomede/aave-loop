@@ -588,7 +588,9 @@ the rest of the buy-back), then fees. Its loan has no dollar size until the sale
 ones apart from missing rates, the page's "not sold" chip). Status is OPEN, HOLDING
 from the sale (the position is open), SOLD once bought back (its pill reads
 REBOUGHT, `statusLabel`), CLOSED once repaid. Its estimate is the sale (at today's rate)
-less buying back what is owed now (`owed`) at the price, less fees (`shortMarkedUsd`).
+less buying back what is owed now less any of the loan never sold (`toBuyBack`) at the
+price, less fees (`shortMarkedUsd`). An unsold short has no coin yet: Stats' By
+currency files it under `currency: null` ("Not sold yet") and the CSV leaves it blank.
 
 `stageOrder(t)` is the cards' order (`stagesOf` on the page): Borrowed, Sold, Bought
 back, Repaid for a short, whose asset is picked on Borrowed (`shortLoanFields`: asset,

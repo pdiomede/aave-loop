@@ -12,6 +12,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ### Fixed
 
+- **An open short with part of its loan unsold was valued as if it had to buy that part back too:** 9.5 of 10 ETH sold at $3,450 read -$1,725 at $3,450, where buying back comes out flat. The estimate, its alert and `/holding` now buy back only what was sold (plus interest), and the Rebought form starts on that.
+- **A short's alert window showed an empty purchase** ("Bought on", a blank Spent, a "no rate" chip); it shows the sale its goal is judged against.
+- **Sorting by Amount put an open short last:** it sorted on the quantity bought back, not the quantity borrowed its cell shows.
+- **Stats' By currency counted a short not sold yet as a DAI trade,** the stand-in coin; it has a Not sold yet row, and the CSV leaves its currency empty. Stats' tips for Interest paid, Currency effect and Total borrowed now say how a short is counted.
 - **A trade's stage cards line up:** a card with no Edit or + Add button had a shorter heading, so its title and body sat higher than its neighbours'; and + Add no longer runs into a short's Rebought card edge.
 
 ## [3.0.1] - 2026-11-29

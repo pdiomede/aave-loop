@@ -493,8 +493,13 @@ function shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at }) 
     const interest = d.owed - qtyAsPrinted(trade.borrow_amount, assetOf(trade));
     value.push(`Owed ${then}: ${qty(d.owed, trade)} (${qty(interest, trade)} interest)`);
   }
-  const cost = Number.isFinite(d.owed) && Number.isFinite(price) ? asPrinted(d.owed * price) : null;
-  if (cost !== null) value.push(`Buy back ${then}: $${n2(cost)}`);
+  // What has to be bought: the owed less any of the loan never sold, as the
+  // gain takes it (`toBuyBack`), or the lines would not add up to it.
+  const cost = Number.isFinite(d.toBuyBack) && Number.isFinite(price) ? asPrinted(d.toBuyBack * price) : null;
+  if (cost !== null) {
+    const kept = d.unsoldQty > 0 ? ` of ${qty(d.toBuyBack, trade)}` : '';
+    value.push(`Buy back ${then}: $${n2(cost)}${kept}`);
+  }
 
   const gain = estimatedGainUsd(trade, d, price, fxNow);
   if (gain !== null && cost !== null) {

@@ -1244,5 +1244,52 @@ check('the CSV writes a short\'s loan and repayment as quantities, and its side'
   assert.equal(at(rows[0], 'net_gain_usd'), '4488');
 });
 
+check('open short with part of its loan unsold: only what was sold is bought back', () => {
+  // 9.5 of 10 ETH sold at 3,450 for 32,775, no interest yet, $3 + $5 fees.
+  // Bought back now at 3,450 it is 32,775 for the 9.5 and the 0.5 kept goes
+  // straight back: flat, less the fees.
+  const t = shortOpen({ borrow_date: AS_OF, sell_date: AS_OF, sell_amount: 32775, sell_eth: 9.5 });
+  const d = derive(t, AS_OF);
+  assert.equal(d.toBuyBack, 9.5);
+  assert.equal(shortNow(d), 9.5);
+  near(est(t, 3450), 32775 - 9.5 * 3450 - 8, 'flat less fees');
+  // Its closed result at that price agrees: bought 9.5 back for 32,775, repaid 10.
+  const closedAt = derive({ ...t, buy_date: AS_OF, buy_amount: 32775, buy_eth: 9.5, buy_gas_usd: 0, repay_date: AS_OF, repay_amount: 10, repay_gas_usd: 0 }, AS_OF);
+  near(closedAt.netGainUsd, -8, 'closed the same day');
+});
+
+check('Stats files a short not sold yet under no coin, and the CSV names none', () => {
+  const unsold = { ...shortOpen({ id: 51 }), sell_date: null, sell_amount: null, sell_eth: null, sell_gas_usd: null };
+  const r = summaryReport([closed({ id: 50 }), unsold], AS_OF);
+  assert.deepEqual(r.byCurrency.map((b) => [b.currency, b.closed, b.open]), [['USDT', 1, 0], [null, 0, 1]]);
+  assert.equal(r.byCurrency.reduce((a, b) => a + b.open, 0), r.openCount);
+  const { rows, at } = csvRows([unsold]);
+  assert.equal(at(rows[0], 'currency'), '');
+});
+
+check('longs and shorts that won, lost and broke even: Stats adds them up and scores them', () => {
+  // Long: 33,000 less 30,000, interest 98.63 and $12 fees is +2,889.37; sold
+  // for 29,000 it is -1,110.63. Short: +4,488.00 (above); bought back for
+  // 36,000 it is -1,512.00; for 34,488 it is 34,500 - 34,488 - 12 = 0.00.
+  const trades = [
+    closed({ id: 61, side: 'long' }),
+    closed({ id: 62, side: 'long', sell_amount: 29000 }),
+    shortClosed({ id: 63 }),
+    shortClosed({ id: 64, buy_amount: 36000 }),
+    shortClosed({ id: 65, buy_amount: 34488 }),
+  ];
+  const r = summaryReport(trades, AS_OF);
+  near(r.netGain, 2889.37 - 1110.63 + 4488 - 1512 + 0, 'realized');
+  assert.equal(r.wins, 2);
+  assert.equal(r.losses, 2);
+  assert.equal(r.winRate, 50);
+  assert.equal(r.best.id, 63);
+  assert.equal(r.worst.id, 64);
+  near(r.bySide.find((b) => b.side === 'long').netGain, 2889.37 - 1110.63, 'long side');
+  near(r.bySide.find((b) => b.side === 'short').netGain, 4488 - 1512, 'short side');
+  near(r.byCurrency.reduce((a, b) => a + b.borrowed, 0), r.totalBorrowed, 'borrowed adds up');
+  near(r.totalBorrowed, 30000 * 2 + 34500 * 3, 'longs at their loan, shorts at their sale');
+});
+
 if (process.exitCode) console.error(`\n${passed} passed, some failed.`);
 else console.log(`ok - ${passed} checks`);
