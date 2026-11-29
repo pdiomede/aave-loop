@@ -455,6 +455,24 @@ await check('a short borrows its asset, sells it, buys it back and repays it, in
   await api('DELETE', `/api/trades/${id}`);
 });
 
+await check('a short is borrowed with no coin, and its sale names the coin it was sold for', async () => {
+  const { borrow_currency, ...noCoin } = borrow({ side: 'short', asset: 'sol', borrow_amount: '10' });
+  const made = await api('POST', '/api/trades', noCoin);
+  assert.equal(made.status, 201);
+  // A long still has to name its coin.
+  const { borrow_currency: c2, ...longNoCoin } = borrow();
+  const refused = await api('POST', '/api/trades', longNoCoin);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.data.field, 'borrow_currency');
+  const sold = await api('PATCH', `/api/trades/${made.data.id}`, {
+    borrow_currency: 'USDT', sell_date: '2026-09-01', sell_amount: '1400', sell_eth: '10', sell_gas_usd: '1',
+  });
+  assert.equal(sold.status, 200);
+  assert.equal(sold.data.borrow_currency, 'USDT');
+  assert.equal(sold.data.derived.borrowUsd, 1400);
+  await api('DELETE', `/api/trades/${made.data.id}`);
+});
+
 await check('a short with nothing sold yet can turn long, its amount sent again', async () => {
   const made = (await api('POST', '/api/trades', borrow({ side: 'short', asset: 'sol', borrow_amount: '50' }))).data;
   const r = await api('PATCH', `/api/trades/${made.id}`, { side: 'long', borrow_amount: '7500' });

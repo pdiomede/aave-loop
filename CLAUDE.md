@@ -579,7 +579,8 @@ swap and the onchain search, `stage_tx`, the CSV's `buy_qty`/`sell_qty` all hold
 On a short `borrow_amount` and `repay_amount` are **quantities of the asset** (read
 to `ASSET_META.dp`, never to the cent: `normalise`'s `side`, `validateField`'s
 `shortQtyError`), `borrow_apr` is the asset's rate, interest runs in the asset, and
-`borrow_currency` is the coin the sale is settled in. Its result is the sale less
+`borrow_currency` is the coin the sale was received in, picked on the Sold form, not
+the borrow (a short is created without one; the first coin stands in until the sale). Its result is the sale less
 what the repaid asset cost to buy back: Gross gain (the sale less buying back what
 was sold, `coverCost`), then the interest at the buy-back's price (`interestPaid`,
 the rest of the buy-back), then fees. Its loan has no dollar size until the sale
@@ -590,8 +591,9 @@ BACK, `statusLabel`), CLOSED once repaid. Its estimate is the sale (at today's r
 less buying back what is owed now (`owed`) at the price, less fees (`shortMarkedUsd`).
 
 `stageOrder(t)` is the cards' order (`stagesOf` on the page): Borrowed, Sold, Bought
-back, Repaid for a short, whose asset is picked on Borrowed (`shortLoanFields`,
-redrawn live by `applySide`). The alert bell and the Alert row sit on the card that
+back, Repaid for a short, whose asset is picked on Borrowed (`shortLoanFields`: asset,
+quantity, APR, redrawn live by `applySide`); its Sold form asks the quantity, the
+amount received, then the coin, and Bought back the quantity, then the amount spent. The alert bell and the Alert row sit on the card that
 opened the position (`openingStage`); a goal below the price fires on a fall
 (`directionFor` needs nothing new). `HOLDING` in alerts.js and `/holding`'s query ask
 the short's own test (sold, not bought back, not repaid); `/holding` lists a short's

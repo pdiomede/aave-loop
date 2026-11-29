@@ -2020,15 +2020,14 @@ function borrowFields(t = {}, { platform = false } = {}) {
 }
 
 /**
- * A short's loan: the asset borrowed, picked here since it is what the loan is
- * in, its quantity in that asset, the asset's borrow rate, and the stablecoin
- * its sale is settled in (`deriveShort`).
+ * A short's loan: the asset borrowed, its quantity and the asset's borrow
+ * rate, and nothing else. No stablecoin moves until the sale, so the coin is
+ * asked for there (`sellFields`), not here.
  */
 function shortLoanFields(t) {
   const { ticker, placeholder } = ASSET_META[assetOf(t)];
   return `${field({ name: 'asset', label: 'Asset borrowed', tip: `What was borrowed, to sell: ${ASSET_WORDS}.`, value: assetOf(t), options: ASSETS })}
     ${field({ name: 'borrow_amount', label: `${ticker} borrowed`, tip: `${ticker} borrowed, to sell for a stablecoin.`, type: 'number', value: t.borrow_amount ?? '', suffix: ticker, placeholder })}
-    ${field({ name: 'borrow_currency', label: 'Settled in', tip: `The stablecoin the ${ticker} is sold for, and bought back with.`, value: unitOf(t), options: CURRENCIES })}
     ${field({ name: 'borrow_apr', label: 'Borrow APR', tip: `Borrow rate on the ${ticker} on the day, as a percent.`, type: 'number', value: t.borrow_apr ?? '', suffix: '%', placeholder: '2.10' })}`;
 }
 
@@ -2081,8 +2080,8 @@ function buyFields(t, saved = t) {
     const date = t.buy_date || todayISO();
     return `<div class="grid">
     ${field({ name: 'buy_date', label: 'Buy-back date', tip: `Day you bought the ${ticker} back.`, type: 'date', value: date, autofocus: true })}
-    ${field({ name: 'buy_amount', label: 'Amount spent', tip: `Stablecoins spent buying the ${ticker} back.`, type: 'number', value: t.buy_amount ?? '', suffix: unitOf(t) })}
     ${field({ name: 'buy_eth', label: `${ticker} bought back`, tip: `${ticker} received: what the repayment needs, the loan and its interest.`, type: 'number', value: t.buy_eth ?? suggestedRepayOn(t, date), suffix: ticker, placeholder })}
+    ${field({ name: 'buy_amount', label: 'Amount spent', tip: `Stablecoins spent buying the ${ticker} back.`, type: 'number', value: t.buy_amount ?? '', suffix: unitOf(t) })}
     ${gasField(t, 'buy_gas_usd', SWAP_FEE, `What the swap back into ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
   </div>`;
   }
@@ -2108,8 +2107,9 @@ function sellFields(t) {
   if (isShort(t)) {
     return `<div class="grid">
     ${field({ name: 'sell_date', label: 'Sale date', tip: `Day you sold the borrowed ${ticker}.`, type: 'date', value: t.sell_date || t.borrow_date || todayISO(), autofocus: true })}
-    ${field({ name: 'sell_amount', label: 'Amount received', tip: 'Stablecoins received from the sale.', type: 'number', value: t.sell_amount ?? '', suffix: unitOf(t) })}
     ${field({ name: 'sell_eth', label: `${ticker} sold`, tip: `${ticker} swapped to stablecoins: the loan, or part of it.`, type: 'number', value: t.sell_eth ?? t.borrow_amount ?? '', suffix: ticker })}
+    ${field({ name: 'sell_amount', label: 'Amount received', tip: 'Stablecoins received from the sale.', type: 'number', value: t.sell_amount ?? '', suffix: unitOf(t) })}
+    ${field({ name: 'borrow_currency', label: 'Received in', tip: `The stablecoin received for the ${ticker}, a dollar one (USDC, USDT, DAI, GHO) or a euro one (EURC). The buy-back is paid in it too.`, value: unitOf(t), options: CURRENCIES })}
     ${gasField(t, 'sell_gas_usd', SWAP_FEE, `What the swap out of ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
   </div>`;
   }
@@ -2647,7 +2647,6 @@ function shortSummary(stage, t, d, { row, row2, gasRow, c }) {
         row('Wallet', walletCell(t.wallet_id)) +
         row('Date', fmtDate(t.borrow_date)) +
         row('Amount', assetAmount(t.borrow_amount, t)) +
-        row('Settled in', `<span class="platform-name">${coin(c)}${esc(c)}</span>`) +
         row('APR', pct(t.borrow_apr), '', 'stage__row--gap') +
         row(d.stages.repaid ? 'Loan length' : 'Running for', isNum(d.days) ? `${d.days} day${d.days === 1 ? '' : 's'}` : '') +
         (isNum(d.owed) ? row('Owed now', assetAmount(d.owed, t)) : '') +
@@ -3096,7 +3095,7 @@ function tradeRow(t, index, total, { readOnly = false } = {}) {
     <td data-label="Trade date">
       <div class="row__asset">
         ${readOnly && !simToggle ? '' : '<span class="caret"></span>'}
-        ${sideMark(t)}${coin(t.borrow_currency)}
+        ${sideMark(t)}${isShort(t) ? assetMark(t, 26) : coin(t.borrow_currency)}
         <span class="row__stack">
           <span>${isNum(d.borrowUsd) ? usd(d.borrowUsd) : unsizedShort(d) ? '<span class="muted">-</span>' : RATE_MISSING}</span>
           ${
@@ -7415,6 +7414,11 @@ function wire() {
     // A short's amount is in its asset, whatever coin it is settled in.
     if (input.name === 'borrow_currency' && form.elements.side?.value !== 'short') {
       const unit = form.querySelector('[data-field="borrow_amount"] .control__suffix');
+      if (unit) unit.textContent = input.value;
+    }
+    // A short picks its coin on the sale, whose amount is in it.
+    if (input.name === 'borrow_currency') {
+      const unit = form.querySelector('[data-field="sell_amount"] .control__suffix');
       if (unit) unit.textContent = input.value;
     }
     // Jupiter or Kamino picked: Solana records no gas, so its field goes.

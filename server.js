@@ -477,6 +477,9 @@ function normalise(body, { requireBorrow, asset = null, side = null }) {
   if (has('fx_source')) throw new BadRequest('Exchange rates are looked up, not submitted.', 'fx_source');
 
   for (const [key, label] of REQUIRED_BORROW) {
+    // A short's coin is picked on its sale, not its borrow: nothing in the coin
+    // moves before then (`sellFields` on the page). Still never blanked.
+    if (key === 'borrow_currency' && short && !has(key)) continue;
     // On create the field has to be there. On update it may be absent, but if
     // it was sent it cannot be blanked: the column is NOT NULL, so clearing it
     // used to fail deep in SQLite as an opaque 500.
@@ -758,6 +761,10 @@ app.post('/api/trades', async (req, res, next) => {
     // Named, because the INSERT names every column: a NULL would not fall back
     // to the column's default, it would fail NOT NULL.
     row.asset = patch.asset ?? ASSETS[0];
+    // A short created with no coin yet: the column is NOT NULL, and the first
+    // coin stands in until the sale names its own. No figure reads it before
+    // then - a short's loan and its interest are in its asset.
+    row.borrow_currency = patch.borrow_currency ?? CURRENCIES[0];
     checkChronology(row);
     checkSwapFee(patch, row);
     checkUnitPrice(patch, row);
