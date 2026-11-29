@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 
+## [3.0.1] - 2026-11-29
+
+### Changed
+
+- **History's status chips explain themselves on hover:** Open in particular says it is only the borrowed amount, with no leveraged position open (nothing bought yet, or sold and not yet repaid).
+
+### Fixed
+
+- **A trade's four stage cards are back in one row** at full width; the year folder's padding left them 2px short, so Repaid wrapped under Borrowed.
+
 ## [3.0.0] - 2026-11-28
 
 ### Added

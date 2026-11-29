@@ -853,6 +853,45 @@ a.brand {
   }
 }
 
+/* Each chip's tip hangs under it, from its left edge: the chips sit at the
+   left of the toolbar with New trade far to their right, so a sentence has
+   room. Capped at a sentence's width, not the chip's, which would fold it into
+   a column of single words. */
+.fchip[data-tip] {
+  position: relative;
+}
+
+.fchip[data-tip]::after {
+  left: 0;
+  max-width: 280px;
+}
+
+/* A touch screen keeps :hover on the chip last tapped, so the bubble stayed
+   over the table after the filter had changed. The chips are actions, as the
+   years bar's buttons are, so there the tip shows to the keyboard only. */
+@media (hover: none) {
+  .fchip[data-tip]:hover:not(:focus-visible)::after {
+    display: none;
+  }
+}
+
+/* On a phone the chips fill the line, and a bubble from Holding's left edge
+   ran off the right of the screen: there every tip hangs from the left of
+   the row. */
+@media (max-width: 760px) {
+  .filterbar {
+    position: relative;
+  }
+
+  .fchip[data-tip] {
+    position: static;
+  }
+
+  .fchip[data-tip]::after {
+    max-width: min(280px, calc(100vw - 32px));
+  }
+}
+
 /* Deliberately does not clip its overflow: a tooltip on the last row of a card
    has to be able to spill past the edge. The one thing the clip was holding in
    was the trades table, whose hovered last row would otherwise square the
@@ -2833,10 +2872,15 @@ th[aria-sort="ascending"] .th-sort__caret {
   white-space: normal;
 }
 
+/* The four stage cards in one row at full width. Four need 4 x floor + 3 x 12px.
+   Inside the Trades folder (28px padding and a 1px border a side) the cell's
+   20px padding leaves 1180 - 48 - 58 - 40 = 1034px, so a 250px floor (1036px)
+   missed by 2px and Repaid wrapped under Borrowed; 240px fits, at about 249px
+   a card, and still steps to three, two and one on narrower screens. */
 .stages {
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   padding-top: 4px;
 }
 

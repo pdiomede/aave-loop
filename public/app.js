@@ -590,6 +590,18 @@ const FILTER_STATUSES = {
 
 const FILTER_LABELS = { all: 'All', closed: 'Closed', open: 'Open', holding: 'Holding' };
 
+/* What each chip takes, as its tooltip. Open says what it is not most of all:
+   read beside Holding it sounds like an open leveraged position, and it is the
+   loan alone, before the purchase or after the sale. */
+const FILTER_TIPS = {
+  all: 'Every trade on this tab, whatever its status.',
+  closed: 'Sold and repaid: the result is final.',
+  open:
+    'Only the borrowed amount: the loan is out, but no leveraged position is open. ' +
+    'Nothing bought yet, or already sold and not yet repaid.',
+  holding: 'A leveraged position is open: the asset is bought and not yet sold.',
+};
+
 /** A list of chip keys as state.filter holds it: known status chips only, once
  *  each, in TRADE_FILTERS order, and [] for All - all three included. */
 function pickFilter(keys) {
@@ -3014,13 +3026,15 @@ function renderFilterBar() {
   const rows = tradesView().rows;
   const count = (f) => rows.filter((t) => inFilter(t, f)).length;
   // Named in words, not by its content: label and count ran together as
-  // "Closed12" for a screen reader.
+  // "Closed12" for a screen reader. The aria-label overrides the bubble's
+  // CSS text, so the tip reaches a screen reader as a description instead,
+  // from a hidden copy (aria-describedby reads hidden elements).
   mount.innerHTML = `<div class="filterbar" role="group" aria-label="Show trades">${TRADE_FILTERS.map((f) => {
     const n = count(f);
     return `<button class="fchip fchip--${f}" type="button" data-trade-filter="${f}" aria-pressed="${
       f === 'all' ? state.filter.length === 0 : state.filter.includes(f)
-    }" aria-label="${FILTER_LABELS[f]}, ${n} ${n === 1 ? 'trade' : 'trades'}">${FILTER_LABELS[f]} <span class="fchip__count" aria-hidden="true">${n}</span></button>`;
-  }).join('')}</div>`;
+    }" aria-label="${FILTER_LABELS[f]}, ${n} ${n === 1 ? 'trade' : 'trades'}" data-tip="${esc(FILTER_TIPS[f])}" aria-describedby="fchip-tip-${f}">${FILTER_LABELS[f]} <span class="fchip__count" aria-hidden="true">${n}</span></button>`;
+  }).join('')}${TRADE_FILTERS.map((f) => `<span id="fchip-tip-${f}" hidden>${esc(FILTER_TIPS[f])}</span>`).join('')}</div>`;
 }
 
 function renderTable() {
