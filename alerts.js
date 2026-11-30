@@ -600,6 +600,40 @@ const backToArmed = ({ counted }) => {
   `);
 };
 
+/**
+ * A send's result that could not be written, by alert id, kept to write at the
+ * start of the next sweep (`writeOwedResults`). The claim has already marked
+ * the alert fired, so a write refused here - the busy timeout run out under
+ * the other copy's lock - left a message that never went reading as an
+ * ordinary FIRED one, never tried again. Each is the same conditional
+ * statement, worked out from the row as it stands when it lands.
+ */
+const owedResults = new Map();
+
+function recordResult(id, write) {
+  try {
+    write();
+    owedResults.delete(id);
+  } catch (err) {
+    owedResults.set(id, write);
+    console.error(`Could not record what became of alert ${id}; it is written at the next check:`, err.message);
+  }
+}
+
+/** Write the results kept by `recordResult`, oldest first; stops at the first refusal. */
+export function writeOwedResults() {
+  for (const [id, write] of owedResults) {
+    if (!db.open) return;
+    try {
+      write();
+      owedResults.delete(id);
+    } catch (err) {
+      console.error(`Could not record what became of alert ${id} yet:`, err.message);
+      return;
+    }
+  }
+}
+
 async function fire(row, price, market, { when = 'now' } = {}) {
   // Today's rate, asked for properly: this message leaves the machine. A lookup
   // that fails answers null rather than throwing, and the stored rates stand in.
@@ -686,12 +720,14 @@ async function fire(row, price, market, { when = 'now' } = {}) {
     // Not counted when the request never left the machine (`notSent`): that
     // send cannot have arrived, so it is waited out like a setup error.
     const counted = !sent.notSent;
-    backToArmed({ counted }).run({
-      id: row.id,
-      ...(counted ? { max: MAX_ATTEMPTS } : {}),
-      error: sent.error,
-      now: new Date().toISOString(),
-    });
+    recordResult(row.id, () =>
+      backToArmed({ counted }).run({
+        id: row.id,
+        ...(counted ? { max: MAX_ATTEMPTS } : {}),
+        error: sent.error,
+        now: new Date().toISOString(),
+      }),
+    );
   } else if (sent.setup) {
     // The token or the chat is wrong, not the message: Telegram will take it
     // once config.env or the group is put right. Used up as a refusal, a goal
@@ -699,15 +735,19 @@ async function fire(row, price, market, { when = 'now' } = {}) {
     // the next send would have gone. So it waits, armed, with the reason on
     // the card, and goes out on the first sweep after the fix. Not counted
     // towards the three tries: those are for a send that may have arrived.
-    backToArmed({ counted: false }).run({ id: row.id, error: sent.error, now: new Date().toISOString() });
+    recordResult(row.id, () =>
+      backToArmed({ counted: false }).run({ id: row.id, error: sent.error, now: new Date().toISOString() }),
+    );
   } else {
     // Telegram understood us and said no. It will say the same thing next
     // time, so the alert stays fired and the card carries the reason.
-    prepare('UPDATE alerts SET last_error = @error, updated_at = @now WHERE id = @id').run({
-      id: row.id,
-      error: sent.error,
-      now: new Date().toISOString(),
-    });
+    recordResult(row.id, () =>
+      prepare('UPDATE alerts SET last_error = @error, updated_at = @now WHERE id = @id').run({
+        id: row.id,
+        error: sent.error,
+        now: new Date().toISOString(),
+      }),
+    );
   }
   console.error(`Alert on trade #${row.trade_id} could not be sent: ${sent.error}`);
 }
@@ -778,6 +818,9 @@ async function sweepOnce() {
     // same file holds an exclusive lock, and a read that waits longer than the
     // busy timeout is refused - and this ran on a timer, so the rejection
     // became an uncaughtException and took the whole server down with it.
+    // A send's result refused last time first, so a goal it puts back to
+    // armed is judged with the rest below.
+    writeOwedResults();
     closeUnwatched();
     const armed = selectArmed().all();
     checked = armed.length;

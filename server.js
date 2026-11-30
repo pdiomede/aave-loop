@@ -60,6 +60,7 @@ import {
   startAlertPoller,
   stopAlertPoller,
   alertSweepDone,
+  writeOwedResults,
   closeUnwatched,
   closeForAssetChange,
   freshPrice,
@@ -1677,11 +1678,26 @@ app.put('/api/trades/:id/tx/:stage', (req, res) => {
   if (trade.wallet_id == null) throw new BadRequest('Link a wallet on the Borrowed card first: a hash is on its chain.', 'wallet_id');
   // Read for that chain: an EVM hash lowercase, a Solana signature exactly as
   // pasted - lowercased, it named a transaction that does not exist.
-  const parsed = parseTxHash(bodyOf(req).hash, chainOfWallet(trade.wallet_id));
+  const chain = chainOfWallet(trade.wallet_id);
+  const parsed = parseTxHash(bodyOf(req).hash, chain);
   if (parsed.error) throw new BadRequest(parsed.error, 'hash');
   const { hash } = parsed;
   const row = db
     .transaction(() => {
+      // The checks above again, on the trade as it is inside the lock: the
+      // other copy of the app can undo the stage, unlink the wallet, move it
+      // to another chain or delete the trade in between. Unchecked, a hash was
+      // kept on a trade with no wallet, and one on a deleted trade failed its
+      // foreign key, answered as a wallet deleted.
+      const now = selectOne.get(trade.id);
+      if (!now) return null;
+      if (!stageRecorded(now, stage)) throw new BadRequest(`Record the ${STAGE_NAMES[stage]} first.`, 'stage');
+      if (now.wallet_id == null) {
+        throw new BadRequest('Link a wallet on the Borrowed card first: a hash is on its chain.', 'wallet_id');
+      }
+      if (chainOfWallet(now.wallet_id) !== chain) {
+        throw new BadRequest("The trade's wallet moved to another chain just now. Paste the hash again.", 'hash');
+      }
       const other = takenBy(hash, trade.id);
       if (other) {
         throw new BadRequest(`That transaction is already the ${STAGE_NAMES[other.stage]} of trade #${other.trade_id}.`, 'hash');
@@ -1696,6 +1712,7 @@ app.put('/api/trades/:id/tx/:stage', (req, res) => {
       return selectStageTx.get(trade.id, stage);
     })
     .immediate();
+  if (!row) return res.status(404).json({ error: 'No such trade or stage.' });
   res.json(txView(row));
 });
 
@@ -1869,6 +1886,9 @@ function shutdown(signal) {
       Promise.all([alertSweepDone(), botTickDone()]),
       new Promise((r) => setTimeout(r, 12_000).unref()),
     ]);
+    // A send's result refused earlier, written while there is still a ledger
+    // to write it to: left for the next sweep, it went with the process.
+    writeOwedResults();
     closeDb();
     process.exit(0);
   };

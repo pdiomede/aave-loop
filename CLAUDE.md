@@ -244,7 +244,14 @@ never restore a newer backup onto an older install). This is why:
   works the edit out again from a fresh read when the other copy got there first,
   because the rate lookup in between can take seconds; three misses answer 503;
 - an alert's failed sends are counted in SQL (`attempts = attempts + 1`), never from
-  the row the sweep read at its start;
+  the row the sweep read at its start; a send's result the ledger refuses (the busy
+  timeout run out under the other copy's lock) is kept in memory (`owedResults`) and
+  written at the top of the next sweep, or before shutdown closes the ledger
+  (`writeOwedResults`), never left as a claimed FIRED;
+- a write that follows a read across a wait reads again inside its immediate
+  transaction: a PATCH, a found hash, and a pasted one (its trade, stage, wallet and
+  chain); and a cache write after a network wait is best effort, skipped once the
+  ledger is closed (`resolveRange` in fx.js);
 - "held" for alerts is one SQL predicate, `HOLDING` exported from `alerts.js`, used by
   the sweep and `closeUnwatched`; it must ask what `stages()` asks (bought, sale
   incomplete, **not repaid**) or a trade `derive` calls CLOSED is alerted on. Any

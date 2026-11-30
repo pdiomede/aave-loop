@@ -1593,6 +1593,27 @@ await check('a hash is pasted lowercase, refused when malformed or another trade
   await api('DELETE', `/api/trades/${u.id}`);
 });
 
+await check('a paste is checked again inside its write, against the trade as it is then', async () => {
+  // The other copy of the app holds the lock while the paste is on its way,
+  // and unlinks the trade's wallet before letting go. The paste, read before
+  // the wait, kept its hash on a trade with no wallet.
+  const day = '2026-09-15';
+  mock.es.rows = [];
+  const t = (await api('POST', '/api/trades', loop(scanWallet.id, day, day))).data;
+  const other = new Database(path.join(tmp, 'api.db'));
+  other.exec('BEGIN IMMEDIATE');
+  const pending = api('PUT', `/api/trades/${t.id}/tx/buy`, { hash: hashOf(91) });
+  await wait(300);
+  other.prepare('UPDATE trades SET wallet_id = NULL WHERE id = ?').run(t.id);
+  other.exec('COMMIT');
+  other.close();
+  const r = await pending;
+  assert.equal(r.status, 400);
+  assert.equal(r.data.field, 'wallet_id');
+  assert.equal((await api('GET', '/api/stage-txs')).data[t.id], undefined);
+  await api('DELETE', `/api/trades/${t.id}`);
+});
+
 await check('an edit clears the hashes found from what it changed, and keeps pasted ones', async () => {
   const [day, next] = ['2026-09-20', '2026-09-21'];
   mock.es.rows = twoLoops(SCAN, day, next);
@@ -2288,7 +2309,7 @@ console.log = () => {};
 console.error = () => {};
 console.warn = () => {};
 
-const { prepare, closeDb } = await import('../db.js');
+const { db, prepare, closeDb } = await import('../db.js');
 const { saveAlert, runAlertSweep, getAlertById } = await import('../alerts.js');
 
 // A HOLDING trade bought at $2,500 an ETH, borrowed today.
@@ -2408,6 +2429,33 @@ await check('a goal replaced while its send is in flight ends failed, as one rep
   assert.equal(old.lastError, 'Bad Gateway. Replaced by a new goal before it was sent.');
   assert.equal(getAlertById(second.id).status, 'armed');
   mock.tg.length = 0;
+});
+
+await check('a send\'s result the ledger refused is written at the next check, not left as FIRED', async () => {
+  prepare(`UPDATE alerts SET status = 'closed' WHERE status = 'armed'`).run();
+  const alert = saveAlert(holding(), 2550, 2600);
+  await priceAt(2540);
+  // The other copy of the app holds the lock past the busy timeout while
+  // Telegram fails the send: the result could not be written, and the claim
+  // left a message that never went reading as sent, never tried again.
+  const other = new Database(process.env.ETHROUNDTRIP_DB);
+  db.pragma('busy_timeout = 50');
+  mock.tgDuring = () => other.exec('BEGIN IMMEDIATE');
+  mock.tg.push([502, 'Bad Gateway']);
+  try {
+    await runAlertSweep();
+  } finally {
+    if (other.inTransaction) other.exec('ROLLBACK');
+    other.close();
+    db.pragma('busy_timeout = 5000');
+  }
+  mock.sent.length = 0;
+  await runAlertSweep();
+  // Written first - back to armed, its try counted - then sent, as a goal
+  // already reached is owed its message.
+  assert.equal(mock.sent.length, 1);
+  assert.equal(attemptsOf(alert.id), 1);
+  assert.equal(getAlertById(alert.id).status, 'fired');
 });
 
 await check('a refusal of the message itself is final', async () => {
@@ -3124,6 +3172,26 @@ await check('a rate from more than six days before its day is no answer', async 
   assert.equal(span[isoShift(fxDay, -1)].rateDate, isoShift(fxDay, -7));
 });
 
+await check('a span of rates that lands after the ledger closed is still answered, uncached', async () => {
+  // A shutdown mid-refresh: the span was asked for, then the ledger closed
+  // under it. Caching it threw, and the rates in hand were lost with it.
+  mock.fx = { rate: 1.1 };
+  const r = await fxChild(`
+    const pending = fx.resolveRange('EURC', '${isoShift(fxDay, -3)}', '${fxDay}');
+    db.close();
+    let days = null;
+    let error = null;
+    try {
+      days = (await pending).size;
+    } catch (e) {
+      error = e.message;
+    }
+    console.log(JSON.stringify({ days, error }));
+  `);
+  assert.equal(r.error, null);
+  assert.ok(r.days >= 1);
+});
+
 await check('a rate service answering with a web page is reported in words, not with the page', async () => {
   mock.fx = { rate: 1.1, html: true };
   const r = await fxChild(`
@@ -3208,6 +3276,14 @@ await check('set-platform: a dry run writes nothing, --apply sets Aave on the re
   assert.deepEqual(platforms(), ['aave', 'etherfi', 'etherfi'], `#${a} Aave, #${b} and #${c} Ether.fi`);
   assert.match(runIt('--apply'), /Nothing to change/);
   db.close();
+  // A ledger this user cannot write is said in a sentence, as set-side says
+  // it, not SQLite's stack trace.
+  fs.chmodSync(file, 0o444);
+  try {
+    assert.throws(() => runIt(), (err) => /Cannot write .*platform\.db as this user/.test(String(err.stderr)) && !/at Database/.test(String(err.stderr)));
+  } finally {
+    fs.chmodSync(file, 0o600);
+  }
 });
 
 await check('set-side: a dry run writes nothing, --apply marks every trade without a side Long and keeps a set one', async () => {

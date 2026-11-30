@@ -27,6 +27,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **The Sold form's Amount received went back to the saved coin across a redraw,** beside the coin picked in Settled in.
 - **New trade forgot the coin picked when Long was switched to Short and back.**
 - **`/summary` lists what open shorts owe** ("ETH owed: 9.5167 ETH ($28,550.10 to buy back)") and counts the unsold ones; **`/holding` gives a euro short's currency move,** since its sale, where it hid a euro long's move too.
+- **A failed alert send whose result the ledger refused was left as FIRED and never retried** (the other copy holding the lock); the result is kept and written at the next check, or before shutdown.
+- **A span of rates that arrived after the ledger closed (a shutdown mid-refresh) failed the whole lookup;** the rates are answered and only caching them is skipped.
+- **A pasted hash is checked again inside its write:** the other copy unlinking the trade's wallet meanwhile left the hash on a trade with no wallet.
+- **`set-platform` answers a ledger it cannot write in a sentence,** as `set-side` does, not with SQLite's stack trace.
 - **Short-side wording:** a refused alert, the Alerts legend and "not watched" tip, and the Closed chip's tip spoke only of a long ("while the ETH is held", "sold, or the purchase undone", "Sold and repaid"); Total borrowed with nothing sized shows "no rate" and "not sold" when both apply; the Alerts list draws a short by its asset, not the placeholder DAI.
 
 ## [3.0.1] - 2026-11-29

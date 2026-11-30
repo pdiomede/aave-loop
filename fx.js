@@ -335,9 +335,21 @@ export async function resolveRange(currency, fromISO, toISO) {
 
   // One transaction for the whole span. A wide span is thousands of days, and
   // writing each one on its own made that thousands of separate commits.
-  db.transaction(() => {
-    for (const [iso, record] of out) cachePut(base, iso, record);
-  })();
+  //
+  // Best effort, as `cachePut` is: the rates are in hand and right whether or
+  // not they are remembered. The span is fetched over the network, so the
+  // ledger can be closed by the time it lands - a shutdown mid-refresh - and
+  // the BEGIN or COMMIT refused; thrown, that failed the whole lookup, and
+  // Fetch rates answered 500 for rates it had.
+  if (db.open) {
+    try {
+      db.transaction(() => {
+        for (const [iso, record] of out) cachePut(base, iso, record);
+      })();
+    } catch (err) {
+      console.error('Could not cache the rates:', err.message);
+    }
+  }
   return out;
 }
 
