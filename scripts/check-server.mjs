@@ -1294,6 +1294,101 @@ await check('each stage is found by its coin\'s contract, direction, amount and 
   await api('DELETE', `/api/trades/${t.id}`);
 });
 
+await check("a short's loan and repayment are found by its asset: WETH in, the last before the sale; WETH out, the first after the rebuy", async () => {
+  const [day, next] = ['2026-10-12', '2026-10-13'];
+  const w = SCAN;
+  // An earlier 10 WETH loan that day (another loop's), then this short's: 10
+  // WETH borrowed, sold for 34,500 EURC; next day 10.0164 WETH rebought for
+  // 30,000 EURC and repaid, after an unrelated 10.0164 WETH sent out earlier.
+  mock.es.rows = [
+    xfer(201, `${day}T08:00:00Z`, WETH_C, POOL, w, 10, 18, 'WETH'),
+    xfer(202, `${day}T09:00:00Z`, WETH_C, POOL, w, 10, 18, 'WETH'),
+    xfer(203, `${day}T09:05:00Z`, WETH_C, w, ROUTER, 10, 18, 'WETH'),
+    xfer(203, `${day}T09:05:00Z`, EURC_C, ROUTER, w, 34500),
+    xfer(204, `${next}T07:00:00Z`, WETH_C, w, OTHER.toLowerCase(), 10.0164, 18, 'WETH'),
+    xfer(205, `${next}T10:00:00Z`, EURC_C, w, ROUTER, 30000),
+    xfer(205, `${next}T10:00:00Z`, WETH_C, ROUTER, w, 10.0164, 18, 'WETH'),
+    xfer(206, `${next}T10:10:00Z`, WETH_C, w, POOL, 10.0164, 18, 'WETH'),
+  ];
+  const t = (
+    await api('POST', '/api/trades', borrow({
+      side: 'short', asset: 'eth', borrow_date: day, borrow_amount: '10', borrow_currency: 'EURC', borrow_apr: '2', wallet_id: scanWallet.id,
+      sell_date: day, sell_amount: '34500', sell_eth: '10', sell_gas_usd: '1',
+      buy_date: next, buy_amount: '30000', buy_eth: '10.0164', buy_gas_usd: '1',
+      repay_date: next, repay_amount: '10.0164',
+    }))
+  ).data;
+  const want = { borrow: hashOf(202), sell: hashOf(203), buy: hashOf(205), repay: hashOf(206) };
+  for (const [stage, hash] of Object.entries(want)) {
+    const r = await find(t.id, stage);
+    assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
+    assert.equal(r.data.hash, hash, stage);
+  }
+  // A short's loan that cannot be found says so in the asset's words.
+  mock.es.rows = [];
+  const lone = (await api('POST', '/api/trades', borrow({
+    side: 'short', asset: 'eth', borrow_date: day, borrow_amount: '3', borrow_apr: '2', wallet_id: scanWallet.id,
+  }))).data;
+  const none = await find(lone.id, 'borrow');
+  assert.equal(none.data.found, false);
+  assert.match(none.data.reason, /^No ETH transfer of about 3\.0000 into Scan .*Native ETH moves no token/);
+  for (const x of [t, lone]) await api('DELETE', `/api/trades/${x.id}`);
+});
+
+await check("a short's loan is never another trade's purchase made in another coin", async () => {
+  const day = '2026-10-20';
+  const w = SCAN;
+  // A long on the wallet bought 10 WETH for 34,000 USDC that day, its hash not
+  // stored yet. The short borrowed 10 ETH in EURC with no plain transfer to
+  // find (taken as native ETH): the purchase is not its loan.
+  const USDC_C = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+  mock.es.rows = [
+    xfer(301, `${day}T09:00:00Z`, USDC_C, w, ROUTER, 34000, 6, 'USDC'),
+    xfer(301, `${day}T09:00:00Z`, WETH_C, ROUTER, w, 10, 18, 'WETH'),
+  ];
+  const long = (await api('POST', '/api/trades', borrow({
+    borrow_date: day, borrow_amount: '34000', borrow_currency: 'USDC', wallet_id: scanWallet.id,
+    buy_date: day, buy_amount: '34000', buy_eth: '10', buy_gas_usd: '1',
+  }))).data;
+  const short = (await api('POST', '/api/trades', borrow({
+    side: 'short', asset: 'eth', borrow_date: day, borrow_amount: '10', borrow_currency: 'EURC', borrow_apr: '2', wallet_id: scanWallet.id,
+  }))).data;
+  const r = await find(short.id, 'borrow');
+  assert.equal(r.data.found, false, `found ${r.data.hash}`);
+  // The long still finds its purchase.
+  assert.equal((await find(long.id, 'buy')).data.hash, hashOf(301));
+  for (const x of [long, short]) await api('DELETE', `/api/trades/${x.id}`);
+});
+
+await check('recording Long on a trade that had no side keeps the hashes found for it', async () => {
+  const [day, next] = ['2026-10-22', '2026-10-23'];
+  mock.es.rows = twoLoops(SCAN, day, next);
+  const t = (await api('POST', '/api/trades', loop(scanWallet.id, day, next))).data;
+  assert.equal((await find(t.id, 'borrow')).data.found, true);
+  // A trade from before the side was asked for has none; set-side.mjs, or
+  // the Borrowed editor, then records Long. Nothing it was found from changed.
+  const file = new Database(path.join(tmp, 'api.db'));
+  file.prepare('UPDATE trades SET side = NULL WHERE id = ?').run(t.id);
+  file.close();
+  assert.equal((await api('PATCH', `/api/trades/${t.id}`, { side: 'long' })).status, 200);
+  assert.ok((await api('GET', '/api/stage-txs')).data[t.id]?.borrow, 'the loan found is kept');
+  await api('DELETE', `/api/trades/${t.id}`);
+});
+
+await check("the audit cannot see a short's ETH loan taken as native ETH, and says so rather than WRONG", async () => {
+  const { auditStage } = await import('../etherscan.js');
+  const t = { side: 'short', asset: 'eth', borrow_date: '2026-10-12', borrow_amount: 10, borrow_currency: 'EURC' };
+  const wallet = { name: 'Scan', address: SCAN, network: 'ethereum' };
+  const at = Date.parse('2026-10-12T09:00:00Z');
+  const native = auditStage(t, 'borrow', wallet, { ok: true, at, transfers: [] });
+  assert.equal(native.verdict, 'check', native.notes.join('; '));
+  assert.match(native.notes.join('; '), /native ETH/);
+  // A WETH loan of the right size is OK; one of the wrong size WRONG.
+  const weth = (n) => ({ ok: true, at, transfers: [xfer(1, '2026-10-12T09:00:00Z', WETH_C, POOL, SCAN, n, 18, 'WETH')] });
+  assert.equal(auditStage(t, 'borrow', wallet, weth(10)).verdict, 'ok');
+  assert.equal(auditStage(t, 'borrow', wallet, weth(7)).verdict, 'wrong');
+});
+
 await check("a trade's own purchase is never found as its repayment", async () => {
   // Repaid with collateral: no transfer out for the repayment at all, while
   // the purchase moved 30,000 EURC out the day before, within 0.05% of the
@@ -1994,6 +2089,34 @@ await check('a Solana loop is found by its mints and its SOL, and each signature
   // And Solscan is where it is opened: the page builds the link from this.
   const { NETWORK_META } = await import('../lib/address.js');
   assert.equal(NETWORK_META.solana.txExplorer, 'https://solscan.io/tx/');
+  await api('DELETE', `/api/trades/${t.id}`);
+  assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
+});
+
+await check("a Solana short's loan and repayment are found by its SOL, native lamports included", async () => {
+  const [day, next] = ['2026-06-26', '2026-06-27'];
+  const wallet = (await api('POST', '/api/wallets', { name: 'Phantom', address: SOL_WALLET, network: 'solana' })).data;
+  // 10 SOL borrowed (lamports in), sold for 1,400 USDC, 10.0003 SOL rebought
+  // for 1,300 USDC the next day, and repaid.
+  mock.sol_rpc.txs = [
+    solTx({ n: 31, at: `${day}T10:00:00Z`, lamports: [lam(1), lam(11) - 5000] }),
+    solTx({ n: 32, at: `${day}T10:05:00Z`, tokens: { [SOL_USDC]: [0, usdc(1400)] }, lamports: [lam(11), lam(1) - 5000] }),
+    solTx({ n: 33, at: `${next}T09:00:00Z`, tokens: { [SOL_USDC]: [usdc(1400), usdc(100)] }, lamports: [lam(1), lam(11.0003) - 5000] }),
+    solTx({ n: 34, at: `${next}T09:05:00Z`, lamports: [lam(11.0003), lam(1) - 5000] }),
+  ];
+  const t = (
+    await api('POST', '/api/trades', {
+      borrow_date: day, borrow_amount: '10', borrow_apr: '1', platform: 'kamino', side: 'short', asset: 'sol', wallet_id: wallet.id,
+      borrow_currency: 'USDC', sell_date: day, sell_amount: '1400', sell_eth: '10',
+      buy_date: next, buy_amount: '1300', buy_eth: '10.0003', repay_date: next, repay_amount: '10.0003',
+    })
+  ).data;
+  const want = { borrow: solSig(31), sell: solSig(32), buy: solSig(33), repay: solSig(34) };
+  for (const [stage, sig] of Object.entries(want)) {
+    const r = await find(t.id, stage);
+    assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
+    assert.equal(r.data.hash, sig, stage);
+  }
   await api('DELETE', `/api/trades/${t.id}`);
   assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
 });

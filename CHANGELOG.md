@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 - **A short is worked out as one:** it borrows the asset (ETH, cbBTC, WBTC, SOL or PSOL), sells it for a stablecoin, buys it back and repays the asset, gaining when the price falls. Until now Short was only a label on a long. Its cards run Borrowed (the asset, its quantity and APR), Sold (the quantity, the coin it is settled in, and the amount received), Rebought, Repaid; its interest is in the asset; its alert fires on a fall; `/holding` lists what it owes. The CSV gains a `side` column, and a short's loan and repayment are written as quantities.
 - **Long or short can change only while nothing past the borrow is recorded,** with the amount entered again: it decides whether the loan is the coin or the asset.
+- **Get onchain data finds a short's loan and repayment,** by its asset coming in and going out (WETH, cbBTC, WBTC, SOL, PSOL), and the hash audit checks them. A loan or repayment made as native ETH is not seen, and says so.
 
 ### Fixed
 

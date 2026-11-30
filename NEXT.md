@@ -394,10 +394,10 @@ help - what this bot can do
   - **Cost:** two Etherscan calls per hash the first time (about 3 minutes for 200
     stages on the free plan), then from the cache until a restart. Solana the same
     way, through Helius.
-- **Onchain search and audit for a short's loan and repayment.** They move the
-  asset (WETH or native ETH, cbBTC, WBTC, wSOL or native SOL), not the coin, so the
-  search answers "not searched for yet" (`shortLoanLeg` in etherscan.js). Match the
-  asset's token by contract and its quantity, as the swaps' asset legs are read.
+- **A short's loan or repayment taken as native ETH (done 30 Nov, the rest).** The
+  search now finds a short's loan and repayment by the asset token; ETH borrowed or
+  repaid through a lending gateway moves as native ETH, which `tokentx` does not
+  list. Reading `txlistinternal` for it would close that gap.
 - **The wallet everywhere (done 26 Nov).** Stats has By wallet, the CSV the wallet's
   name, address and chain, and `/holding` a wallet column and a line per wallet.
 

@@ -601,9 +601,16 @@ opened the position (`openingStage`); a goal below the price fires on a fall
 the short's own test (sold, not bought back, not repaid); `/holding` lists a short's
 quantity owed as negative, `shortNow`, never added to what is held. The side can
 change only while nothing past the borrow is recorded, and with `borrow_amount` sent
-again (`checkSideChange`). A short's loan and repayment are not searched onchain or
-audited yet (`kind: 'unsupported'`, `shortLoanLeg` in etherscan.js): they move the
-asset, which the rules there do not match. `tradeRow` draws the side's arrow before
+again (`checkSideChange`). Onchain, a short's loan is its asset coming in and its
+repayment the asset going out (`legOf` in etherscan.js: WETH, cbBTC, WBTC, SOL as
+lamports or wSOL, PSOL), matched to the asset's last place; its loan is the last
+before its sale and its repayment the first after its rebuy (`anchorsOf`, and
+`TX_SHORT_ANCHOR` on the page); a transfer moving a stablecoin ranks after a plain
+one, and a recorded purchase or sale of the asset, in any coin (`walletSwaps`
+carries each swap's coin), is never taken for it. Native ETH moves no token, so a
+loan or repayment through a lending gateway is not found, and the audit says CHECK,
+not WRONG. `txBasis` compares the side as long or short (`basisValue`), so recording
+Long on a trade with none keeps its hashes. `tradeRow` draws the side's arrow before
 the coin (`sideMark`). Stats' By Long/Short is `summaryReport().bySide`, built like
 `byMonth` over closed trades with a dollar result, so its rows add up to Realized net
 gain, with a not-recorded row. The CSV writes `side`; the Statement PDF does not name it.

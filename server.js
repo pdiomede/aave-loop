@@ -67,7 +67,7 @@ import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
 import { labelOf } from './lib/input.js';
 import { NETWORKS, NETWORK_META, parseAddress, parseTxHash, walletName, walletNameError } from './lib/address.js';
-import { ANCHOR, TX_STAGES, findStageTx, stageRecorded, txBasis } from './etherscan.js';
+import { anchorsOf, TX_STAGES, findStageTx, stageRecorded, txBasis } from './etherscan.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -703,6 +703,14 @@ function checkUnitPrice(patch, row, current = null) {
 const withDerived = (row) => ({ ...row, derived: derive(row) });
 
 /**
+ * A field a found hash was searched from (`txBasis`), as the search read it.
+ * The side only as long or short: a trade with no side was searched as a
+ * long, and recording Long on it - the Borrowed editor, set-side.mjs - forgot
+ * every hash found for it.
+ */
+const basisValue = (k, row) => (k === 'side' ? isShort(row) : row[k] ?? null);
+
+/**
  * A row id from the path: digits, as the page writes them, or null. Read with
  * `Number()`, "0x1", "1e0", "+1" and "1.0" were all trade 1, so a malformed id
  * edited, armed or deleted a real row rather than finding nothing.
@@ -847,7 +855,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
           // stay (`stage_tx` in db.js).
           if (info.changes === 1) {
             const moved = TX_STAGES.filter((st) =>
-              txBasis(st).some((k) => k in patch && (patch[k] ?? null) !== (current[k] ?? null)),
+              txBasis(st, current).some((k) => k in patch && basisValue(k, patch) !== basisValue(k, current)),
             );
             for (const st of moved) {
               prepare("DELETE FROM stage_tx WHERE trade_id = ? AND stage = ? AND source = 'search'").run(current.id, st);
@@ -1503,13 +1511,15 @@ function ownHashes(tradeId) {
   );
 }
 
-// Which stage's searched hash was found by way of this one's (`ANCHOR`).
-const DEPENDENT = Object.fromEntries(Object.entries(ANCHOR).map(([stage, anchor]) => [anchor, stage]));
-
-/** Forget the searched hash that was settled by this stage's, now changed. */
+/**
+ * Forget the searched hash that was settled by this stage's, now changed: a
+ * long's loan by its purchase, a short's by its sale (`anchorsOf`).
+ */
 function dropDependent(tradeId, stage) {
-  if (!DEPENDENT[stage]) return 0;
-  return prepare("DELETE FROM stage_tx WHERE trade_id = ? AND stage = ? AND source = 'search'").run(tradeId, DEPENDENT[stage]).changes;
+  const trade = selectOne.get(tradeId);
+  const dependent = Object.entries(anchorsOf(trade)).find(([, anchor]) => anchor === stage)?.[0];
+  if (!dependent) return 0;
+  return prepare("DELETE FROM stage_tx WHERE trade_id = ? AND stage = ? AND source = 'search'").run(tradeId, dependent).changes;
 }
 
 const takenBy = (hash, tradeId) =>
@@ -1528,19 +1538,24 @@ function ownElsewhere(tradeId, stage) {
 }
 
 /**
- * The purchases and sales recorded on a wallet in a coin, this trade's own
- * included, as the search reads a swap: none of them is a loan or repayment.
- * A repayment searched before its purchase took the purchase - coin out,
- * asset in - when no plain repayment transfer existed; one searched before
- * another loop's purchase took that loop's.
+ * The purchases and sales recorded on a wallet, this trade's own included,
+ * with the coin each was in, as the search reads a swap: none of them is a
+ * loan or repayment. A repayment searched before its purchase took the
+ * purchase - coin out, asset in - when no plain repayment transfer existed;
+ * one searched before another loop's purchase took that loop's. Every coin,
+ * not the trade's alone: a short's loan brings its asset in, as any purchase
+ * of it does, and a short in EURC took a long's purchase made in USDC for its
+ * loan. The search compares a long's loan only with swaps in its own coin.
  */
 function walletSwaps(trade) {
-  return prepare('SELECT * FROM trades WHERE wallet_id = ? AND borrow_currency = ?')
-    .all(trade.wallet_id, trade.borrow_currency)
+  return prepare('SELECT * FROM trades WHERE wallet_id = ?')
+    .all(trade.wallet_id)
     .flatMap((t) =>
       ['buy', 'sell']
         .filter((st) => stageRecorded(t, st) && Number(t[`${st}_eth`]) > 0)
-        .map((st) => ({ stage: st, amount: Number(t[`${st}_amount`]), qty: Number(t[`${st}_eth`]), asset: assetOf(t) })),
+        .map((st) => ({
+          stage: st, amount: Number(t[`${st}_amount`]), qty: Number(t[`${st}_eth`]), asset: assetOf(t), coin: t.borrow_currency,
+        })),
     );
 }
 
@@ -1553,7 +1568,7 @@ async function searchAndStore(trade, stage, wallet) {
   // searched past, as it would have been had it been taken first; and a
   // purchase or sale pasted meanwhile is searched against, as it would have
   // been had it been pasted first.
-  const anchor = ANCHOR[stage];
+  const anchor = anchorsOf(trade)[stage];
   for (let pass = 0; pass < 2; pass += 1) {
     const own = ownHashes(trade.id);
     const r = await findStageTx(
@@ -1570,7 +1585,7 @@ async function searchAndStore(trade, stage, wallet) {
       .transaction(() => {
         const now = selectOne.get(trade.id);
         if (!now) return { found: false, reason: 'The trade was deleted while it was being searched.' };
-        if (txBasis(stage).some((k) => (now[k] ?? null) !== (trade[k] ?? null))) {
+        if (txBasis(stage, trade).some((k) => basisValue(k, now) !== basisValue(k, trade))) {
           return { found: false, reason: 'The trade was edited while it was being searched. Search again.' };
         }
         // The loan or repayment was settled against the pasted purchase or

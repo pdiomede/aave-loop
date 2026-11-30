@@ -4783,11 +4783,19 @@ const TX_FIELDS = {
   sell: ['sell_date', 'sell_amount', 'sell_eth'],
   repay: ['repay_date', 'repay_amount'],
 };
+// The stage a loan or repayment was searched against, as the server's
+// `anchorsOf`: a long's purchase and sale, a short's sale and rebuy. With a
+// long's for every trade, a short's loan note outlived an edit to the sale it
+// was searched against, and went with an edit to the rebuy.
 const TX_ANCHOR = { borrow: 'buy', repay: 'sell' };
+const TX_SHORT_ANCHOR = { borrow: 'sell', repay: 'buy' };
 const txBasisOf = (t, stage) =>
-  JSON.stringify(
-    [...TX_FIELDS[stage], ...(TX_FIELDS[TX_ANCHOR[stage]] ?? []), 'wallet_id', 'borrow_currency', 'asset'].map((k) => t?.[k] ?? null),
-  );
+  JSON.stringify([
+    ...[...TX_FIELDS[stage], ...(TX_FIELDS[(isShort(t) ? TX_SHORT_ANCHOR : TX_ANCHOR)[stage]] ?? []), 'wallet_id', 'borrow_currency', 'asset'].map(
+      (k) => t?.[k] ?? null,
+    ),
+    isShort(t),
+  ]);
 
 /**
  * The last search's note for a stage - why nothing was found, or how many

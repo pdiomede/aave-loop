@@ -27,7 +27,7 @@
  */
 import { setting } from './env.js';
 import { etherscanKey, solanaNode } from './config.js';
-import { assetOf, parseDate } from './lib/calc.js';
+import { assetOf, parseDate, isShort, ASSET_META } from './lib/calc.js';
 import { NETWORK_META, networkOf, isSolana } from './lib/address.js';
 import { NodeError, nodeFor, nodeReceipt, nodeTransfersBetween } from './chainnode.js';
 import { SolanaError, NATIVE_SOL, solanaRows, solanaTx, hideSolana } from './solana.js';
@@ -157,9 +157,15 @@ export const stageRecorded = (t, stage) => Boolean(t[RULE[stage].date]) && Numbe
 
 /**
  * The stage whose transaction settles a tie for this one: the loan is the
- * last before its purchase, the repayment the first after its sale.
+ * last before its purchase, the repayment the first after its sale. A short's
+ * run the other way: its loan is the last before its sale, its repayment the
+ * first after its rebuy (`anchorsOf`).
  */
 export const ANCHOR = { borrow: 'buy', repay: 'sell' };
+const SHORT_ANCHOR = { borrow: 'sell', repay: 'buy' };
+
+/** The anchors for this trade's side. */
+export const anchorsOf = (t) => (isShort(t) ? SHORT_ANCHOR : ANCHOR);
 
 /**
  * Whether a transaction's time is within a stage's own days: its date, a day
@@ -180,10 +186,10 @@ export function withinStageDays(t, stage, at) {
  * decided its ties: a loan found while the purchase's quantity was mistyped
  * stayed linked to the other loop's loan once the quantity was put right.
  */
-export function txBasis(stage) {
+export function txBasis(stage, t = null) {
   const own = (r) => [r.date, r.amount, r.qty].filter(Boolean);
-  const anchor = ANCHOR[stage] ? own(RULE[ANCHOR[stage]]) : [];
-  return [...own(RULE[stage]), ...anchor, 'wallet_id', 'borrow_currency', 'asset'];
+  const anchor = anchorsOf(t)[stage];
+  return [...own(RULE[stage]), ...(anchor ? own(RULE[anchor]) : []), 'wallet_id', 'borrow_currency', 'asset', 'side'];
 }
 
 const DAY = 86_400_000;
@@ -388,8 +394,10 @@ function windowOf(t, stage) {
   const own = day(t[RULE[stage].date]);
   let from = own;
   let to = own;
-  if (stage === 'borrow' && t.buy_date && day(t.buy_date) >= own && day(t.buy_date) - own <= 7 * DAY) to = day(t.buy_date);
-  if (stage === 'repay' && t.sell_date && day(t.sell_date) <= own && own - day(t.sell_date) <= 7 * DAY) from = day(t.sell_date);
+  // Out to the anchor's day: a long's purchase or sale, a short's sale or rebuy.
+  const anchorDay = day(t[RULE[anchorsOf(t)[stage]]?.date] ?? null);
+  if (stage === 'borrow' && anchorDay !== null && anchorDay >= own && anchorDay - own <= 7 * DAY) to = anchorDay;
+  if (stage === 'repay' && anchorDay !== null && anchorDay <= own && own - anchorDay <= 7 * DAY) from = anchorDay;
   return { from: from - DAY, to: Math.min(to + 2 * DAY - 1000, Date.now() - 60_000) };
 }
 
@@ -399,6 +407,36 @@ const lower = (s) => String(s ?? '').toLowerCase();
 // capitals; exactly on Solana, whose base58 capitals are part of the value.
 const foldFor = (network) => (isSolana(network) ? (s) => String(s ?? '') : lower);
 const amountOf = (row) => Number(row.value) / 10 ** Number(row.tokenDecimal);
+
+/**
+ * What a stage's transfer moves for this trade, and how it is told apart.
+ * Every stage of a long, and a short's sale and rebuy, move the coin: matched
+ * to the cent. A short's loan and repayment move its asset instead - WETH,
+ * cbBTC, WBTC, SOL (lamports or wSOL), PSOL - matched to the asset's own last
+ * place, and what ranks a transfer after a plain one is a stablecoin moving
+ * in it (a sale or a rebuy), where for a long it is an asset.
+ */
+function legOf(t, stage, network) {
+  if (shortLoanLeg(t, stage)) {
+    const { ticker, dp } = ASSET_META[assetOf(t)];
+    return {
+      tokens: ASSET_TOKEN[network]?.[assetOf(t)] ?? [],
+      label: ticker,
+      floor: 10 ** -dp,
+      shown: (v) => v.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp }),
+      others: Object.values(STABLE[network] ?? {}).flat(),
+      asset: true,
+    };
+  }
+  return {
+    tokens: STABLE[network]?.[t.borrow_currency] ?? [],
+    label: t.borrow_currency,
+    floor: 0.01,
+    shown: n2,
+    others: Object.values(ASSET_TOKEN[network] ?? {}).flat(),
+    asset: false,
+  };
+}
 
 /**
  * How much of the coin one transaction moves the stage's way, as near the
@@ -428,12 +466,12 @@ function candidates(rows, t, stage, wallet, claimed, swaps = []) {
   const r = RULE[stage];
   const network = networkOf(wallet);
   const lower = foldFor(network);
-  const tokens = STABLE[network]?.[t.borrow_currency] ?? [];
+  const leg = legOf(t, stage, network);
+  const tokens = leg.tokens;
   const want = Number(t[r.amount]);
   const w = lower(wallet.address);
   const assetTokens = ASSET_TOKEN[network]?.[assetOf(t)] ?? [];
   const wantQty = r.qty ? Number(t[r.qty]) : null;
-  const allAssets = Object.values(ASSET_TOKEN[network] ?? {}).flat();
   const out = [];
   const seen = new Set();
   for (const row of rows) {
@@ -450,8 +488,8 @@ function candidates(rows, t, stage, wallet, claimed, swaps = []) {
       .filter((x) => (r.dir === 'in' ? lower(x.to) === w : lower(x.from) === w));
     const amount = coinMoved(legs, want);
     const off = Math.abs(amount - want);
-    if (!(off <= Math.max(0.01, want * TOLERANCE))) continue;
-    const byAmount = off <= Math.max(0.01, want * NEAR) ? 0 : off / want;
+    if (!(off <= Math.max(leg.floor, want * TOLERANCE))) continue;
+    const byAmount = off <= Math.max(leg.floor, want * NEAR) ? 0 : off / want;
     let byQty = 0;
     if (!r.qty) {
       // A loan or repayment moves the coin and nothing else back. A
@@ -472,19 +510,32 @@ function candidates(rows, t, stage, wallet, claimed, swaps = []) {
       // purchase stored the purchase as the repayment, and the purchase was
       // then never found; one searched before another loop's purchase, that
       // loop's (`swaps`, read by the caller; one already stored is `claimed`).
-      const swapStage = r.dir === 'out' ? 'buy' : 'sell';
+      // A short's loan brings its asset in, as a purchase does, and its
+      // repayment sends it out, as a sale does: those are the swaps it could
+      // be taken for, matched by quantity and then by the coin leg.
+      const swapStage = leg.asset ? (r.dir === 'in' ? 'buy' : 'sell') : r.dir === 'out' ? 'buy' : 'sell';
       const swapIn = RULE[swapStage].qtyDir === 'in';
       const isSwap = swaps.some((sw) => {
-        if (sw.stage !== swapStage || Math.abs(amount - sw.amount) > Math.max(0.01, sw.amount * TOLERANCE)) return false;
-        const theirs = ASSET_TOKEN[network]?.[sw.asset] ?? [];
-        const leg = sameTx
-          .filter((x) => theirs.includes(lower(x.contractAddress)))
-          .filter((x) => (swapIn ? lower(x.to) === w : lower(x.from) === w))
-          .reduce((sum, x) => sum + amountOf(x), 0);
-        return leg > 0 && Math.abs(leg - sw.qty) / sw.qty <= 0.005;
+        if (sw.stage !== swapStage) return false;
+        const sumOf = (list, inward) =>
+          sameTx
+            .filter((x) => list.includes(lower(x.contractAddress)))
+            .filter((x) => (inward ? lower(x.to) === w : lower(x.from) === w))
+            .reduce((sum, x) => sum + amountOf(x), 0);
+        // Its coin leg in the swap's own coin, which may not be this trade's.
+        if (leg.asset) {
+          if (sw.asset !== assetOf(t) || Math.abs(amount - sw.qty) / sw.qty > 0.005) return false;
+          const coin = sumOf(STABLE[network]?.[sw.coin ?? t.borrow_currency] ?? [], !swapIn);
+          return coin > 0 && Math.abs(coin - sw.amount) <= Math.max(0.01, sw.amount * TOLERANCE);
+        }
+        // A long's loan or repayment moves its own coin: only a swap in it compares.
+        if ((sw.coin ?? t.borrow_currency) !== t.borrow_currency) return false;
+        if (Math.abs(amount - sw.amount) > Math.max(0.01, sw.amount * TOLERANCE)) return false;
+        const theirs = sumOf(ASSET_TOKEN[network]?.[sw.asset] ?? [], swapIn);
+        return theirs > 0 && Math.abs(theirs - sw.qty) / sw.qty <= 0.005;
       });
       if (isSwap) continue;
-      byQty = sameTx.some((x) => allAssets.includes(lower(x.contractAddress))) ? 1 : 0;
+      byQty = sameTx.some((x) => leg.others.includes(lower(x.contractAddress))) ? 1 : 0;
     }
     if (wantQty > 0) {
       // The asset leg of the same transaction, in the stage's direction; none
@@ -522,7 +573,7 @@ function pick(rows, t, stage, wallet, claimed, own = {}, elsewhere = new Set(), 
     // pasted after checking it is the purchase, where a fresh guess may be
     // the other loop's - and otherwise found here, and a guess it was passes
     // its doubt on: the loan it settles is no surer than it.
-    const anchorStage = ANCHOR[stage];
+    const anchorStage = anchorsOf(t)[stage];
     let anchor = null;
     if (anchorStage && stageRecorded(t, anchorStage)) {
       const kept = own[anchorStage] && rows.find((x) => lower(x.hash) === own[anchorStage]);
@@ -562,14 +613,15 @@ export async function findStageTx(t, stage, wallet, claimed = new Set(), own = {
   // A chain read from its node needs no Etherscan key; Solana needs its own.
   const node = nodeFor(network);
   const { key, reason } = solana ? { key: null, reason: solanaNode().reason } : etherscanKey();
-  if (shortLoanLeg(t, stage)) return { found: false, reason: SHORT_LOAN_REASON, kind: 'unsupported' };
   if (solana ? !solanaNode().url : !key && !node) return { found: false, reason, kind: 'setup' };
   // Not searchable, as an uncovered chain is not: tagged so, Get onchain data
-  // counts it as not searched rather than as searched and not found.
-  if (!STABLE[network]?.[t.borrow_currency]?.length) {
+  // counts it as not searched rather than as searched and not found. A
+  // short's loan and repayment are looked for by its asset, the rest by the coin.
+  const leg = legOf(t, stage, network);
+  if (!leg.tokens.length) {
     return {
       found: false,
-      reason: `${t.borrow_currency} has no known contract on ${chain.label} to search for. Paste the hash instead.`,
+      reason: `${leg.label} has no known contract on ${chain.label} to search for. Paste the hash instead.`,
       kind: 'unsupported',
     };
   }
@@ -588,12 +640,15 @@ export async function findStageTx(t, stage, wallet, claimed = new Set(), own = {
     }
     const r = RULE[stage];
     const span = `between ${fmtDate(new Date(from).toISOString().slice(0, 10))} and ${fmtDate(new Date(to).toISOString().slice(0, 10))}`;
+    // ETH borrowed or repaid through a lending gateway moves as native ETH,
+    // which is no token transfer: nothing here can see it.
+    const native = leg.asset && assetOf(t) === 'eth' ? ' Native ETH moves no token, so a loan taken or repaid as ETH is not seen here.' : '';
     return {
       found: false,
       reason:
-        `No ${t.borrow_currency} transfer of about ${n2(Number(t[r.amount]))} ` +
+        `No ${leg.label} transfer of about ${leg.shown(Number(t[r.amount]))} ` +
         `${r.dir === 'in' ? 'into' : 'out of'} ${wallet.name}${network === 'ethereum' ? '' : ` on ${chain.label}`} ${span} ` +
-        `fits this ${r.noun}. Paste its hash instead.`,
+        `fits this ${r.noun}.${native} Paste its hash instead.`,
     };
   } catch (err) {
     if (err instanceof SolanaError) {
@@ -673,14 +728,12 @@ export async function txTransfers(network, hash, address = null) {
 }
 
 /**
- * A short's loan and repayment move its asset, not the coin, and are not
- * searched for or audited yet: the rules here match the coin's transfers. Said
- * as not searchable, as a coin with no contract is, so Get onchain data counts
- * them as not searched rather than as searched and not found. Its sale and
- * buy-back move the coin as a long's swaps do, and are found as theirs are.
+ * A short's loan and repayment move its asset, not the coin (`legOf`). Its
+ * sale and rebuy move the coin as a long's swaps do, and are read as theirs are.
  */
-const shortLoanLeg = (t, stage) => t.side === 'short' && (stage === 'borrow' || stage === 'repay');
-const SHORT_LOAN_REASON = "A short's loan and repayment move its asset, which is not searched for yet. Paste the hash instead.";
+function shortLoanLeg(t, stage) {
+  return isShort(t) && (stage === 'borrow' || stage === 'repay');
+}
 
 /**
  * Whether a stored hash is the stage it is stored as, by the rules a search
@@ -692,7 +745,6 @@ export function auditStage(t, stage, wallet, tx) {
   const r = RULE[stage];
   const network = networkOf(wallet);
   const chain = NETWORK_META[network].label;
-  const coin = t.borrow_currency;
   const fold = foldFor(network);
   const w = fold(wallet.address);
   const notes = [];
@@ -703,11 +755,13 @@ export function auditStage(t, stage, wallet, tx) {
   };
   // A stage blanked since: the hash stands for nothing the trade records.
   if (!stageRecorded(t, stage)) return { verdict: 'wrong', notes: [`the ${r.noun} is no longer recorded on the trade`] };
-  if (shortLoanLeg(t, stage)) return { verdict: 'unchecked', notes: [`a short's ${r.noun} moves its asset, which is not checked yet`] };
-  const tokens = STABLE[network]?.[coin] ?? [];
-  // No contract known for the coin there: nothing to judge it by, which is
-  // not the same as wrong - a pasted EURC hash on Arbitrum read "moves no EURC".
-  if (!tokens.length) return { verdict: 'unchecked', notes: [`${coin} has no known contract on ${chain}, so it cannot be checked`] };
+  // The coin, or a short's asset for its loan and repayment (`legOf`).
+  const leg = legOf(t, stage, network);
+  const tokens = leg.tokens;
+  const unit = leg.label;
+  // No contract known for it there: nothing to judge it by, which is not the
+  // same as wrong - a pasted EURC hash on Arbitrum read "moves no EURC".
+  if (!tokens.length) return { verdict: 'unchecked', notes: [`${unit} has no known contract on ${chain}, so it cannot be checked`] };
   if (!tx.ok) flag('wrong', 'the transaction failed on chain');
   const want = Number(t[r.amount]);
   const moving = tx.transfers.filter(
@@ -717,14 +771,19 @@ export function auditStage(t, stage, wallet, tx) {
   // split-route purchase pasted by hand read "it moves 18,000.00 USDC".
   const moved = coinMoved(moving, want);
   const best = moved === null ? null : { amount: moved };
-  if (!best) {
-    flag('wrong', `it moves no ${coin} ${r.dir === 'in' ? 'into' : 'out of'} ${wallet.name} on ${chain}`);
+  if (!best && leg.asset && assetOf(t) === 'eth') {
+    // ETH borrowed or repaid through a lending gateway moves as native ETH,
+    // no token transfer, so the receipt shows none: not readable, not wrong,
+    // as a native ETH swap is only checked (below).
+    flag('check', `no WETH moves ${r.dir === 'in' ? 'into' : 'out of'} the wallet in it: native ETH, which cannot be read here?`);
+  } else if (!best) {
+    flag('wrong', `it moves no ${unit} ${r.dir === 'in' ? 'into' : 'out of'} ${wallet.name} on ${chain}`);
   } else {
     const off = Math.abs(best.amount - want);
-    if (off > Math.max(0.01, want * TOLERANCE)) {
-      flag('wrong', `it moves ${n2(best.amount)} ${coin}; the ${r.noun} is ${n2(want)}`);
-    } else if (off > Math.max(0.01, want * NEAR)) {
-      flag('check', `it moves ${n2(best.amount)} ${coin}; the ${r.noun} is ${n2(want)}`);
+    if (off > Math.max(leg.floor, want * TOLERANCE)) {
+      flag('wrong', `it moves ${leg.shown(best.amount)} ${unit}; the ${r.noun} is ${leg.shown(want)}`);
+    } else if (off > Math.max(leg.floor, want * NEAR)) {
+      flag('check', `it moves ${leg.shown(best.amount)} ${unit}; the ${r.noun} is ${leg.shown(want)}`);
     }
   }
   const assetTokens = ASSET_TOKEN[network]?.[assetOf(t)] ?? [];
@@ -732,9 +791,11 @@ export function auditStage(t, stage, wallet, tx) {
     const back = tx.transfers
       .filter((x) => tokens.includes(x.contractAddress) && (r.dir === 'in' ? x.from === w : x.to === w))
       .reduce((sum, x) => sum + amountOf(x), 0);
-    if (best && back >= best.amount / 2) flag('wrong', `a swap within ${coin}, not a ${r.noun}`);
-    else if (tx.transfers.some((x) => assetTokens.includes(x.contractAddress))) {
-      flag('check', `it also moves the asset: a purchase or sale, not a plain ${r.noun}?`);
+    if (best && back >= best.amount / 2) flag('wrong', `a swap within ${unit}, not a ${r.noun}`);
+    else if (tx.transfers.some((x) => leg.others.includes(x.contractAddress))) {
+      flag('check', leg.asset
+        ? `it also moves a stablecoin: a sale or rebuy, not a plain ${r.noun}?`
+        : `it also moves the asset: a purchase or sale, not a plain ${r.noun}?`);
     }
   } else if (Number(t[r.qty]) > 0) {
     const leg = tx.transfers
