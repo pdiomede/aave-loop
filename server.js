@@ -15,6 +15,7 @@ import {
   FIGURE_MAX,
   qtyAsPrinted,
   SELL_OVER_BUY,
+  rebuyRange,
   stages,
   reachedStages,
   tracksGas,
@@ -607,6 +608,17 @@ function checkShortChronology(row) {
   const shown = (v) => q(v).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
   if (row.sell_eth != null && row.borrow_amount != null && q(row.sell_eth) > q(row.borrow_amount)) {
     throw new BadRequest(`That is more than the ${shown(row.borrow_amount)} ${ticker} borrowed.`, 'sell_eth');
+  }
+  // Bought back in full: what was sold and what was owed, within a tenth
+  // (`rebuyRange`). A slipped digit inside the asset's price range saved.
+  if (row.buy_eth != null) {
+    const { sold, owed, min, max } = rebuyRange(row);
+    if (max !== null && row.buy_eth > max) {
+      throw new BadRequest(`That is more than 10% above the ${shown(owed)} ${ticker} owed on that day.`, 'buy_eth');
+    }
+    if (min !== null && row.buy_eth < min) {
+      throw new BadRequest(`That is more than 10% below the ${shown(sold)} ${ticker} sold.`, 'buy_eth');
+    }
   }
   if (row.repay_amount != null && row.borrow_amount != null) {
     if (q(row.repay_amount) < q(row.borrow_amount)) {

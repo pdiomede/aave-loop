@@ -1294,6 +1294,31 @@ await check('each stage is found by its coin\'s contract, direction, amount and 
   await api('DELETE', `/api/trades/${t.id}`);
 });
 
+await check('a short is bought back in full, never ten times what it owes', async () => {
+  const t = (
+    await api('POST', '/api/trades', borrow({
+      side: 'short', asset: 'eth', borrow_date: '2026-09-01', borrow_amount: '10', borrow_currency: 'USDC', borrow_apr: '2',
+      sell_date: '2026-09-01', sell_amount: '34500', sell_eth: '10', sell_gas_usd: '1',
+    }))
+  ).data;
+  // 100.164 for 30,049.20 is ETH at $300, inside ETH's range: it closed the
+  // trade $31,491 up where buying back 10.0164 for it is $4,444.80.
+  const slip = await api('PATCH', `/api/trades/${t.id}`, { buy_date: '2026-10-01', buy_amount: '30049.2', buy_eth: '100.164', buy_gas_usd: '1' });
+  assert.equal(slip.status, 400);
+  assert.equal(slip.data.field, 'buy_eth');
+  assert.match(slip.data.error, /more than 10% above the 10\.0164 ETH owed/);
+  const under = await api('PATCH', `/api/trades/${t.id}`, { buy_date: '2026-10-01', buy_amount: '30049.2', buy_eth: '9', buy_gas_usd: '1' });
+  assert.equal(under.status, 400);
+  assert.match(under.data.error, /more than 10% below the 10\.0000 ETH sold/);
+  const ok = await api('PATCH', `/api/trades/${t.id}`, { buy_date: '2026-10-01', buy_amount: '30049.2', buy_eth: '10.0164', buy_gas_usd: '1' });
+  assert.equal(ok.status, 200);
+  // The bound is what was owed, not a cap on the loan: a larger loan edited
+  // in afterwards still covers the buy-back.
+  const cut = await api('PATCH', `/api/trades/${t.id}`, { borrow_amount: '12' });
+  assert.equal(cut.status, 200, 'a larger loan still covers the buy-back');
+  await api('DELETE', `/api/trades/${t.id}`);
+});
+
 await check("a short's loan and repayment are found by its asset: WETH in, the last before the sale; WETH out, the first after the rebuy", async () => {
   const [day, next] = ['2026-10-12', '2026-10-13'];
   const w = SCAN;

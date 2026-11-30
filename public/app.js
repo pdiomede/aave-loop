@@ -3502,12 +3502,23 @@ function platformLabel(p, extra = '') {
  * added up (`breakdownTotal`), under a ruled line. Dollars only, so By
  * currency's native line has no total: its coins cannot be added.
  */
+/**
+ * A breakdown row's Borrowed, with the "not sold" chip when it leaves out a
+ * short not sold yet (`unsized`), as Total borrowed has it: a short has no
+ * dollar size until its sale, and unsaid, By platform read "Open 2, Borrowed
+ * $30,000.00" over a long and an unsold short. Not on By currency's Not sold
+ * yet row, whose name says it. One span, as `gainCellHtml` has it: below 760px
+ * the cell is a flex row, and as two items the figure floated mid-row, apart
+ * from the chip at the far edge.
+ */
+const borrowedCell = (r) => `<span>${isNum(r.borrowed) ? usd(r.borrowed) : dash}${notSold(r.unsized)}</span>`;
+
 function totalRow(total) {
   return `<tr class="table__total">
         <td data-label="">Total${total.missingFx ? ` ${RATE_MISSING}` : ''}</td>
         <td data-label="Closed" class="num">${total.closed || dash}</td>
         <td data-label="Open" class="num">${total.open || dash}</td>
-        <td data-label="Borrowed" class="num">${isNum(total.borrowed) ? usd(total.borrowed) : dash}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(total)}</td>
         <td data-label="Net gain" class="num ${gainClass(total.netGain)}">${signedUsd(total.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(total.avgPct)}">${pct(total.avgPct) || dash}</td>
       </tr>`;
@@ -3530,7 +3541,7 @@ function platformTable(rows, total) {
         <td data-label="Platform">${platformLabel(r.platform, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${isNum(r.borrowed) ? usd(r.borrowed) : dash}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(r)}</td>
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
@@ -3576,7 +3587,7 @@ function walletTable(rows, total) {
         <td data-label="Wallet">${label(r.wallet, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${isNum(r.borrowed) ? usd(r.borrowed) : dash}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(r)}</td>
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
@@ -3614,7 +3625,7 @@ function assetTable(rows, total) {
         <td data-label="Asset">${label(r.asset, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${isNum(r.borrowed) ? usd(r.borrowed) : dash}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(r)}</td>
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
@@ -4469,7 +4480,8 @@ function alertLogRow(a) {
   const trade = t
     ? `<span class="row__asset">${coin(t.borrow_currency)}<span class="row__stack">
          <span>Trade #${t.id}</span><small>${fmtDate(t.borrow_date)}${
-           d0.stages.bought ? ` &middot; ${esc(tickerOf(t))}` : ''
+           // A short borrowed its asset, so it names one before any buy.
+           d0.stages.bought || isShort(t) ? ` &middot; ${esc(tickerOf(t))}` : ''
          }</small></span></span>`
     : `Trade #${a.tradeId}`;
 
@@ -4508,10 +4520,11 @@ function alertLogRow(a) {
   // Armed, but on a trade that is no longer holding anything, so the sweep passes
   // over it. Brief now: such an alert is closed by the next save or sweep (see
   // `closeUnwatched` in alerts.js), but until then ARMED on its own would claim
-  // a watch that is not happening.
-  const st = d0 ? d0.stages : null;
+  // a watch that is not happening. Asked of `positionOpen`, both sides: on the
+  // long's own test, "bought and not sold", every armed alert on an open short
+  // - sold, nothing bought yet - read "not watched" while the sweep watched it.
   const suspended =
-    a.status === 'armed' && st && (!st.bought || st.sold)
+    a.status === 'armed' && d0 && !positionOpen(d0)
       ? `<span class="cell-note"><span class="chip chip--warn" tabindex="0"
            data-tip="${esc(TIPS.alerts.suspended)}">not watched<span class="sr-only">: ${esc(
              TIPS.alerts.suspended,

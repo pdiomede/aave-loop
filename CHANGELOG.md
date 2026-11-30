@@ -18,6 +18,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **Sorting by Amount put an open short last:** it sorted on the quantity bought back, not the quantity borrowed its cell shows.
 - **Stats' By currency counted a short not sold yet as a DAI trade,** the stand-in coin; it has a Not sold yet row, and the CSV leaves its currency empty. Stats' tips for Interest paid, Currency effect and Total borrowed now say how a short is counted.
 - **A trade's stage cards line up:** a card with no Edit or + Add button had a shorter heading, so its title and body sat higher than its neighbours'; and + Add no longer runs into a short's Rebought card edge.
+- **A short's rebought quantity was taken however far off:** 100.164 ETH for 30,049.20 (meant 10.0164) is ETH at $300, inside ETH's range, and closed the trade $31,491 up instead of $4,445. A buy-back must now be within 10% of what was sold and what was owed that day, on the form and the server.
+- **The Alerts list called every armed alert on an open short "not watched",** asking the long's test (bought, not sold); it asks the trade's own side now, and names the short's asset.
+- **Stats' By platform, By wallet and By asset left a short not sold yet out of Borrowed without saying so** ("Open 2, Borrowed $30,000.00"); the row and the Total carry the "not sold" chip the Total borrowed tile has.
 
 ## [3.0.1] - 2026-11-29
 

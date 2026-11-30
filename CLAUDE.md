@@ -601,7 +601,11 @@ opened the position (`openingStage`); a goal below the price fires on a fall
 the short's own test (sold, not bought back, not repaid); `/holding` lists a short's
 quantity owed as negative, `shortNow`, never added to what is held. The side can
 change only while nothing past the borrow is recorded, and with `borrow_amount` sent
-again (`checkSideChange`). Onchain, a short's loan is its asset coming in and its
+again (`checkSideChange`). A buy-back is in full: within a tenth of what was sold
+and what was owed that day (`rebuyRange`, shared by `checkShortChronology` and
+`shortQtyError`), since a slipped digit inside the asset's price range passed. Anything
+asking whether a position is open asks `positionOpen` (page) or `HOLDING` (SQL), never
+"bought and not sold". Onchain, a short's loan is its asset coming in and its
 repayment the asset going out (`legOf` in etherscan.js: WETH, cbBTC, WBTC, SOL as
 lamports or wSOL, PSOL), matched to the asset's last place; its loan is the last
 before its sale and its repayment the first after its rebuy (`anchorsOf`, and

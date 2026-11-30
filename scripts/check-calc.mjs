@@ -1267,6 +1267,26 @@ check('Stats files a short not sold yet under no coin, and the CSV names none', 
   assert.equal(at(rows[0], 'currency'), '');
 });
 
+check('By platform, wallet and asset say when a short not sold yet is left out of Borrowed, as the tile does', () => {
+  // On Aave, from wallet 1: a long still open, 30,000 USDC borrowed, and 10
+  // ETH borrowed short, not sold yet. Both rows count two open trades and
+  // borrow 30,000: the short has no dollar size until its sale, and the rows
+  // and their Total have to say so, as Total borrowed does.
+  const long = { id: 72, side: 'long', borrow_currency: 'USDC', borrow_date: '2026-09-01', borrow_amount: 30000, borrow_apr: 0, platform: 'aave', wallet_id: 1 };
+  const unsold = { ...shortOpen({ id: 71 }), platform: 'aave', wallet_id: 1, sell_date: null, sell_amount: null, sell_eth: null, sell_gas_usd: null };
+  const r = summaryReport([long, unsold], AS_OF);
+  assert.equal(r.totalBorrowedUnsized, 1);
+  for (const [name, rows] of [['platform', r.byPlatform], ['wallet', r.byWallet]]) {
+    assert.deepEqual(rows.map((b) => [b.open, b.borrowed, b.unsized]), [[2, 30000, 1]], name);
+  }
+  // By asset: the short is ETH from its loan, the long has bought nothing yet.
+  assert.deepEqual(r.byAsset.map((b) => [b.asset, b.borrowed, b.unsized]), [['eth', null, 1], [null, 30000, 0]]);
+  // By currency files it under no coin, a row that says so in its name.
+  assert.deepEqual(r.byCurrency.map((b) => [b.currency, b.unsized]), [['USDC', 0], [null, 1]]);
+  const total = breakdownTotal(r);
+  assert.deepEqual([total.open, total.borrowed, total.unsized], [2, 30000, 1]);
+});
+
 check('longs and shorts that won, lost and broke even: Stats adds them up and scores them', () => {
   // Long: 33,000 less 30,000, interest 98.63 and $12 fees is +2,889.37; sold
   // for 29,000 it is -1,110.63. Short: +4,488.00 (above); bought back for

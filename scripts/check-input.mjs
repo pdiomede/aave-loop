@@ -472,6 +472,25 @@ check('a short sells no more than it borrowed, at a price its asset could trade 
   assert.equal(validateField('borrow_amount', '9', { ...t, sell_eth: 10 }), 'You already sold 10.0000 ETH.');
 });
 
+check('a short buys back what it sold and owes, not ten times it', () => {
+  // 10 ETH borrowed at 2% on 1 September, sold for 34,500; on 1 October 10.0164
+  // is owed. A slipped digit, 100.164 for 30,049.20, is ETH at $300, inside
+  // ETH's range: saved, the trade closed $27,000 up on the $3,000 its cost
+  // came to. Short of what was sold by a tenth is no full buy-back either.
+  const t = { side: 'short', asset: 'eth', borrow_date: '2026-09-01', borrow_amount: 10, borrow_apr: 2, sell_eth: 10, sell_amount: 34500, buy_date: '2026-10-01', buy_amount: 30049.2 };
+  assert.equal(validateField('buy_eth', '10.0164', t), null);
+  assert.equal(validateField('buy_eth', '11', t), null, 'within a tenth of what is owed');
+  assert.equal(validateField('buy_eth', '100.164', t), 'That is more than 10% above the 10.0164 ETH owed on that day.');
+  assert.equal(validateField('buy_eth', '9.1', t), null, 'within a tenth of what was sold');
+  assert.equal(validateField('buy_eth', '9', t), 'That is more than 10% below the 10.0000 ETH sold.');
+  // The same pair from the other side, on the Sold and Borrowed forms.
+  const back = { ...t, buy_eth: 10.0164 };
+  assert.equal(validateField('sell_eth', '10', back), null);
+  assert.equal(validateField('sell_eth', '10', { ...back, buy_eth: 9 }), 'You rebought 9.0000 ETH, more than 10% below this.');
+  assert.equal(validateField('borrow_amount', '10', back), null);
+  assert.equal(validateField('borrow_amount', '10', { ...back, sell_eth: 1, buy_eth: 100.164 }), 'You rebought 100.1640 ETH, more than 10% above what this owed then.');
+});
+
 check('a short\'s dates run borrow, sale, buy-back, repayment', () => {
   const t = { side: 'short', borrow_date: '2026-09-01', sell_date: '2026-09-02', buy_date: '2026-09-10' };
   assert.equal(validateField('buy_date', '2026-09-01', t), 'Rebought date cannot be before the sale.');
