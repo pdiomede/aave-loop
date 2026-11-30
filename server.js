@@ -764,8 +764,14 @@ const selectOne = prepare('SELECT * FROM trades WHERE id = ?');
 
 app.get('/api/version', (_req, res) => res.json({ version: pkg.version }));
 
-app.get('/api/trades', (_req, res) => {
-  res.json(selectAll.all().map(withDerived));
+// `?derived=0` answers the rows alone. The page works every figure out itself,
+// on its reader's calendar, and dropped the server's (`withoutDerived`): yet
+// each load derived every trade here and sent them, 60% of the reply - at
+// 5,000 trades 8.7 MB and 54 ms of work, where the rows are 3.5 MB. Without
+// it, as before, for any other caller.
+app.get('/api/trades', (req, res) => {
+  const rows = selectAll.all();
+  res.json(req.query.derived === '0' ? rows : rows.map(withDerived));
 });
 
 app.get('/api/summary', (_req, res) => {
@@ -1148,16 +1154,23 @@ app.get('/api/alerts/log', (_req, res) => res.json({ alerts: alertLog() }));
 // $0.00 goal", a goal that never fires - and the preview rendered goals above
 // the ceiling that the save then refused.
 
+/**
+ * Why a trade takes no goal now, in its side's words: a short's position is
+ * open from its sale to its buy-back, and it never holds its asset, so "only
+ * applies while the ETH is held" told it nothing it could act on.
+ */
+const notHeldText = (trade) =>
+  isShort(trade)
+    ? 'A price alert only applies while the short is open: sold, and not yet rebought.'
+    : `A price alert only applies while the ${assetMeta(trade).ticker} is held.`;
+
 app.put('/api/trades/:id/alert', async (req, res, next) => {
   try {
     const id = idParam(req.params.id);
     const trade = id === null ? undefined : selectOne.get(id);
     if (!trade) return res.status(404).json({ error: 'Trade not found.' });
 
-    const { ticker } = assetMeta(trade);
-    if (derive(trade).status !== STATUS.HOLDING) {
-      throw new BadRequest(`A price alert only applies while the ${ticker} is held.`, 'goal_price');
-    }
+    if (derive(trade).status !== STATUS.HOLDING) throw new BadRequest(notHeldText(trade), 'goal_price');
 
     // The same parser the browser uses, so "3,000" cannot mean one thing in
     // the form and another here.
@@ -1193,9 +1206,7 @@ app.put('/api/trades/:id/alert', async (req, res, next) => {
     // and a delete made the insert fail its foreign key and answer 500.
     const live = selectOne.get(id);
     if (!live) return res.status(404).json({ error: 'Trade not found.' });
-    if (derive(live).status !== STATUS.HOLDING) {
-      throw new BadRequest(`A price alert only applies while the ${ticker} is held.`, 'goal_price');
-    }
+    if (derive(live).status !== STATUS.HOLDING) throw new BadRequest(notHeldText(live), 'goal_price');
     // Nor across a change of asset meanwhile: the price read above was the
     // other market's, and the goal was typed against it.
     if (marketOf(live) !== market) {

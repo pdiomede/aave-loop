@@ -246,6 +246,8 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
   // move)" under a total of two euro trades named one trade's move as the
   // whole of it.
   let moveGap = false;
+  // What the move is since: a long's purchase, an open short's sale, or both.
+  const since = new Set();
   // The rows by platform, in cents as printed like the total, for the line
   // per platform under it. A trade from before the platform was asked for is
   // filed under null, "Not recorded", so the lines still add up.
@@ -289,6 +291,15 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
         if (Number.isFinite(t.buy_fx) && Number.isFinite(d.ethHeld)) {
           moved += cents(-asPrinted(t.buy_amount) * (today - t.buy_fx));
           movedKnown = true;
+          since.add('purchase');
+        } else if (shortNow(d) > 0 && Number.isFinite(d.sellUsd)) {
+          // An open short's sale is marked at today's rate (`shortProceedsUsd`),
+          // so its move is that less the sale at its own day's, as each is
+          // printed. Counted as a gap, a euro short beside a euro long hid
+          // the long's move as well as its own.
+          moved += cents(asPrinted(asPrinted(t.sell_amount) * today)) - cents(d.sellUsd);
+          movedKnown = true;
+          since.add('sale');
         } else moveGap = true;
       }
     }
@@ -394,7 +405,8 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
     // A euro loan is marked at today's rate rather than the one it was bought
     // at, and a figure has to say how it was arrived at.
     const at = [...marked].map((c) => `${c} at ${fxNow[c].toFixed(4)}`).join(', ');
-    const move = movedKnown && !moveGap ? ` (${signedUsd(moved / 100)} of it from the move since purchase)` : '';
+    const move =
+      movedKnown && !moveGap ? ` (${signedUsd(moved / 100)} of it from the move since ${['purchase', 'sale'].filter((k) => since.has(k)).join(' or ')})` : '';
     head.push(
       `Unrealised ${escHtml(signedUsd(gain / 100))} after ${less}${caveat}${at ? `, ${escHtml(`${at} today${move}`)}` : ''}`,
     );
@@ -514,7 +526,7 @@ function fit(lines, budget) {
  * page uses, so the two cannot drift apart - and under them what is held of
  * each asset, from `holdingTotals`, valued at its own market's price.
  */
-export function summaryText(s, held = []) {
+export function summaryText(s, held = [], owed = []) {
   const rows = [
     [
       'Realized net gain',
@@ -536,7 +548,12 @@ export function summaryText(s, held = []) {
       s.openCount
         ? `${s.openCount}${Number.isFinite(s.deployed) ? ` (${usd(s.deployed)})` : ''}${
             s.deployedMissingFx ? ' (some without a rate)' : ''
-          }${s.deployedUnsized ? ' (a short not sold yet left out)' : ''}`
+          }${
+            // Counted: "a short" read the same over three of them.
+            s.deployedUnsized
+              ? ` (${s.deployedUnsized === 1 ? 'a short' : `${s.deployedUnsized} shorts`} not sold yet left out)`
+              : ''
+          }`
         : '0',
     ],
     // ETH and cbBTC held now, a line each, totalled as /holding totals them.
@@ -545,6 +562,13 @@ export function summaryText(s, held = []) {
     ...held.map((h) => [
       `${h.ticker} held`,
       `${totalText(h)}${Number.isFinite(h.price) ? ` (${usd(h.total * h.price)})` : ''}`,
+    ]),
+    // And what the open shorts owe, a line per asset, apart from what is held
+    // as /holding keeps it (`shortNow`): listed under Open positions, they
+    // had no line of their own here, only the longs' "held".
+    ...owed.map((h) => [
+      `${h.ticker} owed`,
+      `${totalText(h)}${Number.isFinite(h.price) ? ` (${usd(h.total * h.price)} to buy back)` : ''}`,
     ]),
   ];
 
@@ -558,9 +582,11 @@ export function summaryText(s, held = []) {
   // A held line valued at a price the service could not refresh says so, as
   // /holding and /price do: it read "ETH held: 4.0000 ETH ($12,000.00)" at a
   // price three hours old, with nothing to tell it from a fresh one.
-  const markets = [...new Set(held.filter((h) => Number.isFinite(h.price)).map((h) => h.market))];
-  const notes = held
-    .filter((h, i) => Number.isFinite(h.price) && worthSaying(h.ageMs) && held.findIndex((o) => o.market === h.market) === i)
+  // Over the shorts' lines too, valued at the same prices.
+  const lines = [...held, ...owed];
+  const markets = [...new Set(lines.filter((h) => Number.isFinite(h.price)).map((h) => h.market))];
+  const notes = lines
+    .filter((h, i) => Number.isFinite(h.price) && worthSaying(h.ageMs) && lines.findIndex((o) => o.market === h.market) === i)
     .map((h) => `<i>At the ${markets.length > 1 ? `${h.market} price` : 'price'} last fetched ${escHtml(fetchedWhen(h.ageMs))}.</i>`);
 
   return `<b>Summary</b>\n<pre>${escHtml(body)}</pre>${notes.length ? `\n${notes.join('\n')}` : ''}`;
@@ -672,19 +698,20 @@ export async function summaryMessage() {
   if (!db.open) return CLOSED;
   let summary;
   let held;
+  let owed;
   try {
     summary = summarize(prepare('SELECT * FROM trades').all());
-    held = heldTotals(heldRows());
+    const rows = heldRows();
+    held = heldTotals(rows);
+    owed = heldTotals(rows, shortNow);
   } catch (err) {
     console.error('Could not read the ledger for a summary:', err.message);
     return 'Could not read the ledger just now. Try again in a moment.';
   }
   // The price of each market something is held in, to value it; a market the
   // service cannot price leaves the quantity standing alone.
-  const markets = [...new Set(held.map((h) => h.market))];
+  const markets = [...new Set([...held, ...owed].map((h) => h.market))];
   const quotes = markets.length ? await marketPrices({ markets }) : {};
-  return summaryText(
-    summary,
-    held.map((h) => ({ ...h, price: quotes[h.market]?.price ?? null, ageMs: quotes[h.market]?.ageMs })),
-  );
+  const priced = (h) => ({ ...h, price: quotes[h.market]?.price ?? null, ageMs: quotes[h.market]?.ageMs });
+  return summaryText(summary, held.map(priced), owed.map(priced));
 }

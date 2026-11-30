@@ -491,6 +491,19 @@ check('a short buys back what it sold and owes, not ten times it', () => {
   assert.equal(validateField('borrow_amount', '10', { ...back, sell_eth: 1, buy_eth: 100.164 }), 'You rebought 100.1640 ETH, more than 10% above what this owed then.');
 });
 
+check('a short\'s amount, typed after its quantity, is held to the asset\'s price range too', () => {
+  // The Sold and Rebought forms ask the quantity first: 345,000 typed for
+  // 34,500 is ETH at $34,500, out of ETH's range, and was refused only at Save.
+  const t = { side: 'short', asset: 'eth', borrow_currency: 'USDC', borrow_date: '2026-09-01', borrow_amount: 10, borrow_apr: 2, sell_eth: 10 };
+  assert.equal(validateField('sell_amount', '34500', t), null);
+  assert.equal(validateField('sell_amount', '345000', t), 'That is 34,500 USDC per ETH. Check the amount and the ETH.');
+  const back = { ...t, sell_amount: 34500, buy_date: '2026-10-01', buy_eth: 10.0164 };
+  assert.equal(validateField('buy_amount', '30049.20', back), null);
+  assert.equal(validateField('buy_amount', '300492', back), 'That is 30,000 USDC per ETH. Check the amount and the ETH.');
+  // No quantity yet, nothing to judge it by.
+  assert.equal(validateField('sell_amount', '345000', { ...t, sell_eth: null }), null);
+});
+
 check('a short\'s dates run borrow, sale, buy-back, repayment', () => {
   const t = { side: 'short', borrow_date: '2026-09-01', sell_date: '2026-09-02', buy_date: '2026-09-10' };
   assert.equal(validateField('buy_date', '2026-09-01', t), 'Rebought date cannot be before the sale.');

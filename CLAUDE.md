@@ -306,6 +306,10 @@ rest out again after a restart; the one in flight may be answered twice.
 
 `public/app.js` is the whole interface: template literals rendered into mount points
 with `innerHTML`, one delegated `click` listener on `document.body`, no framework.
+It loads the ledger as `GET /api/trades?derived=0`, the rows alone, and derives every
+figure itself on its reader's calendar; the server's `derived` was 60% of the reply and
+was dropped (`withoutDerived`). Without the parameter the route answers with it, for
+other callers and the checks.
 
 - **Anything from outside goes through `esc()`.** `fmtDate` escapes its own output, so
   double-escaping is also a defect.
@@ -599,7 +603,10 @@ coin (Settled in), then the amount received, and Rebought the quantity, then the
 opened the position (`openingStage`); a goal below the price fires on a fall
 (`directionFor` needs nothing new). `HOLDING` in alerts.js and `/holding`'s query ask
 the short's own test (sold, not bought back, not repaid); `/holding` lists a short's
-quantity owed as negative, `shortNow`, never added to what is held. The side can
+quantity owed as negative, `shortNow`, never added to what is held, and `/summary` a
+line per asset owed. The Rebought quantity starts on what the buy-back needs that day
+(`rebuyOn`) and follows its date until a figure is typed (`data-auto`, as the
+repayment's amount does). The side can
 change only while nothing past the borrow is recorded, and with `borrow_amount` sent
 again (`checkSideChange`). A buy-back is in full: within a tenth of what was sold
 and what was owed that day (`rebuyRange`, shared by `checkShortChronology` and

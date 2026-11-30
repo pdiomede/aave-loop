@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **A short is worked out as one:** it borrows the asset (ETH, cbBTC, WBTC, SOL or PSOL), sells it for a stablecoin, buys it back and repays the asset, gaining when the price falls. Until now Short was only a label on a long. Its cards run Borrowed (the asset, its quantity and APR), Sold (the quantity, the coin it is settled in, and the amount received), Rebought, Repaid; its interest is in the asset; its alert fires on a fall; `/holding` lists what it owes. The CSV gains a `side` column, and a short's loan and repayment are written as quantities.
 - **Long or short can change only while nothing past the borrow is recorded,** with the amount entered again: it decides whether the loan is the coin or the asset.
 - **Get onchain data finds a short's loan and repayment,** by its asset coming in and going out (WETH, cbBTC, WBTC, SOL, PSOL), and the hash audit checks them. A loan or repayment made as native ETH is not seen, and says so.
+- **The page reads the ledger without the server's derived figures,** which it threw away and works out itself (`GET /api/trades?derived=0`): 60% less to send on every load, and no deriving every trade on the server. Without the parameter the route answers as before.
 
 ### Fixed
 
@@ -21,6 +22,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **A short's rebought quantity was taken however far off:** 100.164 ETH for 30,049.20 (meant 10.0164) is ETH at $300, inside ETH's range, and closed the trade $31,491 up instead of $4,445. A buy-back must now be within 10% of what was sold and what was owed that day, on the form and the server.
 - **The Alerts list called every armed alert on an open short "not watched",** asking the long's test (bought, not sold); it asks the trade's own side now, and names the short's asset.
 - **Stats' By platform, By wallet and By asset left a short not sold yet out of Borrowed without saying so** ("Open 2, Borrowed $30,000.00"); the row and the Total carry the "not sold" chip the Total borrowed tile has.
+- **A short's Rebought quantity followed today, not its date:** dated three weeks back, it started 0.0115 ETH of interest over what was owed. It follows the date until a figure is typed, as the repayment does.
+- **A short's amount received or spent, typed after its quantity, is checked against it when the field is left,** not only at Save: 345,000 for 10 ETH is ETH at $34,500.
+- **The Sold form's Amount received went back to the saved coin across a redraw,** beside the coin picked in Settled in.
+- **New trade forgot the coin picked when Long was switched to Short and back.**
+- **`/summary` lists what open shorts owe** ("ETH owed: 9.5167 ETH ($28,550.10 to buy back)") and counts the unsold ones; **`/holding` gives a euro short's currency move,** since its sale, where it hid a euro long's move too.
+- **Short-side wording:** a refused alert, the Alerts legend and "not watched" tip, and the Closed chip's tip spoke only of a long ("while the ETH is held", "sold, or the purchase undone", "Sold and repaid"); Total borrowed with nothing sized shows "no rate" and "not sold" when both apply; the Alerts list draws a short by its asset, not the placeholder DAI.
 
 ## [3.0.1] - 2026-11-29
 

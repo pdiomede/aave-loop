@@ -348,13 +348,15 @@ const TIPS = {
       'The trade the goal is on. A new goal replaces one not yet reached, and adds a row otherwise; a reached goal still waiting to be sent is kept, as FAILED.',
     goal: "The price to wait for, in USD, of what the trade holds: BTC's for a cbBTC trade, and every other asset's own - ETH's, WBTC's, SOL's or PSOL's.",
     direction:
-      "Set when saved, against the market's price at that moment, or the purchase price when no recent price could be had. A goal above it waits for a rise; below it, for a fall.",
+      "Set when saved, against the market's price at that moment, or the price the position opened at (a long's purchase, a short's sale) when no recent price could be had. A goal above it waits for a rise; below it, for a fall.",
+    // Both sides' words: a short's position closes on its buy-back, and
+    // "sold, or the purchase undone" described only a long's.
     status:
       'ARMED: still watched. FIRED: goal reached. FAILED: not delivered - three failed tries, or replaced by a new goal before it went. ' +
-      'CLOSED: the trade stopped holding what it bought (sold, or the purchase undone), or its asset changed, so it is no longer watched. ' +
+      'CLOSED: the position closed (a long sold, a short rebought, or the swap that opened it undone), or its asset changed, so it is no longer watched. ' +
       '"not sent": reached, but not delivered. Under ARMED it goes once Telegram takes it; under FIRED, FAILED or CLOSED it will not.',
     suspended:
-      'Nothing held now (sold, or the purchase undone), so this goal is not checked. It closes at the next check.',
+      'No position open now (a long sold, a short rebought, or the swap that opened it undone), so this goal is not checked. It closes at the next check.',
     set: 'When it was saved.',
     firedAt: 'When the goal was reached, and at what price. A dash until it is.',
   },
@@ -611,7 +613,8 @@ const FILTER_LABELS = { all: 'All', closed: 'Closed', open: 'Open', holding: 'Ho
    loan alone, before the purchase or after the sale. */
 const FILTER_TIPS = {
   all: 'Every trade on this tab, whatever its status.',
-  closed: 'Sold and repaid: the result is final.',
+  // Both swaps, either side's: a short is rebought, not sold, before it is repaid.
+  closed: 'Both swaps done and the loan repaid: the result is final.',
   open:
     'Only the borrowed amount: the loan is out, but no leveraged position is open. ' +
     'Before the first swap, or after the second and not yet repaid.',
@@ -1018,7 +1021,9 @@ let writeSeq = 0;
 async function loadTrades() {
   const seq = ++loadSeq;
   const wroteAt = writeSeq;
-  const rows = (await api('/api/trades')).map(withoutDerived);
+  // The rows alone (`?derived=0`): the figures are worked out here, so the
+  // server's were derived and sent only to be dropped.
+  const rows = (await api('/api/trades?derived=0')).map(withoutDerived);
   if (seq !== loadSeq || wroteAt !== writeSeq) return false;
   state.trades = rows;
   state.loaded = true;
@@ -2048,7 +2053,13 @@ function applySide(form, trade = {}) {
   const editor = form.dataset.stageForm === 'borrow';
   if (!grid || !(editor || form.id === 'borrow-form')) return;
   const back = keepingFocus(form);
-  grid.outerHTML = borrowFields({ ...trade, ...payloadOf(form) }, { platform: editor });
+  // The coin picked while Long was showing, kept on the form while Short hides
+  // its picker: Long, Short, then Long again came back on the first coin, the
+  // EURC picked gone.
+  const picked = form.elements.borrow_currency?.value;
+  if (picked) form.dataset.coin = picked;
+  const kept = form.dataset.coin ? { borrow_currency: form.dataset.coin } : {};
+  grid.outerHTML = borrowFields({ ...trade, ...kept, ...payloadOf(form) }, { platform: editor });
   syncGasFields(form);
   back();
   const amount = form.elements.borrow_amount?.value ?? '';
@@ -2085,7 +2096,7 @@ function buyFields(t, saved = t) {
     const date = t.buy_date || todayISO();
     return `<div class="grid">
     ${field({ name: 'buy_date', label: 'Rebought date', tip: `Day you bought the ${ticker} back.`, type: 'date', value: date, autofocus: true })}
-    ${field({ name: 'buy_eth', label: `${ticker} rebought`, tip: `${ticker} received: what the repayment needs, the loan and its interest, less any of the loan never sold.`, type: 'number', value: t.buy_eth ?? rebuyOn(t, date), suffix: ticker, placeholder })}
+    ${field({ name: 'buy_eth', label: `${ticker} rebought`, tip: `${ticker} received: what the repayment needs, the loan and its interest, less any of the loan never sold.`, type: 'number', value: t.buy_eth ?? rebuyOn(t, date), suffix: ticker, placeholder, auto: t.buy_eth == null })}
     ${field({ name: 'buy_amount', label: 'Amount spent', tip: `Stablecoins spent buying the ${ticker} back.`, type: 'number', value: t.buy_amount ?? '', suffix: unitOf(t) })}
     ${gasField(t, 'buy_gas_usd', SWAP_FEE, `What the swap back into ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
   </div>`;
@@ -2239,6 +2250,21 @@ function refreshHints(form, trade, stage) {
     if (merged[`${s}_date`] !== saved[`${s}_date`]) {
       merged[`${s}_fx`] = null;
       merged[`${s}_fx_date`] = null;
+    }
+  }
+
+  // A short's rebought quantity starts as what the buy-back needs on its date
+  // (`rebuyOn`) and follows the date until a figure is typed, as the
+  // repayment's amount does: worked out for today and left there, a buy-back
+  // dated three weeks back started 0.0115 ETH of interest over what was owed.
+  if (stage === 'buy' && isShort(merged)) {
+    const qtyInput = form.querySelector('input[name="buy_eth"]');
+    if (qtyInput?.dataset.auto === '1') {
+      const fresh = rebuyOn(saved, merged.buy_date);
+      if (fresh !== '' && String(fresh) !== qtyInput.value) {
+        qtyInput.value = fresh;
+        merged.buy_eth = fresh;
+      }
     }
   }
 
@@ -3179,7 +3205,9 @@ function captureDraft() {
     id: Number(form.dataset.trade),
     stage: form.dataset.stageForm,
     values: payloadOf(form),
-    auto: !!form.querySelector('input[name="repay_amount"][data-auto="1"]'),
+    // The fields still following their date (`data-auto`): the repayment's
+    // amount, a short's rebought quantity.
+    auto: [...form.querySelectorAll('input[data-auto="1"]')].map((i) => i.name),
     // The flagged field too. Only the values came back across a redraw, so a
     // refused repayment of 1 returned unflagged, and its hints were worked
     // out from it: "Net gain +10,494.00 USDC".
@@ -3228,14 +3256,20 @@ function restoreDraft(draft) {
   }
   const unit = form.querySelector('[data-field="borrow_amount"] .control__suffix');
   if (unit && draft.values.borrow_currency && draft.values.side !== 'short') unit.textContent = draft.values.borrow_currency;
+  // A short's Sold form picks its coin (Settled in) above the amount received,
+  // whose unit the input handler follows; across a redraw it came back in the
+  // saved coin, "34,500 USDC" beside EURC picked.
+  const received = form.querySelector('[data-field="sell_amount"] .control__suffix');
+  if (received && draft.values.borrow_currency) received.textContent = draft.values.borrow_currency;
   // And the pickers, whose buttons are drawn from the saved trade too - the
   // asset's among them, in the heading outside the form.
   const outside = form.id ? document.querySelectorAll(`[data-field-of="${form.id}"] [data-coin-select]`) : [];
   for (const box of [...form.querySelectorAll('[data-coin-select]'), ...outside]) syncCoinSelect(box);
   // A platform picked but not saved: its gas field as the pick says.
   syncGasFields(form);
-  const repay = form.querySelector('input[name="repay_amount"]');
-  if (repay && !draft.auto) delete repay.dataset.auto;
+  for (const input of form.querySelectorAll('input[data-auto="1"]')) {
+    if (!draft.auto.includes(input.name)) delete input.dataset.auto;
+  }
   if (draft.flagged?.message) showFormError(form, draft.flagged.message, draft.flagged.name, { focus: false });
   return true;
 }
@@ -4006,11 +4040,10 @@ function perfGrid(r, app = '') {
         'Total borrowed',
         r.totalBorrowed > 0
           ? `${usd(r.totalBorrowed)}${r.totalBorrowedMissingFx ? ` ${RATE_MISSING}` : ''}${notSold(r.totalBorrowedUnsized)}`
-          : r.totalBorrowedMissingFx
-            ? RATE_MISSING
-            : r.totalBorrowedUnsized
-              ? NOT_SOLD
-              : '',
+          : // Each reason the total is empty, both when both apply: a euro loan
+            // waiting on its rate beside a short not sold yet read "no rate"
+            // alone, as if the rate were all that was missing.
+            [r.totalBorrowedMissingFx ? RATE_MISSING : '', r.totalBorrowedUnsized ? NOT_SOLD : ''].filter(Boolean).join(' '),
         '',
         tip(TIPS.totalBorrowed),
       )
@@ -4478,7 +4511,10 @@ function alertLogRow(a) {
   const t = state.trades.find((x) => x.id === a.tradeId);
   const d0 = t ? derive(t) : null;
   const trade = t
-    ? `<span class="row__asset">${coin(t.borrow_currency)}<span class="row__stack">
+    ? // A short by its asset, as its table row draws it: until its sale its
+      // coin is only the stand-in, and one whose sale was undone was listed
+      // with a DAI logo nobody picked.
+      `<span class="row__asset">${isShort(t) ? assetMark(t, 26) : coin(t.borrow_currency)}<span class="row__stack">
          <span>Trade #${t.id}</span><small>${fmtDate(t.borrow_date)}${
            // A short borrowed its asset, so it names one before any buy.
            d0.stages.bought || isShort(t) ? ` &middot; ${esc(tickerOf(t))}` : ''
@@ -6308,7 +6344,13 @@ function alertNotHeld(t) {
   state.page = pageOfTrade(t.id);
   render();
   focusInView(document.querySelector(`#table-mount .row[data-trade="${t.id}"]`));
-  toast(`This trade no longer holds its ${tickerOf(t)}: a price alert only applies while it is held.`);
+  // In the trade's side's words, as the server's refusal (`notHeldText`): a
+  // short never holds its asset, and its position closes on the buy-back.
+  toast(
+    isShort(t)
+      ? 'This short is no longer open: a price alert only applies between its sale and its buy-back.'
+      : `This trade no longer holds its ${tickerOf(t)}: a price alert only applies while it is held.`,
+  );
 }
 
 async function openAlertDialog(id) {
@@ -7484,7 +7526,7 @@ function wire() {
       }
       return;
     }
-    if (input.name === 'repay_amount' && e.isTrusted) delete input.dataset.auto;
+    if ((input.name === 'repay_amount' || input.name === 'buy_eth') && e.isTrusted) delete input.dataset.auto;
     const trade = state.trades.find((t) => t.id === Number(stageForm.dataset.trade));
     if (resides && stageForm.dataset.stageForm === 'borrow') applySide(stageForm, trade);
     // Every label, unit and tip on the form follows the asset picked.

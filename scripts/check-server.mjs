@@ -373,6 +373,28 @@ await check('a borrow with no gas fee is saved, its fee not recorded', async () 
   assert.deepEqual(t1.derived.feesMissing, ['borrow']);
 });
 
+await check('the ledger is read without its derived figures when the page asks (?derived=0), with them otherwise', async () => {
+  const bare = await api('GET', '/api/trades?derived=0');
+  assert.equal(bare.status, 200);
+  const row = bare.data.find((t) => t.id === t1.id);
+  assert.equal(row.borrow_amount, 30000);
+  assert.equal('derived' in row, false);
+  const full = (await api('GET', '/api/trades')).data.find((t) => t.id === t1.id);
+  assert.equal(full.derived.status, 'OPEN');
+});
+
+await check('a goal refused on a trade with no open position says so in its side\'s words', async () => {
+  const long = await api('PUT', `/api/trades/${t1.id}/alert`, { goal_price: 3000 });
+  assert.equal(long.status, 400);
+  assert.equal(long.data.error, 'A price alert only applies while the ETH is held.');
+  // A short never holds its asset: its position is open from its sale to its buy-back.
+  const short = (await api('POST', '/api/trades', borrow({ side: 'short', borrow_amount: '10' }))).data;
+  const r = await api('PUT', `/api/trades/${short.id}/alert`, { goal_price: 3000 });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.error, 'A price alert only applies while the short is open: sold, and not yet rebought.');
+  await api('DELETE', `/api/trades/${short.id}`);
+});
+
 await check('a new trade must say where it was run, Aave, Ether.fi or Morpho, by id in any case', async () => {
   const { platform, ...none } = borrow();
   const missing = await api('POST', '/api/trades', none);
@@ -2716,6 +2738,34 @@ await check('/summary says what is held of each asset, valued at its own market'
   assert.match(text, /\nETH held: +4\.0000 ETH \(\$12,000\.00\)\n/);
   assert.match(text, /\ncbBTC held: +0\.10000000 cbBTC<\/pre>$/);
   assert.doesNotMatch(summaryText(summarize([])), /held:/, 'nothing held, no line');
+});
+
+await check('/summary lists what open shorts owe, apart from what is held, and counts the unsold ones', async () => {
+  const { summaryText } = await import('../report.js');
+  const { summarize } = await import('../lib/calc.js');
+  const short = (id) => ({ id, side: 'short', asset: 'eth', platform: 'aave', borrow_currency: 'DAI', borrow_date: today, borrow_amount: 10, borrow_apr: 2 });
+  const text = summaryText(
+    summarize([short(1), short(2)]),
+    [{ asset: 'eth', ticker: 'ETH', market: 'ETH', total: 4, price: 3000 }],
+    [{ asset: 'eth', ticker: 'ETH', market: 'ETH', total: 9.5167, price: 3000 }],
+  );
+  // 9.5167 ETH at $3,000 is $28,550.10.
+  assert.match(text, /\nETH owed: +9\.5167 ETH \(\$28,550\.10 to buy back\)<\/pre>$/);
+  assert.match(text, /\nETH held: +4\.0000 ETH \(\$12,000\.00\)\n/);
+  assert.match(text, /\(2 shorts not sold yet left out\)/);
+  assert.match(summaryText(summarize([short(1)])), /\(a short not sold yet left out\)/);
+});
+
+await check('/holding gives the euro move of an open short beside a long, since each one\'s sale or purchase', async () => {
+  const long = { id: 1, platform: 'aave', borrow_date: today, borrow_amount: 10000, borrow_currency: 'EURC', borrow_apr: 0,
+    buy_date: today, buy_amount: 10000, buy_eth: 4, buy_gas_usd: 0, borrow_gas_usd: 0, borrow_fx: 1.05, buy_fx: 1.05 };
+  const short = { id: 2, side: 'short', asset: 'eth', platform: 'aave', borrow_date: today, borrow_amount: 10, borrow_currency: 'EURC',
+    borrow_apr: 0, borrow_gas_usd: 0, sell_date: today, sell_eth: 10, sell_amount: 30000, sell_gas_usd: 0, sell_fx: 1.08 };
+  // The long's 10,000 EURC from 1.05 to 1.17 is -$1,200.00; the short's
+  // 30,000 EURC received, from 1.08 to 1.17, is +$2,700.00.
+  const text = holdingText([long, short], { ETH: 3000 }, { EURC: 1.17 });
+  assert.match(text, /\(\+\$1,500\.00 of it from the move since purchase or sale\)/);
+  assert.match(holdingText([short], { ETH: 3000 }, { EURC: 1.17 }), /\(\+\$2,700\.00 of it from the move since sale\)/);
 });
 
 await check('/holding leaves out the euro move when a purchase rate is missing', async () => {
