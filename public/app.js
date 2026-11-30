@@ -1559,10 +1559,13 @@ const platformFace = (p) => {
     : '<span class="coin-select__placeholder">Pick a platform</span>';
 };
 
-// What a trade bought: its logo and its ticker. Never empty - a purchase
-// starts on ETH, which is what every trade before the choice bought.
+// What a trade bought: its logo and its ticker, or a prompt while nothing is
+// picked. A new purchase, and a new short's loan, start empty: started on ETH,
+// a SOL purchase on Jupiter left on it was kept as ETH at $150 - inside ETH's
+// range - and valued at ETH's price, +$189,960 for a -$40 position.
 const assetFace = (a) => {
-  const meta = ASSET_META[a] ?? ASSET_META[ASSETS[0]];
+  const meta = ASSET_META[a];
+  if (!meta) return '<span class="coin-select__placeholder">Pick an asset</span>';
   return (
     `<img class="coin coin--art coin--sm asset-art${meta.fill ? ' asset-mark--fill' : ''}" src="${meta.art}" alt="" width="20" height="20" />` +
     `<span class="coin-select__ticker">${esc(meta.ticker)}</span>`
@@ -2036,9 +2039,12 @@ function borrowFields(t = {}, { platform = false } = {}) {
  */
 function shortLoanFields(t) {
   const { ticker, placeholder } = ASSET_META[assetOf(t)];
-  return `${field({ name: 'asset', label: 'Asset borrowed', tip: `What was borrowed, to sell: ${ASSET_WORDS}.`, value: assetOf(t), options: ASSETS })}
-    ${field({ name: 'borrow_amount', label: `${ticker} borrowed`, tip: `${ticker} borrowed, to sell for a stablecoin.`, type: 'number', value: t.borrow_amount ?? '', suffix: ticker, placeholder })}
-    ${field({ name: 'borrow_apr', label: 'Borrow APR', tip: `Borrow rate on the ${ticker} on the day, as a percent.`, type: 'number', value: t.borrow_apr ?? '', suffix: '%', placeholder: '2.10' })}`;
+  // A new short's asset starts empty, as a new purchase's does; a saved one's
+  // is its own. Its words name none until one is picked.
+  const picked = ASSETS.includes(t.asset);
+  return `${field({ name: 'asset', label: 'Asset borrowed', tip: `What was borrowed, to sell: ${ASSET_WORDS}.`, value: picked ? t.asset : '', options: ASSETS })}
+    ${field({ name: 'borrow_amount', label: picked ? `${ticker} borrowed` : 'Quantity borrowed', tip: picked ? `${ticker} borrowed, to sell for a stablecoin.` : 'The asset borrowed, to sell for a stablecoin: pick the asset above.', type: 'number', value: t.borrow_amount ?? '', suffix: picked ? ticker : '', placeholder: picked ? placeholder : '' })}
+    ${field({ name: 'borrow_apr', label: 'Borrow APR', tip: `Borrow rate on the ${picked ? ticker : 'asset'} on the day, as a percent.`, type: 'number', value: t.borrow_apr ?? '', suffix: '%', placeholder: '2.10' })}`;
 }
 
 /**
@@ -2097,6 +2103,8 @@ const assetBadge = (t) =>
 // picked one while the form is open (`applyAsset`), the saved one otherwise.
 function buyFields(t, saved = t) {
   const { ticker, placeholder } = ASSET_META[assetOf(t)];
+  // No asset picked yet on a long's purchase: its words name none.
+  const picked = ASSETS.includes(t.asset);
   // A short buys its asset back: what the repayment needs, the loan and its
   // interest to the day, is where the quantity starts.
   if (isShort(t)) {
@@ -2115,12 +2123,12 @@ function buyFields(t, saved = t) {
   // for the old asset - neither could go first.
   const resold = assetOf(t) !== assetOf(saved) && saved.sell_date != null && saved.sell_eth != null;
   return `<div class="grid">
-    ${field({ name: 'buy_date', label: 'Purchase date', tip: `Day you swapped the loan into ${ticker}.`, type: 'date', value: t.buy_date ?? t.borrow_date, autofocus: true })}
+    ${field({ name: 'buy_date', label: 'Purchase date', tip: `Day you swapped the loan into ${picked ? ticker : 'the asset'}.`, type: 'date', value: t.buy_date ?? t.borrow_date, autofocus: true })}
     ${field({ name: 'buy_amount', label: 'Amount spent', tip: 'Stablecoins spent on the swap.', type: 'number', value: t.buy_amount ?? t.borrow_amount, suffix: unitOf(t), placeholder: String(t.borrow_amount ?? '') })}
-    ${field({ name: 'buy_eth', label: `${ticker} purchased`, tip: `${ticker} received from the swap.`, type: 'number', value: t.buy_eth ?? '', suffix: ticker, placeholder })}
+    ${field({ name: 'buy_eth', label: picked ? `${ticker} purchased` : 'Quantity purchased', tip: picked ? `${ticker} received from the swap.` : 'The asset received from the swap: pick the asset above.', type: 'number', value: t.buy_eth ?? '', suffix: picked ? ticker : '', placeholder: picked ? placeholder : '' })}
     ${resold ? field({ name: 'sell_eth', label: `${ticker} sold`, tip: `The sale's quantity, in ${ticker}: the sale was recorded in ${ASSET_META[assetOf(saved)].ticker}, and changes with the asset.`, type: 'number', value: t.sell_eth ?? '', suffix: ticker }) : ''}
-    ${gasField(t, 'buy_gas_usd', SWAP_FEE, `What the swap into ${ticker} cost, in USD: gas plus any swap or aggregator fee.`, true)}
-    ${gasField(t, 'buy_lend_gas_usd', 'Gas fee to lend', `Gas paid to supply the ${ticker} to the lending platform, in USD. Optional.`)}
+    ${gasField(t, 'buy_gas_usd', SWAP_FEE, `What the swap into ${picked ? ticker : 'the asset'} cost, in USD: gas plus any swap or aggregator fee.`, true)}
+    ${gasField(t, 'buy_lend_gas_usd', 'Gas fee to lend', `Gas paid to supply the ${picked ? ticker : 'asset'} to the lending platform, in USD. Optional.`)}
   </div>`;
 }
 
@@ -2300,7 +2308,8 @@ function refreshHints(form, trade, stage) {
     const days = daysBetween(merged.borrow_date, todayISO());
     // A short's interest runs in its asset.
     const perDay = isNum(merged.borrow_amount) && isNum(merged.borrow_apr) ? (merged.borrow_amount * merged.borrow_apr) / 100 / 365 : null;
-    set('borrow_apr', perDay !== null
+    // A short's interest is in its asset, so it waits for one to be picked.
+    set('borrow_apr', perDay !== null && (!short || ASSETS.includes(merged.asset))
       ? `About <strong>${short ? assetAmount(perDay, merged) : money(perDay, c)}</strong> of interest per day`
       : '');
     set('borrow_date', isNum(days) && days > 0 ? `${days} day${days === 1 ? '' : 's'} ago` : '');
@@ -2333,7 +2342,7 @@ function refreshHints(form, trade, stage) {
 
   if (stage === 'buy' && !short) {
     set('buy_eth', isNum(d.buyPrice)
-      ? `${tickerOf(merged)} price ${previewPrice(d.buyPriceUsd, d.buyPrice)}${isNum(d.buyPriceUsd) ? '' : asSaved}`
+      ? `${ASSETS.includes(merged.asset) ? tickerOf(merged) : 'Unit'} price ${previewPrice(d.buyPriceUsd, d.buyPrice)}${isNum(d.buyPriceUsd) ? '' : asSaved}`
       : '');
   }
 
@@ -2753,7 +2762,11 @@ function stageCard(stage, t, d) {
   let body;
   if (editing) {
     body = `<form id="${formId}" data-stage-form="${stage.key}" data-trade="${t.id}" novalidate>
-      ${stage.fields(t)}
+      ${
+        // A purchase not recorded yet is drawn for no asset, as its picker
+        // starts: the column's default ETH is no choice anybody made.
+        stage.fields(stage.key === 'buy' && !isShort(t) && !d.stages.bought ? { ...t, asset: '' } : t)
+      }
       ${actions('Save', `data-cancel-stage`)}
     </form>`;
   } else if (done) {
@@ -2789,7 +2802,7 @@ function stageCard(stage, t, d) {
 function stageAsset(key, t, d, editing, formId) {
   // A short's asset is its loan's, picked on Borrowed: named on every swap card.
   if (isShort(t)) return key === 'buy' || key === 'sell' ? assetBadge(t) : '';
-  if (key === 'buy' && editing) return assetHeadPicker(t, formId);
+  if (key === 'buy' && editing) return assetHeadPicker(t, formId, d.stages.bought ? assetOf(t) : '');
   if ((key === 'buy' || key === 'sell') && d.stages.bought) return assetBadge(t);
   return '';
 }
@@ -3236,7 +3249,9 @@ function restoreDraft(draft) {
   // An asset picked but not saved: the fields were drawn for the saved one,
   // so they are drawn again for the pick, with the values just put back.
   const trade = state.trades.find((t) => t.id === draft.id);
-  if (trade && draft.values.asset && draft.values.asset !== assetOf(trade)) {
+  // Any pick on a purchase not recorded yet too: drawn for no asset, its
+  // fields would keep the neutral words beside ETH picked.
+  if (trade && form.dataset.stageForm === 'buy' && draft.values.asset && (draft.values.asset !== assetOf(trade) || !derive(trade).stages.bought)) {
     applyAsset(form, trade);
     // And what was typed into a field the pick drew - the sale's quantity.
     for (const [name, value] of Object.entries(draft.values)) {

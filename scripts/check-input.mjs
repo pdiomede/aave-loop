@@ -504,6 +504,19 @@ check('a short\'s amount, typed after its quantity, is held to the asset\'s pric
   assert.equal(validateField('sell_amount', '345000', { ...t, sell_eth: null }), null);
 });
 
+check('a purchase starts on no asset: one must be picked, and no quantity is judged as ETH meanwhile', () => {
+  // Started on ETH, a SOL purchase on Jupiter left on it was kept as ETH at
+  // $150, inside ETH's range, and valued at +$189,960 for a -$40 position.
+  assert.equal(validateField('asset', '', { buy_amount: 10000 }), 'Asset is required.');
+  // The form reads its blank picker as null (`contextFrom`): a cbBTC quantity
+  // typed before the pick is not "97,000 USDC per ETH".
+  const typed = contextFrom({ borrow_currency: 'USDC', asset: 'eth' }, { asset: '', buy_amount: '9700' }, 'buy_eth');
+  assert.equal(validateField('buy_eth', '0.1', typed), null);
+  // Once picked it is judged as that asset.
+  const eth = contextFrom({ borrow_currency: 'USDC', asset: 'eth' }, { asset: 'eth', buy_amount: '9700' }, 'buy_eth');
+  assert.equal(validateField('buy_eth', '0.1', eth), 'That is 97,000 USDC per ETH. Check the amount and the ETH.');
+});
+
 check('a short\'s asset, picked on its Borrowed card, is judged against its sale and buy-back', () => {
   // 1 cbBTC sold for 86,730 USDT: switched to ETH that is ETH at $86,730,
   // refused at Save on the Rebought quantity, a field not on the card.

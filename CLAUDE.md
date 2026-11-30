@@ -705,7 +705,12 @@ closes the armed alert in the same transaction, and the sweep skips any goal who
 market is not the trade's. The alert window sends the market it was drawn in
 (`data-market`), and the save and preview refuse a goal in another market than the
 trade's now, so a window left open across a change of asset cannot arm one. The asset picker sits in the Bought card's heading and
-joins the stage form by `form=`, as the new trade's platform does; `applyAsset`
+joins the stage form by `form=`, as the new trade's platform does. On a purchase not
+recorded yet it starts empty and is required, as platform and side are (a new short's,
+on Borrowed, too): the column's `DEFAULT 'eth'` is a fact for old rows only, and a SOL
+purchase left on it passed as ETH at $150, inside ETH's range, which overlaps SOL's and
+PSOL's. Until one is picked the fields name no asset and no quantity is judged against
+a range (`validateField` skips it while the form's `asset` is blank). `applyAsset`
 redraws the form's fields for a pick. Stats' By asset is `summaryReport().byAsset`,
 with a row for loans that bought nothing yet. The Statement PDF draws it as a second
 section of its By currency card ("By currency and asset"), which costs less than a
