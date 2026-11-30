@@ -646,6 +646,23 @@ await check('a Jupiter or Kamino trade saves its swaps with no cost: Solana reco
   await api('DELETE', `/api/trades/${sol.id}`);
 });
 
+await check('ETH, SOL and PSOL cannot be switched on a trade once its quantity is recorded; cbBTC and WBTC can', async () => {
+  const t = (await api('POST', '/api/trades', borrow({ borrow_amount: '10000', platform: 'jupiter' }))).data;
+  // A first purchase picks its asset, whatever the column held.
+  assert.equal((await api('PATCH', `/api/trades/${t.id}`, { buy_date: '2026-09-01', buy_amount: '10000', buy_eth: '66.6667', asset: 'sol' })).status, 200);
+  // SOL at $150 is inside ETH's range: kept as ETH, it was valued at ETH's price.
+  const r = await api('PATCH', `/api/trades/${t.id}`, { asset: 'eth' });
+  assert.deepEqual([r.status, r.data.field], [400, 'asset']);
+  assert.match(r.data.error, /^SOL and ETH trade at overlapping prices/);
+  assert.equal((await api('PATCH', `/api/trades/${t.id}`, { asset: 'psol' })).status, 400);
+  assert.equal((await api('GET', '/api/trades?derived=0')).data.find((x) => x.id === t.id).asset, 'sol');
+  await api('DELETE', `/api/trades/${t.id}`);
+  const b = (await api('POST', '/api/trades', borrow({ borrow_amount: '9700' }))).data;
+  await api('PATCH', `/api/trades/${b.id}`, { buy_date: '2026-09-01', buy_amount: '9700', buy_eth: '0.1', buy_gas_usd: '1', asset: 'cbbtc' });
+  assert.equal((await api('PATCH', `/api/trades/${b.id}`, { asset: 'wbtc' })).status, 200);
+  await api('DELETE', `/api/trades/${b.id}`);
+});
+
 await check("a cbBTC quantity left after switching to ETH is refused, not kept as ETH at $97,000", async () => {
   const t = (
     await api('POST', '/api/trades', {

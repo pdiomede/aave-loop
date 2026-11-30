@@ -517,6 +517,24 @@ check('a purchase starts on no asset: one must be picked, and no quantity is jud
   assert.equal(validateField('buy_eth', '0.1', eth), 'That is 97,000 USDC per ETH. Check the amount and the ETH.');
 });
 
+check('ETH, SOL and PSOL cannot be switched on a trade once its quantity is recorded', () => {
+  // Their ranges overlap: 66.6667 SOL for 10,000 switched to ETH passed as ETH at $150.
+  const bought = { side: 'long', asset: 'sol', borrow_currency: 'USDC', buy_date: '2026-09-01', buy_amount: 10000, buy_eth: 66.6667 };
+  const pick = (saved, asset) => validateField('asset', asset, contextFrom(saved, { asset }, 'asset'));
+  assert.equal(pick(bought, 'eth'), 'SOL and ETH trade at overlapping prices, so a trade\'s asset cannot move between them once its purchase is recorded. If it was ETH, delete the trade and enter it again.');
+  assert.match(pick(bought, 'psol'), /SOL and PSOL trade at overlapping prices/);
+  assert.equal(pick(bought, 'sol'), null, 'its own asset');
+  // A first purchase is a pick, whatever the column held; its own fields in the form do not make it recorded.
+  const fresh = { side: 'long', asset: 'eth', borrow_currency: 'USDC' };
+  assert.equal(validateField('asset', 'sol', contextFrom(fresh, { asset: 'sol', buy_date: '2026-09-01', buy_amount: '10000', buy_eth: '66.6667' }, 'asset')), null);
+  // cbBTC and WBTC are both bitcoin: switching between them stays a correction.
+  assert.equal(pick({ ...bought, asset: 'cbbtc', buy_eth: 0.1 }, 'wbtc'), null);
+  // A short once sold; before the sale its loan is typed beside the picker.
+  const short = { side: 'short', asset: 'sol', borrow_currency: 'USDC', borrow_amount: 10, sell_date: '2026-09-02', sell_amount: 1500, sell_eth: 10 };
+  assert.match(pick(short, 'eth'), /once its sale is recorded/);
+  assert.equal(pick({ ...short, sell_date: null, sell_amount: null, sell_eth: null }, 'eth'), null);
+});
+
 check('a short\'s asset, picked on its Borrowed card, is judged against its sale and buy-back', () => {
   // 1 cbBTC sold for 86,730 USDT: switched to ETH that is ETH at $86,730,
   // refused at Save on the Rebought quantity, a field not on the card.

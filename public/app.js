@@ -2038,10 +2038,12 @@ function borrowFields(t = {}, { platform = false } = {}) {
  * asked for there (`sellFields`), not here.
  */
 function shortLoanFields(t) {
-  const { ticker, placeholder } = ASSET_META[assetOf(t)];
-  // A new short's asset starts empty, as a new purchase's does; a saved one's
-  // is its own. Its words name none until one is picked.
+  // A new short's asset starts where a new purchase's does (`startingAsset`):
+  // SOL on Jupiter or Kamino, none elsewhere; a saved one's is its own. Its
+  // words name none until one is picked.
+  if (!ASSETS.includes(t.asset)) t = { ...t, asset: startingAsset(t) };
   const picked = ASSETS.includes(t.asset);
+  const { ticker, placeholder } = ASSET_META[assetOf(t)];
   return `${field({ name: 'asset', label: 'Asset borrowed', tip: `What was borrowed, to sell: ${ASSET_WORDS}.`, value: picked ? t.asset : '', options: ASSETS })}
     ${field({ name: 'borrow_amount', label: picked ? `${ticker} borrowed` : 'Quantity borrowed', tip: picked ? `${ticker} borrowed, to sell for a stablecoin.` : 'The asset borrowed, to sell for a stablecoin: pick the asset above.', type: 'number', value: t.borrow_amount ?? '', suffix: picked ? ticker : '', placeholder: picked ? placeholder : '' })}
     ${field({ name: 'borrow_apr', label: 'Borrow APR', tip: `Borrow rate on the ${picked ? ticker : 'asset'} on the day, as a percent.`, type: 'number', value: t.borrow_apr ?? '', suffix: '%', placeholder: '2.10' })}`;
@@ -2183,7 +2185,23 @@ function applyAsset(form, trade) {
     const error = validateField('buy_eth', qty, formContext(form, trade ?? {}, 'buy_eth'));
     if (error) showFormError(form, error, 'buy_eth', { focus: false });
   }
+  // And the pick itself, the moment it is made: never between ETH, SOL and
+  // PSOL once the purchase is recorded (`assetSwitchError`).
+  const asset = form.elements.asset?.value ?? '';
+  if (asset) {
+    const error = validateField('asset', asset, formContext(form, trade ?? {}, 'asset'));
+    if (error) showFormError(form, error, 'asset', { focus: false });
+  }
 }
+
+/**
+ * Where a purchase not recorded yet, or a new short's loan, starts: SOL on a
+ * Solana platform (Jupiter, Kamino), where it is what is mostly traded, and no
+ * asset elsewhere, to be picked. Never the column's ETH: a SOL purchase left
+ * on it was kept as ETH at $150. An ETH purchase left on SOL is refused (ETH's
+ * price is outside SOL's range).
+ */
+const startingAsset = (t) => (PLATFORM_META[t?.platform]?.chain === 'solana' ? 'sol' : '');
 
 /**
  * What a short has to buy back on `dateISO`: the repayment then, less any of
@@ -2765,7 +2783,7 @@ function stageCard(stage, t, d) {
       ${
         // A purchase not recorded yet is drawn for no asset, as its picker
         // starts: the column's default ETH is no choice anybody made.
-        stage.fields(stage.key === 'buy' && !isShort(t) && !d.stages.bought ? { ...t, asset: '' } : t)
+        stage.fields(stage.key === 'buy' && !isShort(t) && !d.stages.bought ? { ...t, asset: startingAsset(t) } : t)
       }
       ${actions('Save', `data-cancel-stage`)}
     </form>`;
@@ -2802,7 +2820,7 @@ function stageCard(stage, t, d) {
 function stageAsset(key, t, d, editing, formId) {
   // A short's asset is its loan's, picked on Borrowed: named on every swap card.
   if (isShort(t)) return key === 'buy' || key === 'sell' ? assetBadge(t) : '';
-  if (key === 'buy' && editing) return assetHeadPicker(t, formId, d.stages.bought ? assetOf(t) : '');
+  if (key === 'buy' && editing) return assetHeadPicker(t, formId, d.stages.bought ? assetOf(t) : startingAsset(t));
   if ((key === 'buy' || key === 'sell') && d.stages.bought) return assetBadge(t);
   return '';
 }
@@ -7540,7 +7558,12 @@ function wire() {
     const stageForm = form.closest('[data-stage-form]');
     // Long or short, or a short's asset, picked: the loan's fields are redrawn
     // in its unit.
-    const resides = input.name === 'side' || (input.name === 'asset' && form.elements.side?.value === 'short');
+    // And a platform picked for a new short with no asset yet: Jupiter or
+    // Kamino starts it on SOL (`startingAsset`).
+    const resides =
+      input.name === 'side' ||
+      (input.name === 'asset' && form.elements.side?.value === 'short') ||
+      (input.name === 'platform' && form.elements.side?.value === 'short' && !form.elements.asset?.value);
     if (!stageForm) {
       if (form.id === 'borrow-form') {
         if (resides) applySide(form, {});
