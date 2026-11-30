@@ -2067,6 +2067,13 @@ function applySide(form, trade = {}) {
     const error = validateField('borrow_amount', amount, formContext(form, trade, 'borrow_amount'));
     if (error) showFormError(form, error, 'borrow_amount', { focus: false });
   }
+  // And a short's asset, against the sale and buy-back already recorded, the
+  // moment it is picked, as `applyAsset` judges a long's quantity.
+  const asset = form.elements.asset?.value ?? '';
+  if (asset) {
+    const error = validateField('asset', asset, formContext(form, trade, 'asset'));
+    if (error) showFormError(form, error, 'asset', { focus: false });
+  }
 }
 
 /**

@@ -395,6 +395,17 @@ await check('a goal refused on a trade with no open position says so in its side
   await api('DELETE', `/api/trades/${short.id}`);
 });
 
+await check('a short\'s asset changed after its sale is refused on the asset, not on a quantity off its card', async () => {
+  const short = (await api('POST', '/api/trades', borrow({ side: 'short', asset: 'cbbtc', borrow_amount: '1' }))).data;
+  await api('PATCH', `/api/trades/${short.id}`, { sell_date: '2026-09-02', sell_eth: '1', borrow_currency: 'USDT', sell_amount: '86730', sell_gas_usd: '1' });
+  const r = await api('PATCH', `/api/trades/${short.id}`, { asset: 'eth' });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.field, 'asset');
+  assert.equal(r.data.error, 'The sale recorded works out at 86,730 USDT per ETH, not a price ETH trades at.');
+  assert.equal((await api('PATCH', `/api/trades/${short.id}`, { asset: 'wbtc' })).status, 200);
+  await api('DELETE', `/api/trades/${short.id}`);
+});
+
 await check('a new trade must say where it was run, Aave, Ether.fi or Morpho, by id in any case', async () => {
   const { platform, ...none } = borrow();
   const missing = await api('POST', '/api/trades', none);

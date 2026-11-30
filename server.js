@@ -12,6 +12,7 @@ import {
   goalNearPrice,
   goalFarText,
   unitPriceInRange,
+  swapPriceText,
   FIGURE_MAX,
   qtyAsPrinted,
   SELL_OVER_BUY,
@@ -704,6 +705,14 @@ function checkUnitPrice(patch, row, current = null) {
     // From the amount as printed, as `derive` works out the price the card shows.
     const price = asPrinted(row[amountKey]) / row[ethKey];
     if (!unitPriceInRange(price, assetOf(row))) {
+      // A short's asset refused alone, its swap untouched: the asset is the
+      // field at fault. Named as the swap's quantity, an asset picked on the
+      // Borrowed card was refused on the Rebought quantity, a field not on
+      // that card. A long's asset sits on its Bought card beside the
+      // quantity, which is named, as before.
+      if (isShort(row) && !(amountKey in patch || ethKey in patch)) {
+        throw new BadRequest(swapPriceText(stage === 'sell' ? 'sale' : 'buy-back', price, row.borrow_currency, ticker), 'asset');
+      }
       const shown = price.toLocaleString('en-US', { maximumSignificantDigits: 4 });
       throw new BadRequest(
         `That is ${shown} ${row.borrow_currency} per ${ticker}. Check the amount and the ${ticker}.`,

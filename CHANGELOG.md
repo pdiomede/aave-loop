@@ -24,6 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **Stats' By platform, By wallet and By asset left a short not sold yet out of Borrowed without saying so** ("Open 2, Borrowed $30,000.00"); the row and the Total carry the "not sold" chip the Total borrowed tile has.
 - **A short's Rebought quantity followed today, not its date:** dated three weeks back, it started 0.0115 ETH of interest over what was owed. It follows the date until a figure is typed, as the repayment does.
 - **A short's amount received or spent, typed after its quantity, is checked against it when the field is left,** not only at Save: 345,000 for 10 ETH is ETH at $34,500.
+- **A short's asset changed on its Borrowed card is judged against its sale and buy-back when picked:** a cbBTC short switched to ETH was refused only at Save, on the Rebought quantity, a field not on the card. The server names the asset too.
 - **The Sold form's Amount received went back to the saved coin across a redraw,** beside the coin picked in Settled in.
 - **New trade forgot the coin picked when Long was switched to Short and back.**
 - **`/summary` lists what open shorts owe** ("ETH owed: 9.5167 ETH ($28,550.10 to buy back)") and counts the unsold ones; **`/holding` gives a euro short's currency move,** since its sale, where it hid a euro long's move too.

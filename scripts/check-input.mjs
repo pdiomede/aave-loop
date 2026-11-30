@@ -504,6 +504,19 @@ check('a short\'s amount, typed after its quantity, is held to the asset\'s pric
   assert.equal(validateField('sell_amount', '345000', { ...t, sell_eth: null }), null);
 });
 
+check('a short\'s asset, picked on its Borrowed card, is judged against its sale and buy-back', () => {
+  // 1 cbBTC sold for 86,730 USDT: switched to ETH that is ETH at $86,730,
+  // refused at Save on the Rebought quantity, a field not on the card.
+  const t = { side: 'short', asset: 'cbbtc', borrow_currency: 'USDT', borrow_date: '2026-09-01', borrow_amount: 1, borrow_apr: 2, sell_eth: 1, sell_amount: 86730 };
+  assert.equal(validateField('asset', 'eth', t), 'The sale recorded works out at 86,730 USDT per ETH, not a price ETH trades at.');
+  assert.equal(validateField('asset', 'wbtc', t), null, 'priced like WBTC too');
+  const back = { ...t, sell_amount: 9000, buy_eth: 1, buy_amount: 86000 };
+  assert.equal(validateField('asset', 'eth', { ...back, sell_amount: 3000 }), 'The buy-back recorded works out at 86,000 USDT per ETH, not a price ETH trades at.');
+  // Nothing sold yet, nothing to judge it by; and a long's asset is judged on its Bought card.
+  assert.equal(validateField('asset', 'eth', { ...t, sell_eth: null, sell_amount: null }), null);
+  assert.equal(validateField('asset', 'eth', { ...t, side: 'long' }), null);
+});
+
 check('a short\'s dates run borrow, sale, buy-back, repayment', () => {
   const t = { side: 'short', borrow_date: '2026-09-01', sell_date: '2026-09-02', buy_date: '2026-09-10' };
   assert.equal(validateField('buy_date', '2026-09-01', t), 'Rebought date cannot be before the sale.');
