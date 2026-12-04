@@ -410,6 +410,52 @@ The `listen` lines were left as they are on purpose: changing `listen
 135.181.96.122:80` to `listen 80` in the shared file would change which site
 answers a request whose name matches none of them.
 
+### 7. Watch every site from outside (UptimeRobot)
+
+The 4 Dec outage went unnoticed for 11.5 hours, and it took down all seven sites on
+the VPS, not only this one. A check from outside the VPS catches nginx down, the
+whole VPS down, a firewall change and a Cloudflare or DNS problem; nothing running on
+the VPS can report the VPS itself being down. Nothing changes on the server: it is
+all done in the UptimeRobot dashboard, and seven monitors fit the free plan.
+
+1. Sign up at uptimerobot.com and confirm the email.
+2. Alerts: the account's email is a contact already. Install the UptimeRobot app on
+   the phone and sign in for push alerts. Telegram is under Integrations, but may
+   need a paid plan; check before relying on it.
+3. One monitor per site, with **+ New monitor**: type HTTP(s), the URL below, a
+   friendly name, interval 5 minutes (the free plan's shortest), the email and
+   phone ticked as alert contacts.
+
+   ```
+   https://ethroundtrip.com/
+   https://firstcall.cloud/
+   https://homevault.pro/
+   https://indexerscore.com/
+   https://nemax.tech/
+   https://nomadlife.pro/
+   https://urlreporter.com/
+   ```
+
+   Leave out the `www.` names: they redirect to these (all but
+   `www.indexerscore.com`, which serves the site itself). firstcall.cloud answers
+   302, which counts as up; a 5xx (Cloudflare's 521, nginx's 502) or no answer is down.
+4. Test an alert: add a throwaway monitor on `https://ethroundtrip.com.invalid/`;
+   the email and the push should arrive within 5-10 minutes. Then delete it.
+
+ETH Roundtrip's `/` is the landing page, served by nginx from disk, so green means
+nginx is up, not that the ledger behind `/app` is running (nginx asks for the
+password before it reaches the app, so a 401 proves nothing either). The app is
+restarted by systemd; if the bot stops answering `/price`, the app is down.
+
+A new site on the VPS needs its own monitor. To list what nginx serves and what each
+answers, on the VPS:
+
+```bash
+for h in $(sudo grep -Rho 'server_name[^;]*' /etc/nginx/sites-enabled/ | sed 's/server_name//' | tr ' ' '\n' | grep -vE '^$|^_$|[~*]' | sort -u); do printf '%-35s ' "$h"; curl -s -o /dev/null -m 10 -w '%{http_code}\n' "https://$h/"; done
+```
+
+The bare IP answers `000` by design: no site serves HTTPS for it.
+
 ## To build next
 
 - **Onchain Data checks each stage against its transaction** (planned 26 Nov, a
