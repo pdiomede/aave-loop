@@ -363,6 +363,53 @@ help - what this bot can do
   from `AaveLoop_logo*` to `ETHRoundtrip_logo*`; if it is missing, look for the old
   name in nginx's config: `sudo grep -rn AaveLoop /etc/nginx/`.
 
+### 6. If the site shows Cloudflare's "Web server is down" (521)
+
+A 521 is Cloudflare saying the VPS refused its connection: nginx is not listening.
+The app cannot cause it (it sits on 127.0.0.1:3000 behind nginx), and the other
+sites in `all-sites.conf` are down with it. It happened on 4 Dec: nginx listens on
+the VPS's own IP (`listen 135.181.96.122:80`), was restarted at 06:23 UTC before
+that address was up, failed with `bind() ... (99: Cannot assign requested
+address)`, and stayed down for 11.5 hours because systemd did not retry.
+
+Check from the Mac. A 521 with port 22 open and 80/443 closed means nginx is down:
+
+```bash
+curl -sI https://ethroundtrip.com/ | head -1
+```
+
+```bash
+for p in 22 80 443; do nc -z -G 5 135.181.96.122 $p && echo "$p open" || echo "$p closed"; done
+```
+
+Then on the VPS:
+
+```bash
+sudo systemctl status nginx --no-pager -n 30
+```
+
+```bash
+sudo nginx -t && sudo systemctl start nginx && systemctl is-active nginx aaveloop
+```
+
+If `nginx -t` fails it names the file and line (often an edit to the CSP line, step
+2): fix it, test again, then start. If nginx runs and the ports are still closed,
+look at `sudo ufw status` and Hetzner's Cloud Firewall, which must allow 80 and 443.
+
+Fixed on 4 Dec so it does not recur; check these are still in place after an
+Ubuntu upgrade or a move to a new VPS:
+
+- `/etc/sysctl.d/60-nginx-nonlocal-bind.conf` holds `net.ipv4.ip_nonlocal_bind = 1`,
+  so nginx can bind its IP before the network has it (`sysctl net.ipv4.ip_nonlocal_bind`
+  prints 1). nginx has no fixed IPv6 `listen`, so the IPv6 twin is not needed; add it
+  if one is ever written.
+- `/etc/systemd/system/nginx.service.d/restart.conf` sets `Restart=on-failure` and
+  `RestartSec=5s` (`systemctl show nginx -p Restart` prints `Restart=on-failure`).
+
+The `listen` lines were left as they are on purpose: changing `listen
+135.181.96.122:80` to `listen 80` in the shared file would change which site
+answers a request whose name matches none of them.
+
 ## To build next
 
 - **Onchain Data checks each stage against its transaction** (planned 26 Nov, a
