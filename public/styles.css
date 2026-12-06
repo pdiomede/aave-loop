@@ -1973,15 +1973,17 @@ html {
 
 /* Any message goes above the row, on a line of its own: left beside the
    buttons in a stage card, "Could not save." kept Cancel and pushed Save
-   alone onto the next line. Empty, it is the spacer it always was. */
-.form__error:not(:empty) {
+   alone onto the next line. Empty, it is the spacer it always was. Only in
+   this row: the wallet rename form is a flex row of its own, and unscoped
+   this put its error above the name being typed. */
+.form__actions .form__error:not(:empty) {
   flex-basis: 100%;
   order: -1;
 }
 
 /* With the message above them, the buttons still sit on the right, and the
    alert window's Remove still on the left. */
-.form__error + .btn {
+.form__actions .form__error + .btn {
   margin-left: auto;
 }
 
