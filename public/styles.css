@@ -2066,6 +2066,15 @@ html {
   box-shadow: none;
 }
 
+/* A plain chip is the hover colour: on a hovered or open row `est` vanished
+   into it, leaving its word floating. There it takes the card's colour. */
+.row:hover .chip:not(.chip--warn),
+.row.is-open .chip:not(.chip--warn),
+.row-static--toggle:hover .chip:not(.chip--warn),
+.row-static--toggle.is-open .chip:not(.chip--warn) {
+  background: var(--surface);
+}
+
 .row__id {
   color: var(--text-faint);
   font-weight: 600;
@@ -2419,15 +2428,39 @@ th[aria-sort="ascending"] .th-sort__caret {
   font-weight: 600;
 }
 
-/* The room an `est` takes, held empty beside a Net gain figure that has none
-   (`EST_ROOM`), so the column's figures end on one line. A card has one Net
-   gain per row, beside its label, so it holds no room there. */
+/* The room a "not sold" takes, held empty in a Stats Borrowed cell that has
+   none (`NOT_SOLD_ROOM`), so the column's figures end on one line. A card has
+   one Borrowed per row, beside its label, so it holds no room there. */
 .chip--room {
   visibility: hidden;
 }
 
 @media (max-width: 760px) {
   .chip--room {
+    display: none;
+  }
+}
+
+/* A Net gain cell's chips, over the table's room (`gainRoom`): every chip set
+   the table carries, stacked invisibly in the one grid cell, so the slot is as
+   wide as the widest on every row and the figures before it end on one line.
+   The cell's own chips start at its left, where the figures end. In a card the
+   room goes: each card has its one Net gain, beside its label. */
+.gain-slot {
+  display: inline-grid;
+  justify-items: start;
+}
+
+.gain-slot > * {
+  grid-area: 1 / 1;
+}
+
+.gain-slot__room {
+  visibility: hidden;
+}
+
+@media (max-width: 760px) {
+  .gain-slot__room {
     display: none;
   }
 }

@@ -2853,20 +2853,14 @@ function shownGain(t, d) {
 }
 
 /**
- * The room an `est` takes beside an estimate, kept empty beside a figure that
- * has none - a closed trade's result, a dash - so every figure in the Net gain
- * column ends on one line: with All showing, a result sat a chip's width right
- * of the estimates above it. Hidden, and gone in the card layout, where each
- * card has its one Net gain beside its label.
+ * A Net gain cell's two parts: the figure (or a dash, or nothing) and the
+ * chips that qualify it (or nothing).
  */
-const EST_ROOM = ' <span class="chip chip--room" aria-hidden="true">est</span>';
-
-function gainCellHtml(t, d) {
+function gainParts(t, d) {
   const gain = shownGain(t, d);
-  // One span around the figure and its chip: below 760px the cell is a flex
-  // row, and as two items the figure floated mid-row with `est` pinned to the
-  // far edge, apart from the number it qualifies.
   if (isNum(gain)) {
+    const fig = `<span class="${gainClass(gain)}">${signedUsd(gain)}</span>`;
+    if (isNum(d.netGainUsd)) return { fig, chips: '' };
     // An estimate on an old price says so in place of the plain `est` - but
     // not in place of the warning one, which says the trade's own rate is
     // missing and today's stands in: hidden by "old price", a euro estimate
@@ -2874,8 +2868,7 @@ function gainCellHtml(t, d) {
     // fault).
     const note = priceNote(t, d);
     const standIn = !d.fxComplete && estimateRate(t, d, state.fxNow) !== null;
-    const chips = note ? (standIn ? `${note} ${estChip(t, d)}` : note) : estChip(t, d);
-    return `<span><span class="${gainClass(gain)}">${signedUsd(gain)}</span>${isNum(d.netGainUsd) ? EST_ROOM : ` ${chips}`}</span>`;
+    return { fig, chips: note ? (standIn ? `${note} ${estChip(t, d)}` : note) : estChip(t, d) };
   }
   // The chip only where a rate is what stands between the row and a figure.
   // A position waiting on its market's price would be sent to fetch rates that
@@ -2884,12 +2877,41 @@ function gainCellHtml(t, d) {
   // says "no rate" for it. A trade with nothing to estimate keeps the old
   // rule, once the ETH is sold.
   const dash = '<span class="muted">-</span>';
-  const roomyDash = `<span>${dash}${EST_ROOM}</span>`;
   if (hasEstimate(d)) {
-    if (estimateNeedsPrice(d) && priceNow(t) === null) return `<span>${dash} ${priceNote(t, d)}</span>`;
-    return d.fxComplete ? roomyDash : RATE_MISSING;
+    if (estimateNeedsPrice(d) && priceNow(t) === null) return { fig: dash, chips: priceNote(t, d) };
+    return d.fxComplete ? { fig: dash, chips: '' } : { fig: '', chips: RATE_MISSING };
   }
-  return d.stages.sold && !d.fxComplete ? RATE_MISSING : roomyDash;
+  return d.stages.sold && !d.fxComplete ? { fig: '', chips: RATE_MISSING } : { fig: dash, chips: '' };
+}
+
+/** Chips as room: their width, without their focus, tip or spoken sentence. */
+const ghostChips = (html) =>
+  html.replace(/ tabindex="0"| data-tip="[^"]*"/g, '').replace(/<span class="sr-only">[^<]*<\/span>/g, '');
+
+/**
+ * Every set of chips the Net gain cells of `trades` carry, as room: drawn
+ * invisibly under each cell's own chips, they make every cell's chip slot as
+ * wide as the widest in the table, so every figure ends on one line. Room for
+ * `est` alone left a figure beside "old price" or "no price" (no fresh price)
+ * short of the rest by the difference.
+ */
+function gainRoom(trades) {
+  return [...new Set(trades.map((t) => ghostChips(gainParts(t, t.derived || derive(t)).chips)).filter(Boolean))];
+}
+
+/**
+ * The figure, then a slot holding the cell's chips over the table's room
+ * (`gainRoom`), left aligned, so the chips start where the figures end. One
+ * span around the lot: below 760px the cell is a flex row, and as two items
+ * the figure floated mid-row with `est` pinned to the far edge, apart from the
+ * number it qualifies. A cell with no figure ("no rate") has its chip in the
+ * slot, where the other rows' chips are.
+ */
+function gainCellHtml(t, d, room = []) {
+  const { fig, chips } = gainParts(t, d);
+  if (!chips && !room.length) return `<span>${fig}</span>`;
+  const layers = room.map((r) => `<span class="gain-slot__room" aria-hidden="true">${r}</span>`).join('');
+  return `<span>${fig} <span class="gain-slot">${layers}${chips ? `<span class="gain-slot__chips">${chips}</span>` : ''}</span></span>`;
 }
 
 /**
@@ -3076,13 +3098,16 @@ function refreshEstimateCells() {
   // first drawn at while the header moved on.
   if (state.view === 'wallets') renderOnchainData();
   if (resortByEstimate()) return;
-  for (const tr of document.querySelectorAll('#table-mount tr.row[data-trade]')) {
-    const t = state.trades.find((x) => String(x.id) === tr.dataset.trade);
-    if (!t) continue;
-    const d = derive(t);
-    if (!hasEstimate(d)) continue;
+  // Every row's cell, not only the estimates: a price going stale puts "old
+  // price" on some and widens the table's chip slot (`gainRoom`), which a
+  // closed trade's figure has to keep in line with too.
+  const rows = [...document.querySelectorAll('#table-mount tr.row[data-trade]')]
+    .map((tr) => [tr, state.trades.find((x) => String(x.id) === tr.dataset.trade)])
+    .filter(([, t]) => t);
+  const room = gainRoom(rows.map(([, t]) => t));
+  for (const [tr, t] of rows) {
     const cell = tr.querySelector(':scope > td[data-label="Net gain"]');
-    if (cell) setKeepingFocus(cell, gainCellHtml(t, d));
+    if (cell) setKeepingFocus(cell, gainCellHtml(t, derive(t), room));
   }
 }
 
@@ -3146,7 +3171,7 @@ const rowQty = (t) => (isShort(t) ? t.borrow_amount : t.buy_eth);
  */
 const statusLabel = (d) => (d.side === 'short' && d.status === STATUS.SOLD ? 'REBOUGHT' : d.status);
 
-function tradeRow(t, index, total, { readOnly = false } = {}) {
+function tradeRow(t, index, total, { readOnly = false, room = [] } = {}) {
   const d = t.derived || derive(t);
   // A read-only row (the Wallets tab's Onchain Data) never opens the stage
   // editors: its trade is edited on the Trades tab, and two open copies of one
@@ -3173,7 +3198,7 @@ function tradeRow(t, index, total, { readOnly = false } = {}) {
       `<span class="sr-only"> to </span><wbr><span class="row__date">${fmtDate(t.repay_date)}</span>`
     : `<span class="row__date">${fmtDate(t.borrow_date)}</span>`;
 
-  const gainCell = gainCellHtml(t, d);
+  const gainCell = gainCellHtml(t, d, room);
 
   return `
   ${
@@ -3405,7 +3430,10 @@ function renderTable() {
       </tr>
     </thead>
     <tbody>
-      ${shown.map((t, i) => tradeRow(t, start + i + 1, total)).join('')}
+      ${(() => {
+        const room = gainRoom(shown);
+        return shown.map((t, i) => tradeRow(t, start + i + 1, total, { room })).join('');
+      })()}
     </tbody>
   </table>
   </div>
@@ -3605,7 +3633,7 @@ const borrowedCell = (r, room = false) =>
  * that have none while another row of the table has one (`room`, the Total's
  * `unsized`, which counts every row's), so every figure in the column ends on
  * one line: "$97,500.00 not sold" over "$20,000.00" put the two 60px apart.
- * Hidden, and gone in the card layout, as `EST_ROOM` is.
+ * Hidden, and gone in the card layout, as the Net gain slot's room is.
  */
 const NOT_SOLD_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="true">not sold</span>';
 
@@ -5639,7 +5667,10 @@ function simGroup({ key, title, sub, network, trades }) {
     </button></h4>
     <div class="wallet-group__totals">${simTotals(trades)}</div>
     <div class="table-scroll" id="${id}"${open ? '' : ' hidden'}><table class="table wallet-group__table">${SIM_HEAD}
-      <tbody>${trades.map((t, i) => tradeRow(t, i + 1, trades.length, { readOnly: true })).join('')}</tbody>
+      <tbody>${(() => {
+        const room = gainRoom(trades);
+        return trades.map((t, i) => tradeRow(t, i + 1, trades.length, { readOnly: true, room })).join('');
+      })()}</tbody>
     </table></div>
   </section>`;
 }
