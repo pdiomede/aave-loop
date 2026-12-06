@@ -3597,7 +3597,17 @@ function platformLabel(p, extra = '') {
  * the cell is a flex row, and as two items the figure floated mid-row, apart
  * from the chip at the far edge.
  */
-const borrowedCell = (r) => `<span>${isNum(r.borrowed) ? usd(r.borrowed) : dash}${notSold(r.unsized)}</span>`;
+const borrowedCell = (r, room = false) =>
+  `<span>${isNum(r.borrowed) ? usd(r.borrowed) : dash}${r.unsized ? notSold(r.unsized) : room ? NOT_SOLD_ROOM : ''}</span>`;
+
+/**
+ * The room a "not sold" takes, held empty in a breakdown's Borrowed cells
+ * that have none while another row of the table has one (`room`, the Total's
+ * `unsized`, which counts every row's), so every figure in the column ends on
+ * one line: "$97,500.00 not sold" over "$20,000.00" put the two 60px apart.
+ * Hidden, and gone in the card layout, as `EST_ROOM` is.
+ */
+const NOT_SOLD_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="true">not sold</span>';
 
 function totalRow(total) {
   return `<tr class="table__total">
@@ -3627,7 +3637,7 @@ function platformTable(rows, total) {
         <td data-label="Platform">${platformLabel(r.platform, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(r)}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
@@ -3673,7 +3683,7 @@ function walletTable(rows, total) {
         <td data-label="Wallet">${label(r.wallet, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(r)}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
@@ -3711,7 +3721,7 @@ function assetTable(rows, total) {
         <td data-label="Asset">${label(r.asset, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(r)}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
@@ -3747,13 +3757,19 @@ function currencyTable(rows, total) {
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
         <td data-label="Borrowed" class="num">${
-          isNum(r.borrowed)
-            ? `${usd(r.borrowed)}${
-                isNum(r.borrowedNative) && r.currency !== null && !isUsdPegged(r.currency)
-                  ? `<small class="fx-note">${money(r.borrowedNative, r.currency)}</small>`
-                  : ''
-              }`
-            : dash
+          // One box for the figure and the coin line under it, as `borrowedCell`
+          // is one span: below 760px the cell is a flex row, and as two items
+          // "$32,400.00" floated mid-row beside "30,000.00 EURC", which ran
+          // past the card's edge. A "not sold" room stands beside the box.
+          `<span class="cell-stack">${
+            isNum(r.borrowed)
+              ? `${usd(r.borrowed)}${
+                  isNum(r.borrowedNative) && r.currency !== null && !isUsdPegged(r.currency)
+                    ? `<small class="fx-note">${money(r.borrowedNative, r.currency)}</small>`
+                    : ''
+                }`
+              : dash
+          }</span>${total.unsized > 0 ? NOT_SOLD_ROOM : ''}`
         }</td>
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>

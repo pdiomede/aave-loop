@@ -2432,6 +2432,12 @@ th[aria-sort="ascending"] .th-sort__caret {
   }
 }
 
+/* A figure and the line under it, kept together as one box (By currency's
+   Borrowed), so a chip's room can stand beside both. */
+.cell-stack {
+  display: inline-block;
+}
+
 /* A figure that is missing its exchange rate, rather than one that is zero. */
 .chip--warn {
   background: var(--warn-soft);
