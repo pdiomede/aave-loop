@@ -24,6 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **On a phone, History's Holding chip took a line of its own,** even with one-digit counts; the four status chips now fit on one line with three-digit counts on a 360px screen, and sit two by two below that.
 - **A stage form typed into while another save was on its way lost its figures** when that save moved the table to another page (widening History's filter, say); they are kept, and back when its page is turned to.
 - **Pressing a History chip, sorting the table or picking a year closed an open stage form and lost what was typed into it,** even when its row stayed on the first page; the form now stays unless its row leaves that page, and a chip that adds or removes no row (Open at 0 beside Closed) leaves the page and the form as they were.
+- **A percentage in the thousands was not grouped:** Stats' Biggest gain in % read `+5055.74%` beside `+$207.77`; every percentage is grouped like money now (`+5,055.74%`), on the page, in Telegram and on the Statement PDF.
 - **History's platform chips:** a saved filter with every app pressed loads as All once no trade lacks a platform; a Not recorded chip left on screen after its last trade got a platform works again, and letting it go no longer sends focus to the top of the page; the empty table no longer calls "no platform recorded" a platform; Tab reaches New trade before the platform row.
 
 ## [3.1.0] - 2026-11-30

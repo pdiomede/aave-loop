@@ -144,9 +144,11 @@ function assetAmount(v, t) {
 /** The asset's ticker, "ETH" or "cbBTC". */
 const tickerOf = (t) => ASSET_META[assetOf(t)].ticker;
 
+// Grouped like money (`amount`): a short trade's annualized return runs into
+// the thousands, and Stats printed +5055.74% beside +$207.77.
 function pct(v, digits = 2) {
   if (!isNum(v)) return '';
-  return `${v < 0 && !printsZero(v, digits) ? '-' : ''}${Math.abs(v).toFixed(digits)}%`;
+  return `${v < 0 && !printsZero(v, digits) ? '-' : ''}${amount(v, digits)}%`;
 }
 
 /**
@@ -162,7 +164,7 @@ function pct(v, digits = 2) {
  */
 function signedPct(v, digits = 2) {
   if (!isNum(v)) return '';
-  return `${printsZero(v, digits) ? '' : v < 0 ? '-' : '+'}${Math.abs(v).toFixed(digits)}%`;
+  return `${printsZero(v, digits) ? '' : v < 0 ? '-' : '+'}${amount(v, digits)}%`;
 }
 
 /**

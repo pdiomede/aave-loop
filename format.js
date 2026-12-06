@@ -76,13 +76,13 @@ export const signedUsd = (v) =>
   isNum(v) ? `${plusOf(v, 2)}$${n2(Math.abs(v))}` : MISSING;
 
 export const pct1 = (v) =>
-  isNum(v) ? `${plusOf(v, 1)}${Math.abs(v).toFixed(1)}%` : MISSING;
+  isNum(v) ? `${plusOf(v, 1)}${fixed(Math.abs(v), 1)}%` : MISSING;
 
-export const pct2 = (v) => (isNum(v) ? `${signOf(v, 2)}${Math.abs(v).toFixed(2)}%` : MISSING);
+export const pct2 = (v) => (isNum(v) ? `${signOf(v, 2)}${fixed(Math.abs(v), 2)}%` : MISSING);
 
 /** `pct2` with the plus `signedUsd` puts on a gain, for a percentage printed beside one. */
 export const signedPct2 = (v) =>
-  isNum(v) ? `${plusOf(v, 2)}${Math.abs(v).toFixed(2)}%` : MISSING;
+  isNum(v) ? `${plusOf(v, 2)}${fixed(Math.abs(v), 2)}%` : MISSING;
 
 export const padLeft = (s, w) => String(s).padStart(w, ' ');
 export const padRight = (s, w) => String(s).padEnd(w, ' ');

@@ -137,6 +137,14 @@ check('strings are escaped and set in WinAnsi', () => {
 
 /* ------------------------------------------------------------ the figures */
 
+check('a percentage in the thousands is grouped, as money is', () => {
+  // 10,000 USDT for ten days at 0%, sold for 13,000, $1 a swap: 2,998 net,
+  // 2,998 / 10,000 x 365 / 10 x 100 = 1,094.27% annualized. It printed 1094.27%.
+  const pdf = build([trade({ loan: 10000, proceeds: 13000, buyGas: 1, sellGas: 1 })]);
+  assert.ok(pdf.includes('1,094.27%'), 'grouped');
+  assert.ok(!pdf.includes('1094.27%'), 'never ungrouped');
+});
+
 check('hand-worked year: totals, extremes, month, version', () => {
   const pdf = build(sample);
   // +1,000 less 5 of gas, and -200 less 2: +995 and -202, +793 between them.

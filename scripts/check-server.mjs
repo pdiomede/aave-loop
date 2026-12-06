@@ -360,6 +360,18 @@ const borrow = (over = {}) => ({
 });
 const buy = { buy_date: '2026-09-01', buy_amount: '30000', buy_eth: '10', buy_gas_usd: '3' };
 
+await check("Telegram's percentages are grouped in the thousands, signed as printed", async () => {
+  const { pct1, pct2, signedPct2 } = await import('../format.js');
+  // An annualized return of a short winning trade runs into the thousands, and
+  // printed 5055.74% beside a grouped +$207.77.
+  assert.equal(pct2(5055.744), '5,055.74%');
+  assert.equal(signedPct2(5055.744), '+5,055.74%');
+  assert.equal(signedPct2(-1234.5), '-1,234.50%');
+  assert.equal(pct1(-1234.56), '-1,234.6%');
+  assert.equal(pct1(12.34), '+12.3%');
+  assert.equal(signedPct2(-0.004), '0.00%');
+});
+
 await check('a write without a JSON content type is refused', async () => {
   const r = await api('POST', '/api/trades', borrow(), { json: false });
   assert.equal(r.status, 415);
