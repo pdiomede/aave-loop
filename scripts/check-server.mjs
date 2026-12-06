@@ -2152,7 +2152,8 @@ const SOL_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOL_FAKE_USDC = b58(Buffer.alloc(32, 9));
 /**
  * A transaction as `getTransaction` answers it (jsonParsed): `tokens` maps a
- * mint to [before, after] raw amounts held by `wallet`, `lamports` its SOL
+ * mint to [before, after] raw amounts held by `wallet` (and its places, 6
+ * unless a third is given), `lamports` its SOL
  * before and after; the wallet signed and paid the 5,000-lamport fee.
  */
 function solTx({ n, at, wallet = SOL_WALLET, tokens = {}, lamports = [5e9, 5e9 - 5000], err = null, version = 0 }) {
@@ -2161,7 +2162,7 @@ function solTx({ n, at, wallet = SOL_WALLET, tokens = {}, lamports = [5e9, 5e9 -
       accountIndex: 1,
       mint,
       owner: wallet,
-      uiTokenAmount: { amount: String(amounts[i]), decimals: 6 },
+      uiTokenAmount: { amount: String(amounts[i]), decimals: amounts[2] ?? 6 },
     }));
   const sig = solSig(n);
   return {
@@ -2253,6 +2254,70 @@ await check("a Solana short's loan and repayment are found by its SOL, native la
   ).data;
   const want = { borrow: solSig(31), sell: solSig(32), buy: solSig(33), repay: solSig(34) };
   for (const [stage, sig] of Object.entries(want)) {
+    const r = await find(t.id, stage);
+    assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
+    assert.equal(r.data.hash, sig, stage);
+  }
+  await api('DELETE', `/api/trades/${t.id}`);
+  assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
+});
+
+await check("wrapped SOL is SOL: a purchase through wSOL reads as the SOL it bought", async () => {
+  const day = '2026-07-02';
+  const WSOL = 'So11111111111111111111111111111111111111112';
+  const wallet = (await api('POST', '/api/wallets', { name: 'Phantom', address: SOL_WALLET, network: 'solana' })).data;
+  // Two purchases of 15,000 USDC the same morning. Jupiter closed the wSOL
+  // account of the first, which held 5 wSOL already: 5 wSOL out, 105 SOL in,
+  // for the 100 SOL bought. Read apart, it was 105 against 100 typed and lost
+  // to the other loop's 103.
+  mock.sol_rpc.txs = [
+    solTx({ n: 61, at: `${day}T10:00:00Z`, tokens: { [SOL_USDC]: [usdc(15000), 0], [WSOL]: [lam(5), 0, 9] }, lamports: [lam(1), lam(106) - 5000] }),
+    solTx({ n: 62, at: `${day}T10:30:00Z`, tokens: { [SOL_USDC]: [usdc(15000), 0] }, lamports: [lam(1), lam(104) - 5000] }),
+  ];
+  const t = (
+    await api('POST', '/api/trades', {
+      borrow_date: day, borrow_amount: '15000', borrow_currency: 'USDC', borrow_apr: '6', platform: 'jupiter', side: 'long', wallet_id: wallet.id,
+      buy_date: day, buy_amount: '15000', buy_eth: '100', asset: 'sol',
+    })
+  ).data;
+  const r = await find(t.id, 'buy');
+  assert.equal(r.data.found, true, r.data.reason);
+  assert.equal(r.data.hash, solSig(61));
+  // Wrapping alone moves no SOL in or out, and wSOL is never a row of its own.
+  const { rowsOf } = await import('../solana.js');
+  const wrap = solTx({ n: 63, at: `${day}T11:00:00Z`, tokens: { [WSOL]: [0, lam(20), 9] }, lamports: [lam(30), lam(10) - 5000] });
+  assert.deepEqual(rowsOf(wrap.tx, wrap.sig, SOL_WALLET), []);
+  const kept = solTx({ n: 64, at: `${day}T11:00:00Z`, tokens: { [WSOL]: [lam(1), lam(21), 9] } });
+  assert.deepEqual(
+    rowsOf(kept.tx, kept.sig, SOL_WALLET).map((x) => [x.contractAddress, x.to, x.value]),
+    [['native:sol', SOL_WALLET, String(lam(20))]],
+  );
+  await api('DELETE', `/api/trades/${t.id}`);
+  assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
+});
+
+await check("cbBTC bought on Solana is a purchase, never taken for the repayment", async () => {
+  const [day, next] = ['2026-07-06', '2026-07-07'];
+  const CBBTC = 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij';
+  const wallet = (await api('POST', '/api/wallets', { name: 'Phantom', address: SOL_WALLET, network: 'solana' })).data;
+  // The loan, the purchase (10,000 USDC out, 0.1 cbBTC in) and the sale;
+  // the repayment is not on chain yet. With no cbBTC mint known on Solana
+  // the purchase was no swap to the repayment search, which stored it.
+  mock.sol_rpc.txs = [
+    solTx({ n: 71, at: `${day}T10:00:00Z`, tokens: { [SOL_USDC]: [0, usdc(10000)] } }),
+    solTx({ n: 72, at: `${day}T10:05:00Z`, tokens: { [SOL_USDC]: [usdc(10000), 0], [CBBTC]: [0, 1e7, 8] } }),
+    solTx({ n: 73, at: `${next}T09:00:00Z`, tokens: { [SOL_USDC]: [0, usdc(10500)], [CBBTC]: [1e7, 0, 8] } }),
+  ];
+  const t = (
+    await api('POST', '/api/trades', {
+      borrow_date: day, borrow_amount: '10000', borrow_currency: 'USDC', borrow_apr: '6', platform: 'jupiter', side: 'long', wallet_id: wallet.id,
+      buy_date: day, buy_amount: '10000', buy_eth: '0.1', asset: 'cbbtc',
+      sell_date: next, sell_amount: '10500', sell_eth: '0.1', repay_date: next, repay_amount: '10003',
+    })
+  ).data;
+  const repay = (await find(t.id, 'repay')).data;
+  assert.equal(repay.found, false, repay.hash);
+  for (const [stage, sig] of Object.entries({ borrow: solSig(71), buy: solSig(72), sell: solSig(73) })) {
     const r = await find(t.id, stage);
     assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
     assert.equal(r.data.hash, sig, stage);

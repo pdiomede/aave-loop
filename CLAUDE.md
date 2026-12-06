@@ -452,9 +452,11 @@ A Solana wallet is read from a Solana node instead (`solana.js`): Helius's with
 `getSignaturesForAddress` paged back from now to the window, then `getTransaction` for
 each successful one in it, kept for good. Each transaction becomes Etherscan-shaped rows
 of the wallet's net change per mint (`pre/postTokenBalances` by owner) and of its SOL
-(`native:sol`: lamports with the fee put back; under 0.01 SOL is rent or a tip and
-dropped), so `candidates`/`pick` match Solana as they do EVM. Mints (`STABLE.solana`,
-`ASSET_TOKEN.solana`, SOL as native or wSOL) were read on chain. No key is `setup`; a
+(`native:sol`: lamports with the fee put back, plus the wallet's wSOL, which has no row of
+its own - a swap that closes a wSOL account unwraps what it held; under 0.01 SOL is rent or a
+tip and dropped), so `candidates`/`pick` match Solana as they do EVM. Mints (`STABLE.solana`,
+`ASSET_TOKEN.solana`: PSOL, and Portal's ETH and WBTC and Coinbase's cbBTC, so a purchase of
+one is a swap there too) were read on chain. No key is `setup`; a
 401/403 is `setup`, a 429 is retried twice then `busy`.
 
 Every EVM search is asked of Etherscan's V2 API with the wallet's chain (`chainid`), using
@@ -635,7 +637,7 @@ a long's is refused on the quantity beside its picker, `buy_eth`. Anything
 asking whether a position is open asks `positionOpen` (page) or `HOLDING` (SQL), never
 "bought and not sold". Onchain, a short's loan is its asset coming in and its
 repayment the asset going out (`legOf` in etherscan.js: WETH, cbBTC, WBTC, SOL as
-lamports or wSOL, PSOL), matched to the asset's last place; its loan is the last
+lamports and wSOL together, PSOL), matched to the asset's last place; its loan is the last
 before its sale and its repayment the first after its rebuy (`anchorsOf`, and
 `TX_SHORT_ANCHOR` on the page); a transfer moving a stablecoin ranks after a plain
 one, and a recorded purchase or sale of the asset, in any coin (`walletSwaps`

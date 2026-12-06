@@ -27,12 +27,17 @@
  * through ten pools is one leg in and one leg out, as a wallet sees it. SOL
  * itself moves as lamports, not as a token: its row, contract `native:sol`,
  * is the wallet's balance change with the fee it paid put back - the fee is
- * no part of what was bought or sold. A Solana value is never folded to
- * lowercase: its capitals are part of it.
+ * no part of what was bought or sold. Wrapped SOL is SOL: the wallet's wSOL
+ * change is added to that row and has none of its own, since a swap routed
+ * through wSOL closes the wallet's wSOL account and unwraps what was already
+ * in it - 5 wSOL held and 100 SOL bought read as 5 wSOL out and 105 SOL in. A
+ * Solana value is never folded to lowercase: its capitals are part of it.
  */
 import { solanaNode } from './config.js';
 
 export const NATIVE_SOL = 'native:sol';
+// Wrapped SOL's mint: counted as SOL itself (`rowsOf`).
+export const WSOL = 'So11111111111111111111111111111111111111112';
 // 0.01 SOL in lamports: below it a change of SOL is rent or a tip.
 const DUST = 10_000_000n;
 
@@ -186,22 +191,26 @@ export function rowsOf(tx, signature, address) {
   };
   const pre = sum(tx.meta.preTokenBalances);
   const post = sum(tx.meta.postTokenBalances);
+  const change = (mint) => (post.get(mint)?.amount ?? 0n) - (pre.get(mint)?.amount ?? 0n);
   for (const mint of new Set([...pre.keys(), ...post.keys()])) {
-    const before = pre.get(mint)?.amount ?? 0n;
-    const after = post.get(mint)?.amount ?? 0n;
-    row(mint, after - before, (post.get(mint) ?? pre.get(mint)).decimals);
+    if (mint === WSOL) continue;
+    row(mint, change(mint), (post.get(mint) ?? pre.get(mint)).decimals);
   }
   // SOL: the wallet's lamports, with the fee it paid as the first signer put
-  // back, since the fee was neither bought nor sold. Under 0.01 SOL it is the
-  // rent of an account opened or closed, or a tip, and no purchase or sale:
-  // kept, it made nearly every loan read as one that also moved the asset.
+  // back, since the fee was neither bought nor sold, and its wSOL (9 places,
+  // as lamports), one row for both. Apart, closing a wSOL account that held
+  // 5 made a 100 SOL purchase read as 105 in, and wrapping alone read as SOL
+  // moved. Under 0.01 SOL it is the rent of an account opened or closed, or
+  // a tip, and no purchase or sale: kept, it made nearly every loan read as
+  // one that also moved the asset.
   const keys = (tx.transaction?.message?.accountKeys ?? []).map(keyOf);
   const i = keys.indexOf(address);
+  let delta = change(WSOL);
   if (i >= 0 && tx.meta.preBalances?.[i] != null && tx.meta.postBalances?.[i] != null) {
-    let delta = BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]);
+    delta += BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]);
     if (i === 0) delta += BigInt(tx.meta.fee ?? 0);
-    if (delta >= DUST || delta <= -DUST) row(NATIVE_SOL, delta, 9);
   }
+  if (delta >= DUST || delta <= -DUST) row(NATIVE_SOL, delta, 9);
   return rows;
 }
 

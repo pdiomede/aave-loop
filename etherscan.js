@@ -97,12 +97,19 @@ const ASSET_TOKEN = {
     eth: ['0x4200000000000000000000000000000000000006'],
     wbtc: ['0x68f180fcce6836688e9084f035309e29bf0a2095'],
   },
-  // SOL arrives as lamports (`NATIVE_SOL`, solana.js) or wrapped (wSOL, 9
-  // places); PSOL is its own mint, 9 places, CoinGecko's record of it and the
-  // chain agreeing on 25 Nov 2026.
+  // SOL is one row, `NATIVE_SOL`, its lamports and wSOL together (solana.js);
+  // PSOL is its own mint, 9 places, CoinGecko's record of it and the chain
+  // agreeing on 25 Nov 2026. ETH, cbBTC and WBTC are Solana tokens too, 8
+  // places each, read on chain and in Jupiter's token list on 7 Dec 2026
+  // (Portal's ETH and WBTC, Coinbase's cbBTC): without them a purchase of one
+  // on Jupiter was no swap to the repayment search, which stored it as the
+  // repayment.
   solana: {
-    sol: [NATIVE_SOL, 'So11111111111111111111111111111111111111112'],
+    sol: [NATIVE_SOL],
     psol: ['pSo1f9nQXWgXibFtKf7NWYxb5enAM4qfP6UJSiXRQfL'],
+    eth: ['7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs'],
+    cbbtc: ['cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij'],
+    wbtc: ['3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh'],
   },
 };
 
@@ -657,8 +664,9 @@ export async function findStageTx(t, stage, wallet, claimed = new Set(), own = {
     const r = RULE[stage];
     const span = `between ${fmtDate(new Date(from).toISOString().slice(0, 10))} and ${fmtDate(new Date(to).toISOString().slice(0, 10))}`;
     // ETH borrowed or repaid through a lending gateway moves as native ETH,
-    // which is no token transfer: nothing here can see it.
-    const native = leg.asset && assetOf(t) === 'eth' ? ' Native ETH moves no token, so a loan taken or repaid as ETH is not seen here.' : '';
+    // which is no token transfer: nothing here can see it. Not on Solana,
+    // where ETH is only ever a token.
+    const native = leg.asset && assetOf(t) === 'eth' && !solana ? ' Native ETH moves no token, so a loan taken or repaid as ETH is not seen here.' : '';
     return {
       found: false,
       reason:
@@ -787,7 +795,7 @@ export function auditStage(t, stage, wallet, tx) {
   // split-route purchase pasted by hand read "it moves 18,000.00 USDC".
   const moved = coinMoved(moving, want);
   const best = moved === null ? null : { amount: moved };
-  if (!best && leg.asset && assetOf(t) === 'eth') {
+  if (!best && leg.asset && assetOf(t) === 'eth' && !isSolana(network)) {
     // ETH borrowed or repaid through a lending gateway moves as native ETH,
     // no token transfer, so the receipt shows none: not readable, not wrong,
     // as a native ETH swap is only checked (below).
