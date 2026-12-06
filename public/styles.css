@@ -2181,6 +2181,26 @@ html {
   flex: none;
 }
 
+/* The trades table's Amount column: the logos in one line down the rows, the
+   figures in another. Inline and pushed right, each logo sat as far left as
+   its own figure was wide - the one beside 0.4459 18px right of the one
+   beside 25.0171. The cell fills its column, logo at the left edge, figure at
+   the right, where four places (`tableQty`) in tabular digits put every
+   decimal point in line; and the column takes only its widest content (1% in
+   a table that is 100% wide), so the slack goes to the other columns rather
+   than between a logo and its figure. Not in the card layout: a card has one
+   Amount, beside its label, and `.table td` is 100% wide there. */
+@media (min-width: 761px) {
+  .table .col-qty {
+    width: 1%;
+  }
+
+  .col-qty .asset-cell {
+    display: flex;
+    justify-content: space-between;
+  }
+}
+
 /* Art that is an opaque square (SOL's) fills its disc rather than sitting in
    it: padded and contained, at 11px it was a black square in a white ring. */
 .coin.asset-art.asset-mark--fill,

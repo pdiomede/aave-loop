@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **A recorded purchase can be switched between SOL and PSOL:** a PSOL purchase left on the SOL that Jupiter and Kamino start on could only be deleted and entered again. ETH still cannot be switched to or from either.
 - **A long message beside a stage card's Save ran on one line behind the cards to its right,** pushing Save out of its card; it wraps inside the card, with the buttons below it.
 - **A wallet rename that could not be saved showed its error above the name box,** a side effect of the fix above; it sits below it again.
+- **The Amount column's logos wandered from row to row,** each as far left as its figure was wide (0.4459 against 25.0171); the logos now line up down the column, as the figures do.
 
 ## [3.1.0] - 2026-11-30
 

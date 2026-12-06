@@ -3194,7 +3194,7 @@ function tradeRow(t, index, total, { readOnly = false } = {}) {
         </span>
       </div>
     </td>
-    <td data-label="Amount" class="num">${
+    <td data-label="Amount" class="num col-qty">${
       // The logo says which asset; the ticker is there for a screen reader
       // and on hover, since 0.1000 cbBTC and 8.0773 ETH are not one scale.
       // Four places here (`tableQty`); the hover carries the asset's own.
@@ -3388,7 +3388,7 @@ function renderTable() {
   <table class="table">
     <thead>
       <tr>
-        ${sortHeader('trade')}${sortHeader('eth', 'num')}${sortHeader('buy', 'num')}${sortHeader('sell', 'num')}
+        ${sortHeader('trade')}${sortHeader('eth', 'num col-qty')}${sortHeader('buy', 'num')}${sortHeader('sell', 'num')}
         ${sortHeader('days', 'num')}${sortHeader('gain', 'num')}${sortHeader('pct', 'num')}${sortHeader('status')}
       </tr>
     </thead>
@@ -5542,7 +5542,7 @@ async function pasteTx(form) {
 // The Trades table's columns, as plain headings: these tables do not sort,
 // they follow the Trades tab's order.
 const SIM_HEAD = `<thead><tr>
-  <th>Trade date</th><th class="num">Amount</th><th class="num">Buy price</th><th class="num">Sell price</th>
+  <th>Trade date</th><th class="num col-qty">Amount</th><th class="num">Buy price</th><th class="num">Sell price</th>
   <th class="num">Days</th><th class="num">Net gain</th><th class="num">Annualized</th><th>Status</th>
 </tr></thead>`;
 
