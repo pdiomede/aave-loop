@@ -66,7 +66,10 @@ mock.es.gate = null;
 mock.es.held = 0;
 // A Solana node: `txs` is every transaction it knows, `{ sig, wallet,
 // blockTime, err, tx }`; `status` answers every call with that HTTP status.
-mock.sol_rpc = { calls: 0, keys: new Set(), byMethod: {}, txs: [], status: 0, error: null };
+// A transaction whose `tx.version` is a number above the caller's
+// `maxSupportedTransactionVersion` is refused as a real node refuses it;
+// `maxVersions` is every value asked with.
+mock.sol_rpc = { calls: 0, keys: new Set(), byMethod: {}, txs: [], status: 0, error: null, maxVersions: new Set() };
 // A chain's node (JSON-RPC), for chainnode.js: block n is two seconds after
 // RPC_T0 plus 2n, `logs` are its Transfer events, and a getLogs over more
 // than `max` blocks is refused the way mainnet.optimism.io refuses one.
@@ -135,7 +138,22 @@ const mockServer = http.createServer((req, res) => {
         if (opts?.before) list = list.slice(list.findIndex((x) => x.signature === opts.before) + 1);
         return reply(list.slice(0, opts?.limit ?? 1000));
       }
-      if (method === 'getTransaction') return reply(m.txs.find((x) => x.sig === params[0])?.tx ?? null);
+      if (method === 'getTransaction') {
+        const max = params[1]?.maxSupportedTransactionVersion;
+        m.maxVersions.add(max);
+        if (max !== undefined && !Number.isInteger(max)) {
+          return res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params: invalid type: string, expected u8.' } }));
+        }
+        const tx = m.txs.find((x) => x.sig === params[0])?.tx ?? null;
+        const v = typeof tx?.version === 'number' ? tx.version : null;
+        if (v !== null && (max === undefined || v > max)) {
+          const message =
+            `Transaction version (${v}) is not supported by the requesting client. Please try the request again ` +
+            `with the following configuration parameter: "maxSupportedTransactionVersion": ${v}`;
+          return res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32015, message } }));
+        }
+        return reply(tx);
+      }
       return res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: 'no such method' } }));
     }
     if (req.url.startsWith('/etherscan')) {
@@ -2137,7 +2155,7 @@ const SOL_FAKE_USDC = b58(Buffer.alloc(32, 9));
  * mint to [before, after] raw amounts held by `wallet`, `lamports` its SOL
  * before and after; the wallet signed and paid the 5,000-lamport fee.
  */
-function solTx({ n, at, wallet = SOL_WALLET, tokens = {}, lamports = [5e9, 5e9 - 5000], err = null }) {
+function solTx({ n, at, wallet = SOL_WALLET, tokens = {}, lamports = [5e9, 5e9 - 5000], err = null, version = 0 }) {
   const bal = (i) =>
     Object.entries(tokens).map(([mint, amounts]) => ({
       accountIndex: 1,
@@ -2153,8 +2171,16 @@ function solTx({ n, at, wallet = SOL_WALLET, tokens = {}, lamports = [5e9, 5e9 -
     err,
     tx: {
       blockTime: Math.floor(Date.parse(at) / 1000),
+      version,
       meta: { err, fee: 5000, preBalances: [lamports[0]], postBalances: [lamports[1]], preTokenBalances: bal(0), postTokenBalances: bal(1) },
-      transaction: { signatures: [sig], message: { accountKeys: [{ pubkey: wallet, signer: true, writable: true }] } },
+      transaction: {
+        signatures: [sig],
+        message: {
+          accountKeys: [{ pubkey: wallet, signer: true, writable: true, source: 'transaction' }],
+          // A v1 carries its budget in the message, no lookup tables.
+          ...(version === 1 ? { transactionConfig: { computeUnitLimit: 200000, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: 1000 } } : {}),
+        },
+      },
     },
   };
 }
@@ -2231,6 +2257,71 @@ await check("a Solana short's loan and repayment are found by its SOL, native la
     assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
     assert.equal(r.data.hash, sig, stage);
   }
+  await api('DELETE', `/api/trades/${t.id}`);
+  assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
+});
+
+await check('a Solana transaction of version 1 is read and matched like any other', async () => {
+  const [day, next] = ['2026-09-20', '2026-09-21'];
+  const wallet = (await api('POST', '/api/wallets', { name: 'Phantom', address: SOL_WALLET, network: 'solana' })).data;
+  // The purchase and the sale went out as v1 transactions, as wallets have
+  // sent them since 15 Sep 2026; asked for with version 0 the node refused
+  // them, and every search of those days failed.
+  mock.sol_rpc.txs = [
+    solTx({ n: 41, at: `${day}T10:00:00Z`, tokens: { [SOL_USDC]: [0, usdc(5000)] } }),
+    solTx({ n: 42, at: `${day}T10:05:00Z`, tokens: { [SOL_USDC]: [usdc(5000), 0] }, lamports: [lam(1), lam(41) - 5000], version: 1 }),
+    solTx({ n: 43, at: `${next}T09:00:00Z`, tokens: { [SOL_USDC]: [0, usdc(5200)] }, lamports: [lam(41), lam(1) - 5000], version: 1 }),
+    solTx({ n: 44, at: `${next}T09:05:00Z`, tokens: { [SOL_USDC]: [usdc(5200), usdc(195)] } }),
+  ];
+  mock.sol_rpc.maxVersions.clear();
+  const t = (
+    await api('POST', '/api/trades', {
+      borrow_date: day, borrow_amount: '5000', borrow_currency: 'USDC', borrow_apr: '6', platform: 'kamino', side: 'long', wallet_id: wallet.id,
+      buy_date: day, buy_amount: '5000', buy_eth: '40', asset: 'sol',
+      sell_date: next, sell_amount: '5200', sell_eth: '40', repay_date: next, repay_amount: '5005',
+    })
+  ).data;
+  const want = { borrow: solSig(41), buy: solSig(42), sell: solSig(43), repay: solSig(44) };
+  for (const [stage, sig] of Object.entries(want)) {
+    const r = await find(t.id, stage);
+    assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
+    assert.equal(r.data.hash, sig, stage);
+  }
+  // Asked as the integer 1: the string "1" is refused on every call.
+  assert.deepEqual([...mock.sol_rpc.maxVersions], [1]);
+  await api('DELETE', `/api/trades/${t.id}`);
+  assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
+});
+
+await check('a Solana transaction too new to read is skipped and said, and the rest still match', async () => {
+  const [day, next] = ['2026-09-24', '2026-09-25'];
+  const wallet = (await api('POST', '/api/wallets', { name: 'Phantom', address: SOL_WALLET, network: 'solana' })).data;
+  // The purchase is of a version past what is read. It used to fail the
+  // whole search of those days - every stage "busy", and Get onchain data
+  // closed Solana for the scan - though only that one could not be read.
+  mock.sol_rpc.txs = [
+    solTx({ n: 51, at: `${day}T10:00:00Z`, tokens: { [SOL_USDC]: [0, usdc(5000)] } }),
+    solTx({ n: 52, at: `${day}T10:05:00Z`, tokens: { [SOL_USDC]: [usdc(5000), 0] }, lamports: [lam(1), lam(41) - 5000], version: 2 }),
+    solTx({ n: 53, at: `${next}T09:00:00Z`, tokens: { [SOL_USDC]: [0, usdc(5200)] }, lamports: [lam(41), lam(1) - 5000], version: 1 }),
+    solTx({ n: 54, at: `${next}T09:05:00Z`, tokens: { [SOL_USDC]: [usdc(5200), usdc(195)] } }),
+  ];
+  const t = (
+    await api('POST', '/api/trades', {
+      borrow_date: day, borrow_amount: '5000', borrow_currency: 'USDC', borrow_apr: '6', platform: 'jupiter', side: 'long', wallet_id: wallet.id,
+      buy_date: day, buy_amount: '5000', buy_eth: '40', asset: 'sol',
+      sell_date: next, sell_amount: '5200', sell_eth: '40', repay_date: next, repay_amount: '5005',
+    })
+  ).data;
+  for (const [stage, sig] of Object.entries({ borrow: solSig(51), sell: solSig(53), repay: solSig(54) })) {
+    const r = await find(t.id, stage);
+    assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
+    assert.equal(r.data.hash, sig, stage);
+  }
+  // Not found, and no kind: a stage searched, not a node to wait out.
+  const buy = (await find(t.id, 'buy')).data;
+  assert.equal(buy.found, false);
+  assert.equal(buy.kind, undefined, buy.reason);
+  assert.match(buy.reason, /One transaction in those days could not be read \(Solana transaction version 2, newer than this app reads\); it may be this purchase\. Paste its hash instead\.$/);
   await api('DELETE', `/api/trades/${t.id}`);
   assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
 });

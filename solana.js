@@ -10,6 +10,15 @@
  * back until they are older than the window, then `getTransaction` for each
  * one in it that succeeded.
  *
+ * Transactions come in versions (legacy, 0, and 1 since 15 Sep 2026: a
+ * wider format, its accounts all inline, no lookup tables), and a node
+ * refuses to return one newer than the caller says it reads
+ * (`maxSupportedTransactionVersion`). The rows below are read from `meta` -
+ * balances, token balances, fee - and from `message.accountKeys`, which
+ * jsonParsed answers in the same shape for all three; a v1's extra
+ * `message.transactionConfig` is no part of them. A version beyond
+ * `TX_VERSION` is skipped and counted, never the end of the search.
+ *
  * Each transaction is turned into rows in the shape Etherscan's
  * `account/tokentx` answers - hash, timeStamp, contractAddress, from, to,
  * value, tokenDecimal - so etherscan.js matches them by the same rules. A row
@@ -34,6 +43,12 @@ const PAGE = 1000;
 // Pages of signatures read back from now before giving up: 20,000
 // transactions, years of a personal wallet's history.
 const MAX_PAGES = 20;
+// The newest transaction version the reader handles. At 0, the first v1
+// transaction in a wallet's window failed every search of it, and Get
+// onchain data closed Solana for the scan.
+export const TX_VERSION = 1;
+// What a node answers for a transaction newer than TX_VERSION.
+const TOO_NEW = -32015;
 
 /** A node failure, tagged as etherscan.js tags its own (`kind`). */
 export class SolanaError extends Error {
@@ -102,6 +117,15 @@ function rpcOnce(node, method, params) {
       if (/api key|unauthori[sz]ed|forbidden/i.test(said)) {
         throw new SolanaError(`The Solana node refused the key: ${said.slice(0, 120)}`, 'setup');
       }
+      // A transaction too new for this reader: about that one transaction,
+      // not the node, so `solanaRows` skips it rather than failing.
+      const version = /transaction version \((\d+)\)/i.exec(said)?.[1];
+      if (body.error.code === TOO_NEW || version) {
+        const v = version ? `version ${version}` : 'a version';
+        const err = new SolanaError(`A Solana transaction of ${v}, newer than this app reads, could not be read.`, 'version');
+        err.version = version ? Number(version) : null;
+        throw err;
+      }
       throw new SolanaError(`The Solana node answered: ${said.slice(0, 160)}`);
     }
     if (!body || !('result' in body)) throw new SolanaError('The Solana node answered without a result.');
@@ -118,7 +142,7 @@ const TX_CACHE_MAX = 5000;
 
 async function transaction(signature) {
   if (txCache.has(signature)) return txCache.get(signature);
-  const tx = await rpc('getTransaction', [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
+  const tx = await rpc('getTransaction', [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: TX_VERSION, commitment: 'confirmed' }]);
   if (tx) {
     txCache.set(signature, tx);
     if (txCache.size > TX_CACHE_MAX) txCache.delete(txCache.keys().next().value);
@@ -182,9 +206,11 @@ export function rowsOf(tx, signature, address) {
 }
 
 /**
- * The wallet's rows between two times. Signatures are read back from now -
- * the node has no "since" by time - and only those in the window, and not
- * failed, are fetched.
+ * The wallet's rows between two times: `{ rows, unread }`. Signatures are
+ * read back from now - the node has no "since" by time - and only those in
+ * the window, and not failed, are fetched. `unread` are the signatures the
+ * node would not return for their version: skipped, so the rest still
+ * match, and named, since one may be the very transaction searched for.
  */
 export async function solanaRows(address, fromMs, toMs) {
   const sigs = [];
@@ -207,8 +233,19 @@ export async function solanaRows(address, fromMs, toMs) {
     before = list[list.length - 1].signature;
   }
   const rows = [];
-  for (const sig of sigs.reverse()) rows.push(...rowsOf(await transaction(sig), sig, address));
-  return rows;
+  const unread = [];
+  for (const sig of sigs.reverse()) {
+    let tx;
+    try {
+      tx = await transaction(sig);
+    } catch (err) {
+      if (!(err instanceof SolanaError) || err.kind !== 'version') throw err;
+      unread.push({ signature: sig, version: err.version });
+      continue;
+    }
+    rows.push(...rowsOf(tx, sig, address));
+  }
+  return { rows, unread };
 }
 
 /**
