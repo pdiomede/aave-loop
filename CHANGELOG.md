@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 ### Added
 
 - **The `est` beside an open trade's Net gain explains itself on hover or focus:** what the trade would net if closed today, at today's price.
+- **History filters by platform too:** a row of chips under the status chips - All, Aave, Ether.fi, Jupiter, Kamino, Morpho (and Not recorded while a trade has none) - with their logos and counts. Platforms combine with each other and with the status chips (Closed with Aave and Kamino shows closed trades on either); each count is what the table would show, and the choice is remembered.
 
 ### Fixed
 

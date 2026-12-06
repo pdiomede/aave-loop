@@ -613,7 +613,9 @@ const FILTER_LABELS = { all: 'All', closed: 'Closed', open: 'Open', holding: 'Ho
    read beside Holding it sounds like an open leveraged position, and it is the
    loan alone, before the purchase or after the sale. */
 const FILTER_TIPS = {
-  all: 'Every trade on this tab, whatever its status.',
+  // On the platforms picked under it: its count takes that row, and "every
+  // trade on this tab" stood over Kamino's 3 of 11.
+  all: 'Every trade on this tab, whatever its status, on the platforms picked below.',
   // Both swaps, either side's: a short is rebought, not sold, before it is repaid.
   closed: 'Both swaps done and the loan repaid: the result is final.',
   open:
@@ -649,12 +651,77 @@ function saveFilter() {
   }
 }
 
-/** Whether a trade is in the filter: state.filter, or one chip's key (the
- *  chips' own counts). */
-function inFilter(t, filter = state.filter) {
-  const keys = Array.isArray(filter) ? filter : [filter];
+/**
+ * History's second row of chips, under the status chips: where a trade was
+ * run. It works as the status row does - its chips combine, All clears them,
+ * every one pressed is All, remembered on its own key - and the two rows
+ * narrow together: a trade shows if the status row takes it AND the platform
+ * row does ("Closed" with "Aave" and "Kamino" is closed trades on either).
+ *
+ * The apps by name, as the user reads them, so a new platform's chip needs
+ * nothing here. Then `none`: a trade from before the platform was asked for,
+ * or naming one this copy does not know, filed as not recorded, as Stats'
+ * By platform files it. Its chip is drawn only while such a trade exists or
+ * it is pressed (`platformChips`), so on a ledger whose platforms are all
+ * filled in the row is the apps alone, and pressing every one is All.
+ */
+const PLATFORM_FILTERS = [
+  'all',
+  ...[...PLATFORMS].sort((a, b) => PLATFORM_META[a].label.localeCompare(PLATFORM_META[b].label)),
+  'none',
+];
+
+const platformKey = (t) => (PLATFORMS.includes(t.platform) ? t.platform : 'none');
+
+const platformFilterLabel = (p) =>
+  p === 'all' ? 'All' : p === 'none' ? 'Not recorded' : PLATFORM_META[p].label;
+
+const PLATFORM_NONE_TIP = 'Trades from before the platform was asked for, with none recorded.';
+
+/** As `pickFilter`, for the platform row: known chips only, once each, in
+ *  PLATFORM_FILTERS order. Every chip drawn pressed is All, decided where the
+ *  chips are known (the click), not here. */
+const pickPlatforms = (keys) => PLATFORM_FILTERS.filter((p) => p !== 'all' && keys.includes(p));
+
+/** The platform chips the row draws: the apps, and Not recorded while a trade
+ *  in the ledger has none, or while it is pressed, so it can be let go. */
+function platformChips() {
+  const none =
+    state.platformFilter.includes('none') || state.trades.some((t) => platformKey(t) === 'none');
+  return PLATFORM_FILTERS.filter((p) => p !== 'none' || none);
+}
+
+function loadPlatformFilter() {
+  try {
+    const saved = stored('platform-filter');
+    if (typeof saved === 'string') return pickPlatforms(saved.split(','));
+  } catch (e) {
+    /* private browsing */
+  }
+  return [];
+}
+
+function savePlatformFilter() {
+  try {
+    store('platform-filter', state.platformFilter.join(',') || 'all');
+  } catch (e) {
+    /* the filter simply will not persist */
+  }
+}
+
+/** Whether a trade's status is in a list of status chips ([] is All). */
+function statusIn(t, keys) {
   const statuses = keys.flatMap((f) => FILTER_STATUSES[f] || []);
   return statuses.length === 0 || statuses.includes((t.derived || derive(t)).status);
+}
+
+/** Whether a trade's platform is in a list of platform chips ([] is All). */
+const platformIn = (t, keys) => keys.length === 0 || keys.includes(platformKey(t));
+
+/** Whether a trade is in the filter: both rows, as pressed, or as the chips'
+ *  own counts ask them, one row's chip with the other row as it stands. */
+function inFilter(t, status = state.filter, platforms = state.platformFilter) {
+  return statusIn(t, status) && platformIn(t, platforms);
 }
 
 /**
@@ -665,9 +732,15 @@ function inFilter(t, filter = state.filter) {
  */
 function showTrade(id) {
   const t = state.trades.find((x) => x.id === id);
-  if (t && !inFilter(t)) {
+  // Each row widened only if it is the one hiding the trade: a new Kamino
+  // trade under Kamino and Closed lets Closed go and keeps Kamino.
+  if (t && !statusIn(t, state.filter)) {
     state.filter = [];
     saveFilter();
+  }
+  if (t && !platformIn(t, state.platformFilter)) {
+    state.platformFilter = [];
+    savePlatformFilter();
   }
   // And to a year it was active in, when the one shown would hide it: a new
   // trade dated in a past year and repaid then, or a repayment moved back. The
@@ -901,6 +974,8 @@ const state = {
   sort: loadSort(),
   // The History table's status chip, remembered like the sort (`loadFilter`).
   filter: loadFilter(),
+  // Its platform row, under it, remembered the same way (`loadPlatformFilter`).
+  platformFilter: loadPlatformFilter(),
   // Which of the folding Stats cards are open (`FOLDING_CARDS`), remembered
   // in this browser. They start collapsed.
   statsOpen: loadStatsOpen(),
@@ -3353,30 +3428,84 @@ function restoreDraft(draft) {
 
 /**
  * The status chips beside History, each with how many trades it would show,
- * so an empty one reads as empty before it is pressed. Nothing until the
- * ledger has loaded and holds a trade: counts of a ledger not yet read would
- * say 0, and on an empty one there is nothing to narrow.
+ * so an empty one reads as empty before it is pressed, and the platform chips
+ * under them (`PLATFORM_FILTERS`). Each count is what the table would show
+ * with that chip, so it takes the other row as it stands: Closed under Kamino
+ * counts closed Kamino trades. Nothing until the ledger has loaded and holds
+ * a trade: counts of a ledger not yet read would say 0, and on an empty one
+ * there is nothing to narrow.
  */
 function renderFilterBar() {
   const mount = document.getElementById('trade-filter');
+  const platformMount = document.getElementById('platform-filter');
   if (!mount) return;
   if (!state.loaded || state.trades.length === 0) {
     mount.innerHTML = '';
+    if (platformMount) platformMount.innerHTML = '';
     return;
   }
   // Within the year shown, each trade by its status now, as its row shows it.
   const rows = tradesView().rows;
-  const count = (f) => rows.filter((t) => inFilter(t, f)).length;
+  const only = (f) => (f === 'all' ? [] : [f]);
+  const count = (f) => rows.filter((t) => inFilter(t, only(f), state.platformFilter)).length;
+  const pressed = (list, f) => (f === 'all' ? list.length === 0 : list.includes(f));
+  const trades = (n) => `${n} ${n === 1 ? 'trade' : 'trades'}`;
   // Named in words, not by its content: label and count ran together as
   // "Closed12" for a screen reader. The aria-label overrides the bubble's
   // CSS text, so the tip reaches a screen reader as a description instead,
   // from a hidden copy (aria-describedby reads hidden elements).
-  mount.innerHTML = `<div class="filterbar" role="group" aria-label="Show trades">${TRADE_FILTERS.map((f) => {
+  mount.innerHTML = `<div class="filterbar" role="group" aria-label="Show trades by status">${TRADE_FILTERS.map((f) => {
     const n = count(f);
-    return `<button class="fchip fchip--${f}" type="button" data-trade-filter="${f}" aria-pressed="${
-      f === 'all' ? state.filter.length === 0 : state.filter.includes(f)
-    }" aria-label="${FILTER_LABELS[f]}, ${n} ${n === 1 ? 'trade' : 'trades'}" data-tip="${esc(FILTER_TIPS[f])}" aria-describedby="fchip-tip-${f}">${FILTER_LABELS[f]} <span class="fchip__count" aria-hidden="true">${n}</span></button>`;
+    return `<button class="fchip fchip--${f}" type="button" data-trade-filter="${f}" aria-pressed="${pressed(
+      state.filter,
+      f,
+    )}" aria-label="${f === 'all' ? 'All statuses' : FILTER_LABELS[f]}, ${trades(n)}" data-tip="${esc(FILTER_TIPS[f])}" aria-describedby="fchip-tip-${f}">${FILTER_LABELS[f]} <span class="fchip__count" aria-hidden="true">${n}</span></button>`;
   }).join('')}${TRADE_FILTERS.map((f) => `<span id="fchip-tip-${f}" hidden>${esc(FILTER_TIPS[f])}</span>`).join('')}</div>`;
+  if (!platformMount) return;
+  // The apps' logos stand where the status chips' dots are; Not recorded has
+  // the dashed circle a trade with no platform shows on its Borrowed card.
+  const onPlatform = (p) => rows.filter((t) => inFilter(t, state.filter, only(p))).length;
+  platformMount.innerHTML = `<div class="filterbar" role="group" aria-label="Show trades by platform">${platformChips()
+    .map((p) => {
+      const n = onPlatform(p);
+      const label = platformFilterLabel(p);
+      const tip =
+        p === 'none' ? ` data-tip="${esc(PLATFORM_NONE_TIP)}" aria-describedby="fchip-tip-platform-none"` : '';
+      return `<button class="fchip fchip--platform" type="button" data-platform-filter="${p}" aria-pressed="${pressed(
+        state.platformFilter,
+        p,
+      )}" aria-label="${p === 'all' ? 'All platforms' : esc(label)}, ${trades(n)}"${tip}>${
+        p === 'all' ? '' : platformLogo(p === 'none' ? null : p)
+      }${esc(label)} <span class="fchip__count" aria-hidden="true">${n}</span></button>`;
+    })
+    .join('')}${
+    platformChips().includes('none') ? `<span id="fchip-tip-platform-none" hidden>${esc(PLATFORM_NONE_TIP)}</span>` : ''
+  }</div>`;
+}
+
+/**
+ * The empty table's words when the chips leave nothing: what each row asks,
+ * then why nothing answers it. "No closed trades on Aave or Kamino".
+ */
+function filterEmptyWords() {
+  const year = esc(tradesYearWords());
+  const statuses = state.filter.map((f) => FILTER_LABELS[f].toLowerCase()).join(' or ');
+  const apps = state.platformFilter.filter((p) => p !== 'none').map(platformFilterLabel);
+  const where = [
+    ...(apps.length ? [`on ${apps.join(' or ')}`] : []),
+    ...(state.platformFilter.includes('none') ? ['with no platform recorded'] : []),
+  ].join(' or ');
+  const head = `No ${statuses ? `${statuses} ` : ''}trades${where ? ` ${where}` : ''}`;
+  const status = state.filter.length > 1 ? 'any of those statuses' : 'that status';
+  const platform = state.platformFilter.length > 1 ? 'any of those platforms' : 'that platform';
+  const why = !state.platformFilter.length
+    ? `Nothing in ${year} has ${status} right now.`
+    : !state.filter.length
+      ? state.platformFilter.join() === 'none'
+        ? `Every trade in ${year} has its platform recorded.`
+        : `Nothing in ${year} was run on ${platform}.`
+      : `Nothing in ${year} has ${status} on ${platform} right now.`;
+  return { head: esc(head), why };
 }
 
 function renderTable() {
@@ -3407,10 +3536,11 @@ function renderTable() {
 
   const rows = tableTrades();
   if (rows.length === 0) {
+    const empty = filterEmptyWords();
     mount.innerHTML = `<div class="empty">
-      <h3>No ${state.filter.map((f) => FILTER_LABELS[f].toLowerCase()).join(' or ')} trades</h3>
-      <p>Nothing in ${esc(tradesYearWords())} has ${state.filter.length > 1 ? 'any of those statuses' : 'that status'} right now.</p>
-      <button class="btn btn--sm" type="button" data-trade-filter="all">Show all trades</button>
+      <h3>${empty.head}</h3>
+      <p>${empty.why}</p>
+      <button class="btn btn--sm" type="button" data-clear-filters>Show all trades</button>
     </div>`;
     state.draft = null;
     return;
@@ -7309,30 +7439,54 @@ function wire() {
       return;
     }
 
-    const filterBtn = e.target.closest('[data-trade-filter]');
+    // History's chips, either row, and the empty table's Show all, which lets
+    // both rows go.
+    const filterBtn = e.target.closest('[data-trade-filter], [data-platform-filter], [data-clear-filters]');
     if (filterBtn) {
-      const to = filterBtn.dataset.tradeFilter;
-      // All clears the chips; a status chip toggles, and the last one let go,
-      // or the third pressed, is All again (pickFilter).
-      const next = !TRADE_FILTERS.includes(to)
-        ? null
-        : to === 'all'
-          ? []
-          : pickFilter(
-              state.filter.includes(to) ? state.filter.filter((f) => f !== to) : [...state.filter, to],
-            );
-      if (next && next.join(',') !== state.filter.join(',')) {
-        state.filter = next;
-        saveFilter();
+      // All clears its row; any other chip toggles, and the last one let go is
+      // All again.
+      const toggled = (list, key, pick) =>
+        key === 'all' ? [] : pick(list.includes(key) ? list.filter((f) => f !== key) : [...list, key]);
+      let status = state.filter;
+      let platforms = state.platformFilter;
+      let focusTo;
+      if ('tradeFilter' in filterBtn.dataset) {
+        const to = filterBtn.dataset.tradeFilter;
+        if (!TRADE_FILTERS.includes(to)) return;
+        // The third pressed is All too (pickFilter).
+        status = toggled(status, to, pickFilter);
+        focusTo = `.fchip[data-trade-filter="${to}"]`;
+      } else if ('platformFilter' in filterBtn.dataset) {
+        const to = filterBtn.dataset.platformFilter;
+        const chips = platformChips();
+        if (!chips.includes(to)) return;
+        platforms = toggled(platforms, to, pickPlatforms);
+        // Every chip drawn pressed is All, as the status row's three are: with
+        // Not recorded drawn whenever a trade has no platform, they are then
+        // every trade.
+        if (platforms.length === chips.length - 1) platforms = [];
+        focusTo = `.fchip[data-platform-filter="${to}"]`;
+      } else {
+        status = [];
+        platforms = [];
+        // Show all's button is gone with the empty state: to the All chip.
+        focusTo = '.fchip[data-trade-filter="all"]';
+      }
+      const statusChanged = status.join(',') !== state.filter.join(',');
+      const platformsChanged = platforms.join(',') !== state.platformFilter.join(',');
+      if (statusChanged || platformsChanged) {
+        state.filter = status;
+        state.platformFilter = platforms;
+        if (statusChanged) saveFilter();
+        if (platformsChanged) savePlatformFilter();
         // As a sort change: page 1, and an editor whose row may have just left
         // the table closes rather than stranding its draft.
         state.page = 1;
         state.editing = null;
         const hadFocus = filterBtn === document.activeElement;
         render();
-        // The chips are redrawn; back to the pressed one. From the empty
-        // state's Show all, whose button is gone, to the All chip.
-        if (hadFocus) document.querySelector(`.fchip[data-trade-filter="${to}"]`)?.focus();
+        // The chips are redrawn; back to the pressed one.
+        if (hadFocus) document.querySelector(focusTo)?.focus();
       }
       return;
     }

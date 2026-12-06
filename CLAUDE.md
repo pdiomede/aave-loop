@@ -360,9 +360,13 @@ other callers and the checks.
   trade. Open takes SOLD too, matching its pill. There is deliberately no Sold
   chip: the user always repays right after selling, so a trade is SOLD only for the
   moment between the two saves and such a chip would always read 0. Do not propose
-  one, or any view, filter or alert built around trades resting at SOLD. A save or
-  a new trade the table follows (`showTrade`) widens the filter to All when it would
-  hide that row.
+  one, or any view, filter or alert built around trades resting at SOLD. Under them
+  sits the platform row (`state.platformFilter`, `PLATFORM_FILTERS`: the apps by
+  label, then Not recorded, drawn only while a trade has no known platform or it is
+  pressed; saved as `ethroundtrip-platform-filter`). Within a row chips combine as
+  OR, the two rows as AND (`inFilter`), and every chip drawn pressed is All. Each
+  count takes the other row as it stands. A save or a new trade the table follows
+  (`showTrade`) widens to All only the row that would hide that row.
 - **Submit locks are per form**, keyed by what the form saves (`submitKey`), so a
   re-render mid-request cannot reopen one and one form saving never blocks another.
 - **A stage save says what it saw.** Opening a stage form snapshots the trade

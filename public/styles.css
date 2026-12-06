@@ -744,28 +744,60 @@ a.brand {
   margin-right: auto;
 }
 
-/* History's status chips sit beside its title and push New trade to the
-   right, as the title alone does on every other view's toolbar. */
-.toolbar__title:has(+ .toolbar__filter) {
+/* History's toolbar: the title, its status chips beside it and New trade at
+   the right on one line, as the title alone is on every other view's toolbar,
+   and the platform chips under the status chips, starting on their edge. A
+   grid, because in a wrapping row the second line started back under the
+   title. A row with no chips (before the ledger loads, or an empty one) takes
+   no line. */
+.toolbar--history {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 20px;
+  row-gap: 8px;
+}
+
+.toolbar--history .toolbar__title {
+  grid-area: 1 / 1;
   margin-right: 0;
 }
 
-.toolbar__filter {
-  margin-right: auto;
-  margin-left: 8px;
+.toolbar--history #trade-filter {
+  grid-area: 1 / 2;
 }
 
-/* On a phone the four chips and New trade do not fit beside the title: the
-   title takes the push back, and the chips a line of their own under it. */
+.toolbar--history #platform-filter {
+  grid-area: 2 / 2;
+}
+
+.toolbar--history #new-trade {
+  grid-area: 1 / 3;
+}
+
+.toolbar__filter:empty {
+  display: none;
+}
+
+/* On a phone the chips and New trade do not fit beside the title: the title
+   and New trade keep the first line, and each row of chips a line of its own
+   under them. */
 @media (max-width: 760px) {
-  .toolbar__title:has(+ .toolbar__filter) {
-    margin-right: auto;
+  .toolbar--history {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
   }
 
-  .toolbar__filter {
-    order: 3;
-    flex-basis: 100%;
-    margin: 0;
+  .toolbar--history #new-trade {
+    grid-area: 1 / 2;
+  }
+
+  .toolbar--history #trade-filter {
+    grid-area: 2 / 1 / 3 / -1;
+    margin-top: 4px;
+  }
+
+  .toolbar--history #platform-filter {
+    grid-area: 3 / 1 / 4 / -1;
   }
 }
 
@@ -813,6 +845,25 @@ a.brand {
 .fchip--open { --fc: var(--accent); --fc-soft: var(--accent-soft); }
 .fchip--holding { --fc: var(--warn); --fc-soft: var(--warn-soft); }
 .fchip--all { --fc: var(--text); }
+
+/* The platform row: each app's logo where a status chip has its dot, and the
+   text's own colour, as All's, since an app has no status colour to borrow. */
+.fchip--platform { --fc: var(--text); }
+
+.fchip--platform::before {
+  display: none;
+}
+
+.fchip--platform .platform-mark,
+.fchip--platform .platform-mark img {
+  width: 14px;
+  height: 14px;
+}
+
+.fchip--platform .platform-mark__none {
+  width: 12px;
+  height: 12px;
+}
 
 .fchip:hover {
   background: var(--fc-soft);
