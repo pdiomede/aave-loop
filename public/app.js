@@ -3383,6 +3383,18 @@ function captureDraft() {
   };
 }
 
+/**
+ * The open form's figures while its row is off the page drawn: a slow save
+ * that landed while another trade's form was being typed into follows its own
+ * trade to that one's page - widening the History filter on the way, say -
+ * and the form left behind lost what was typed, silently, at the next redraw.
+ * Kept while that form stays open, and put back when its page is drawn again.
+ */
+const keptDraft = () =>
+  state.editing && state.draft?.id === state.editing.id && state.draft.stage === state.editing.stage
+    ? state.draft
+    : null;
+
 /** True when the draft belonged to the form on screen and was put back. */
 function restoreDraft(draft) {
   if (!draft) return false;
@@ -3560,7 +3572,7 @@ function renderTable() {
       <p>No loan was open in ${esc(state.tradesYear)}. Start one with New trade, or look at another year.</p>
       <button class="btn btn--sm" type="button" data-trades-year="all">Show all years</button>
     </div>`;
-    state.draft = null;
+    state.draft = keptDraft();
     return;
   }
 
@@ -3572,7 +3584,7 @@ function renderTable() {
       <p>${empty.why}</p>
       <button class="btn btn--sm" type="button" data-clear-filters>Show all trades</button>
     </div>`;
-    state.draft = null;
+    state.draft = keptDraft();
     return;
   }
   const total = rows.length;
@@ -3619,7 +3631,8 @@ function renderTable() {
       )?.focus();
     }
   }
-  state.draft = null;
+  // Spent once its form is drawn; kept while that form's row is off this page.
+  state.draft = openForm ? null : keptDraft();
 }
 
 /* ---------------------------------------------------------------- summary */
@@ -6121,7 +6134,7 @@ function render() {
     else document.getElementById(state.view === 'stats' ? 'stats-mount' : 'table-mount').innerHTML = LOADING;
     return;
   }
-  state.draft = captureDraft();
+  state.draft = captureDraft() ?? keptDraft();
   renderHeroStats();
   if (state.view === 'stats') renderStatsView();
   else if (state.view === 'alerts') renderAlerts();
@@ -6413,12 +6426,9 @@ async function submitBorrow(form) {
   showTrade(created.id);
   state.page = pageOfTrade(created.id);
   // Another trade's open editor stays open, as a stage save leaves it: this
-  // used to close it, and the sale typed into it went too. Only when its row
-  // is not on the page being turned to is it let go.
-  if (state.editing && pageOfTrade(state.editing.id) !== state.page) {
-    state.editing = null;
-    state.draft = null;
-  }
+  // used to close it, and the sale typed into it went too. When its row is not
+  // on the page turned to, what was typed is kept (`keptDraft`) and back when
+  // its page is: it used to be let go here, the figures with it.
   document.getElementById('new-trade-card').hidden = true;
   syncNewTradeButton();
   render();
@@ -7537,10 +7547,13 @@ function wire() {
       const scope = pageBtn.dataset.pageScope || 'trades';
       const to = Number(pageBtn.dataset.page);
       if (Number.isFinite(to) && to !== pageOf(scope)) {
+        // Same reasoning as a sort change: an editor whose row is left behind
+        // closes. Only one on the page being left: a form already off it, left
+        // behind by a save that followed another trade, keeps its figures
+        // until its own page is turned to. Only the trades table has one.
+        const leaving = scope === 'trades' && editorOnPage(pageOf(scope));
         setPage(scope, to);
-        // Same reasoning as a sort change: an open editor may belong to a row
-        // that is no longer on screen. Only the trades table has one.
-        if (scope === 'trades') state.editing = null;
+        if (leaving && !editorOnPage(to)) state.editing = null;
         // The render replaces the pager, so a keyboard user was sent to the
         // top of the page on every page turn. Back to the same button, or to
         // the current page's when that one is now disabled (Next on the last).

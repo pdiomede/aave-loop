@@ -352,7 +352,10 @@ other callers and the checks.
   field is flagged. The flag survives a redraw (`captureDraft` keeps `flagged`) and
   an asset pick (`applyAsset` judges the field again in the new asset's words).
 - **`captureDraft`/`restoreDraft`** keep a half-typed stage form alive across
-  re-renders. A change that re-renders the table must not discard it.
+  re-renders. A change that re-renders the table must not discard it. While the
+  open form's row is off the page drawn (a save followed another trade to its
+  page), `keptDraft` holds its figures until that page is drawn again, and a page
+  turn closes a form only when leaving its page.
 - **History's status chips** (`state.filter`, `TRADE_FILTERS`, saved as
   `ethroundtrip-trade-filter`) narrow the table only: `tableTrades()` is
   `sortedTrades()` filtered, and the table, its pager, `pageOfTrade` and

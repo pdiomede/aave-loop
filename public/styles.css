@@ -895,7 +895,7 @@ a.brand {
    Sized so the four fit with three-digit counts, as the All tab of a long
    ledger has, down to 360px (293px at 375, 282 at 360): the dot goes, since
    each chip's words are in its status's colour already, and below 370px the
-   text is a half point smaller. At 320px they wrap. */
+   text is a half point smaller. Below 360px, two by two. */
 @media (max-width: 760px) {
   .filterbar {
     gap: 4px;
@@ -916,6 +916,20 @@ a.brand {
 @media (max-width: 370px) {
   .fchip {
     font-size: 10px;
+  }
+}
+
+/* Below 360px (254px at 320) the four do not fit a line at any readable
+   size, and Holding sat alone on a second one: two by two instead, in equal
+   columns, whatever the counts. */
+@media (max-width: 359px) {
+  #trade-filter .filterbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  #trade-filter .fchip {
+    justify-content: center;
   }
 }
 
