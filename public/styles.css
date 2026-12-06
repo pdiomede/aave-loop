@@ -1949,8 +1949,10 @@ html {
   grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
 }
 
+/* Wraps, so a message can take a line of its own above the buttons. */
 .form__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
   margin-top: 18px;
@@ -1962,6 +1964,25 @@ html {
   color: var(--negative);
   margin-right: auto;
   font-size: 13px;
+  /* A stage form sits in the trades table, whose cells are nowrap, as
+     `.field__hint` notes: "SOL and PSOL trade at overlapping prices, ..." ran
+     on one line behind the Sold and Repaid cards and pushed Save out of its
+     own card. */
+  white-space: normal;
+}
+
+/* Any message goes above the row, on a line of its own: left beside the
+   buttons in a stage card, "Could not save." kept Cancel and pushed Save
+   alone onto the next line. Empty, it is the spacer it always was. */
+.form__error:not(:empty) {
+  flex-basis: 100%;
+  order: -1;
+}
+
+/* With the message above them, the buttons still sit on the right, and the
+   alert window's Remove still on the left. */
+.form__error + .btn {
+  margin-left: auto;
 }
 
 /* ----------------------------------------------------------------- table */

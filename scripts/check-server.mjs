@@ -646,7 +646,7 @@ await check('a Jupiter or Kamino trade saves its swaps with no cost: Solana reco
   await api('DELETE', `/api/trades/${sol.id}`);
 });
 
-await check('ETH, SOL and PSOL cannot be switched on a trade once its quantity is recorded; cbBTC and WBTC can', async () => {
+await check('ETH cannot be switched to or from SOL or PSOL once a quantity is recorded; SOL and PSOL, cbBTC and WBTC can', async () => {
   const t = (await api('POST', '/api/trades', borrow({ borrow_amount: '10000', platform: 'jupiter' }))).data;
   // A first purchase picks its asset, whatever the column held.
   assert.equal((await api('PATCH', `/api/trades/${t.id}`, { buy_date: '2026-09-01', buy_amount: '10000', buy_eth: '66.6667', asset: 'sol' })).status, 200);
@@ -654,8 +654,14 @@ await check('ETH, SOL and PSOL cannot be switched on a trade once its quantity i
   const r = await api('PATCH', `/api/trades/${t.id}`, { asset: 'eth' });
   assert.deepEqual([r.status, r.data.field], [400, 'asset']);
   assert.match(r.data.error, /^SOL and ETH trade at overlapping prices/);
-  assert.equal((await api('PATCH', `/api/trades/${t.id}`, { asset: 'psol' })).status, 400);
   assert.equal((await api('GET', '/api/trades?derived=0')).data.find((x) => x.id === t.id).asset, 'sol');
+  // PSOL is staked SOL: a PSOL purchase left on the SOL Kamino starts on could only be deleted.
+  const psol = await api('PATCH', `/api/trades/${t.id}`, { asset: 'psol' });
+  assert.equal(psol.status, 200, JSON.stringify(psol.data));
+  assert.equal(psol.data.asset, 'psol');
+  const back = await api('PATCH', `/api/trades/${t.id}`, { asset: 'eth' });
+  assert.deepEqual([back.status, back.data.field], [400, 'asset']);
+  assert.match(back.data.error, /^PSOL and ETH trade at overlapping prices/);
   await api('DELETE', `/api/trades/${t.id}`);
   const b = (await api('POST', '/api/trades', borrow({ borrow_amount: '9700' }))).data;
   await api('PATCH', `/api/trades/${b.id}`, { buy_date: '2026-09-01', buy_amount: '9700', buy_eth: '0.1', buy_gas_usd: '1', asset: 'cbbtc' });

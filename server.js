@@ -852,7 +852,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
         if (changed) throw new Conflict(conflictMessage(changed, current), changed, current);
 
         checkSideChange(patch, current);
-        // Never between ETH, SOL and PSOL once a quantity is recorded: their
+        // Never between ETH and SOL or PSOL once a quantity is recorded: their
         // ranges overlap, so the price check below cannot refuse it.
         const switched = 'asset' in patch ? assetSwitchError(current, patch.asset) : null;
         if (switched) throw new BadRequest(switched, 'asset');

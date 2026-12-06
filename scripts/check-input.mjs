@@ -517,12 +517,16 @@ check('a purchase starts on no asset: one must be picked, and no quantity is jud
   assert.equal(validateField('buy_eth', '0.1', eth), 'That is 97,000 USDC per ETH. Check the amount and the ETH.');
 });
 
-check('ETH, SOL and PSOL cannot be switched on a trade once its quantity is recorded', () => {
+check('ETH cannot be switched to or from SOL or PSOL once a quantity is recorded; SOL and PSOL can', () => {
   // Their ranges overlap: 66.6667 SOL for 10,000 switched to ETH passed as ETH at $150.
   const bought = { side: 'long', asset: 'sol', borrow_currency: 'USDC', buy_date: '2026-09-01', buy_amount: 10000, buy_eth: 66.6667 };
   const pick = (saved, asset) => validateField('asset', asset, contextFrom(saved, { asset }, 'asset'));
   assert.equal(pick(bought, 'eth'), 'SOL and ETH trade at overlapping prices, so a trade\'s asset cannot move between them once its purchase is recorded. If it was ETH, delete the trade and enter it again.');
-  assert.match(pick(bought, 'psol'), /SOL and PSOL trade at overlapping prices/);
+  assert.match(pick({ ...bought, asset: 'psol' }, 'eth'), /^PSOL and ETH trade at overlapping prices/);
+  assert.match(pick({ ...bought, asset: 'eth', buy_amount: 30000, buy_eth: 10 }, 'psol'), /^ETH and PSOL trade at overlapping prices/);
+  // PSOL is staked SOL: a PSOL purchase left on the SOL Kamino starts on could only be deleted.
+  assert.equal(pick(bought, 'psol'), null, 'SOL to PSOL is a correction');
+  assert.equal(pick({ ...bought, asset: 'psol' }, 'sol'), null, 'and back');
   assert.equal(pick(bought, 'sol'), null, 'its own asset');
   // A first purchase is a pick, whatever the column held; its own fields in the form do not make it recorded.
   const fresh = { side: 'long', asset: 'eth', borrow_currency: 'USDC' };

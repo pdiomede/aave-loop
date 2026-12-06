@@ -2185,7 +2185,7 @@ function applyAsset(form, trade) {
     const error = validateField('buy_eth', qty, formContext(form, trade ?? {}, 'buy_eth'));
     if (error) showFormError(form, error, 'buy_eth', { focus: false });
   }
-  // And the pick itself, the moment it is made: never between ETH, SOL and
+  // And the pick itself, the moment it is made: never between ETH and SOL or
   // PSOL once the purchase is recorded (`assetSwitchError`).
   const asset = form.elements.asset?.value ?? '';
   if (asset) {

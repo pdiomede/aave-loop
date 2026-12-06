@@ -711,10 +711,12 @@ recorded yet it starts on SOL on a Solana platform and empty elsewhere, and is r
 for old rows only, and a SOL purchase left on it passed as ETH at $150, inside ETH's
 range, which overlaps SOL's and PSOL's. Until one is picked the fields name no asset and
 no quantity is judged against a range (`validateField` skips it while the form's `asset`
-is blank). For the same overlap, ETH, SOL and PSOL (`LOCKED_ASSETS`) can never be
-switched once a quantity is recorded - a long's purchase, a short's sale -
+is blank). For the same overlap, ETH can never be switched to or from SOL or PSOL
+(`LOCKED_GROUPS`) once a quantity is recorded - a long's purchase, a short's sale -
 (`assetSwitchError`, shared by the form, through `contextFrom`'s `savedRow`, and the
-PATCH); cbBTC and WBTC, both bitcoin, can. `applyAsset`
+PATCH). SOL and PSOL, staked SOL a few percent apart, can, as cbBTC and WBTC, both
+bitcoin, can: locked together, a PSOL purchase left on the SOL a Solana platform
+starts on could only be deleted and entered again. `applyAsset`
 redraws the form's fields for a pick. Stats' By asset is `summaryReport().byAsset`,
 with a row for loans that bought nothing yet. The Statement PDF draws it as a second
 section of its By currency card ("By currency and asset"), which costs less than a
