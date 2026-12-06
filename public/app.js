@@ -852,6 +852,18 @@ function editorOnPage(page) {
 }
 
 /**
+ * Back to page 1 once the table's rows or their order change - a sort, a
+ * year, a chip - keeping an open stage form whose row is on it. A form whose
+ * row has left that page closes rather than stranding its draft; closing it
+ * whatever its row did threw away the figures typed into a row still on
+ * screen, the first one under a new sort as under a chip.
+ */
+function toFirstPage() {
+  state.page = 1;
+  if (!editorOnPage(1)) state.editing = null;
+}
+
+/**
  * Two tables paginate now, and they sit on different views. The markup is
  * shared verbatim; only which counter it reads and what it scrolls back to
  * differ, so those are the two things named here.
@@ -961,10 +973,7 @@ function applySort(key) {
       ? { key, dir: state.sort.dir === 'asc' ? 'desc' : 'asc' }
       : { key, dir: 'desc' };
   saveSort();
-  // A half filled stage form whose row may have just moved to another page is
-  // a draft with nowhere to go, so the editor closes rather than stranding it.
-  state.editing = null;
-  state.page = 1;
+  toFirstPage();
   render();
 }
 
@@ -7420,13 +7429,12 @@ function wire() {
 
     // A Trades year, from the bar or the empty year's Show all years: the
     // tiles, chips and table all follow it, on page 1, and an editor whose row
-    // may have left the table closes, as a filter change does.
+    // has left that page closes, as a filter change does (`toFirstPage`).
     const tradesYearTab = e.target.closest('[data-trades-year]');
     if (tradesYearTab) {
       const hadFocus = document.activeElement === tradesYearTab;
       state.tradesYear = tradesYearTab.dataset.tradesYear;
-      state.page = 1;
-      state.editing = null;
+      toFirstPage();
       render();
       if (hadFocus || !tradesYearTab.isConnected) {
         document.querySelector(`#trades-years [data-trades-year="${state.tradesYear}"]`)?.focus();
@@ -7525,15 +7533,10 @@ function wire() {
         state.platformFilter = platforms;
         if (statusChanged) saveFilter();
         if (platformsChanged) savePlatformFilter();
-        // As a sort change: page 1, and an editor whose row has left that page
-        // closes rather than stranding its draft. Only then: closing it
-        // whatever its row did threw away the figures typed into a row still
-        // first on the page. And a chip that adds and takes no row (Open at 0
-        // beside Closed) leaves the table, its page and the form as they were.
-        if (tableTrades().map((t) => t.id).join() !== before) {
-          state.page = 1;
-          if (!editorOnPage(1)) state.editing = null;
-        }
+        // As a sort change: page 1, keeping a form whose row is on it
+        // (`toFirstPage`). A chip that adds and takes no row (Open at 0 beside
+        // Closed) leaves the table, its page and the form as they were.
+        if (tableTrades().map((t) => t.id).join() !== before) toFirstPage();
         const hadFocus = filterBtn === document.activeElement;
         render();
         // The chips are redrawn; back to the pressed one.
@@ -7736,8 +7739,7 @@ function wire() {
     if (select.value !== state.sort.key) {
       state.sort = { key: select.value, dir: state.sort.dir };
       saveSort();
-      state.editing = null;
-      state.page = 1;
+      toFirstPage();
       // Replaced by the render like the pager, so put focus back on it.
       const hadFocus = document.activeElement === select;
       render();

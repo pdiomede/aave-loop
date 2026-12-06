@@ -369,7 +369,8 @@ other callers and the checks.
   pressed; saved as `ethroundtrip-platform-filter`). Within a row chips combine as
   OR, the two rows as AND (`inFilter`), and every chip drawn pressed is All. Each
   count takes the other row as it stands. A chip that changes the rows goes to page
-  1 and keeps an open stage form only if its row is on it (`editorOnPage`); one
+  1 and keeps an open stage form only if its row is on it (`toFirstPage`, which a
+  sort and a year tab use too); one
   that changes no row leaves page and form alone. A save or a new trade the table
   follows (`showTrade`) widens to All only the row that would hide that row.
 - **Submit locks are per form**, keyed by what the form saves (`submitKey`), so a
