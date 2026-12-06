@@ -314,6 +314,15 @@ const TIPS = {
     borrowed: 'Everything borrowed on this platform, open and closed, in dollars.',
     netGain: 'Dollar result of closed trades on this platform, after gas.',
     avgPct: 'Closed trades on this platform, blended by loan size and days held.',
+    interestPaid:
+      "Interest on this platform's closed loans with a dollar result, at each repay date's rate; a short's, " +
+      'paid in its asset, at the price it was rebought at. Open loans and trades waiting on a rate are left out.',
+    feesPaid:
+      "Every fee on this platform's trades, open ones too: gas and the swaps' costs and fees. " +
+      'Trades with a fee not recorded are flagged. Solana platforms (Jupiter, Kamino) carry no fees.',
+    avgHold:
+      "Average days from borrowing to repaying, over this platform's closed trades with a dollar result. " +
+      'The Total is the average over all of them, not a sum.',
   },
   wallet: {
     wallet: 'The wallet the trade was run from, as named on the Wallets tab. A trade that names none has its own row.',
@@ -556,10 +565,11 @@ function loadSort() {
   return { ...DEFAULT_SORT };
 }
 
-// Every card that folds: on Stats one Performance card per platform and the
-// breakdown tables, and on Wallets the Addresses card. A key no longer
-// here is dropped on load.
-const FOLDING_CARDS = [...PLATFORMS, 'by-platform', 'by-wallet', 'by-asset', 'by-currency', 'by-month', 'by-side', 'addresses'];
+// Every card that folds: on Stats the breakdown tables, and on Wallets the
+// Addresses card. A key no longer here is dropped on load: the platforms'
+// own, from the Performance card each had before By Platform took over its
+// figures, among them.
+const FOLDING_CARDS = ['by-platform', 'by-wallet', 'by-asset', 'by-currency', 'by-month', 'by-side', 'addresses'];
 
 function loadStatsOpen() {
   try {
@@ -3745,8 +3755,9 @@ function summaryCard(title, body, note = '') {
 }
 
 /**
- * A card whose body can be folded away: the per-platform Performance cards and
- * the breakdown tables on Stats.
+ * A card whose body can be folded away: the breakdown tables on Stats. (It
+ * once drew a Performance card per platform too; By Platform's Interest paid,
+ * Fees paid and Avg hold columns replaced them.)
  * The head is one button carrying `aria-expanded`, so the whole bar is the
  * target and a keyboard reaches it like any other button. Toggled in place by
  * `toggleCollapse`, not by a re-render, and remembered by `key`.
@@ -3821,12 +3832,44 @@ const borrowedCell = (r, room = false) =>
  */
 const NOT_SOLD_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="true">not sold</span>';
 
-function totalRow(total) {
+/**
+ * By Platform's Fees paid, with a chip when some of the row's trades have a fee
+ * not recorded, as the Total fees paid tile says it: the figure leaves them
+ * out, and unsaid it read as all a platform paid. The chip names no count, so
+ * the room held for it (`FEES_ROOM`, as `NOT_SOLD_ROOM` is for Borrowed) is one
+ * width and the column's figures end on one line; the count is in its tip.
+ */
+const feesCell = (r, room = false) => {
+  const n = r.feesUnrecorded;
+  const chip =
+    n > 0
+      ? ` ${warnChip('not recorded', `${n} trade${n === 1 ? ' has' : 's have'} a fee not recorded, left out of this figure.`)}`
+      : room
+        ? FEES_ROOM
+        : '';
+  return `<span>${isNum(r.feesPaid) ? usd(r.feesPaid) : dash}${chip}</span>`;
+};
+const FEES_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="true">not recorded</span>';
+
+/** Days held, to a tenth, as the Average hold tile and By Platform print them. */
+const holdText = (v) => (isNum(v) ? `${amount(v, 1)} days` : '');
+
+/**
+ * By Platform's three cost cells - Interest paid, Fees paid, Avg hold - between
+ * Borrowed and Net gain, the order the Performance card reads a loop's cost in.
+ * They took the place of a Performance card per platform.
+ */
+const costCells = (r, room = false) => `
+        <td data-label="Interest paid" class="num">${isNum(r.interestPaid) ? usd(r.interestPaid) : dash}</td>
+        <td data-label="Fees paid" class="num">${feesCell(r, room)}</td>
+        <td data-label="Avg hold" class="num">${holdText(r.avgHoldDays) || dash}</td>`;
+
+function totalRow(total, { costs = false } = {}) {
   return `<tr class="table__total">
         <td data-label="">Total${total.missingFx ? ` ${RATE_MISSING}` : ''}</td>
         <td data-label="Closed" class="num">${total.closed || dash}</td>
         <td data-label="Open" class="num">${total.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(total)}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(total)}</td>${costs ? costCells(total) : ''}
         <td data-label="Net gain" class="num ${gainClass(total.netGain)}">${signedUsd(total.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(total.avgPct)}">${pct(total.avgPct) || dash}</td>
       </tr>`;
@@ -3834,11 +3877,17 @@ function totalRow(total) {
 
 function platformTable(rows, total) {
   if (rows.length === 0) return `<p class="muted">Nothing borrowed yet.</p>`;
-  return `<table class="table table--flush">
+  // `table--platform`: nine columns, so its chips sit under their figures and
+  // its headers wrap, and below the width that still holds them it is cards,
+  // as on a phone (styles.css). Inline chips took it to 1,126px, past its card
+  // at any width, and a scroll box clipped the tooltips that explain them.
+  return `<table class="table table--flush table--platform">
     <thead>
       <tr>
         ${hintHead('Platform', TIPS.platform.platform)}${hintHead('Closed', TIPS.platform.closed)}
         ${hintHead('Open', TIPS.platform.open)}${hintHead('Borrowed', TIPS.platform.borrowed)}
+        ${hintHead('Interest paid', TIPS.platform.interestPaid)}${hintHead('Fees paid', TIPS.platform.feesPaid)}
+        ${hintHead('Avg hold', TIPS.platform.avgHold)}
         ${hintHead('Net gain', TIPS.platform.netGain)}${hintHead('Avg annualized', TIPS.platform.avgPct)}
       </tr>
     </thead>
@@ -3849,13 +3898,13 @@ function platformTable(rows, total) {
         <td data-label="Platform">${platformLabel(r.platform, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>
+        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>${costCells(r, total.feesUnrecorded > 0)}
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
         )
         .join('')}
-      ${totalRow(total)}
+      ${totalRow(total, { costs: true })}
     </tbody>
   </table>`;
 }
@@ -4294,20 +4343,10 @@ function yearTabs(years, selected, attr = 'stats-year', variant = '') {
 }
 
 /**
- * The Performance card's eight tiles, for any `summaryReport`: the whole tab,
- * or the part of it run on one app, so every Performance card reads the same.
+ * The Performance card's eight tiles, over the tab's `summaryReport`.
  */
-function perfGrid(r, app = '') {
+function perfGrid(r) {
   const valuedAny = r.valuedCount > 0;
-  // On an app's own card every tile counts that app's trades only, and the
-  // tooltips have to say so: they were the whole tab's, word for word, beside
-  // figures that covered a part of it.
-  const tip = (text) =>
-    app
-      ? text
-          .replace(/this tab's trades/g, `this tab's ${app} trades`)
-          .replace(/closed (trades|loans)/g, `closed ${app} $1`)
-      : text;
   return `<div class="perf-grid">
     ${
       // Not gated on a closed trade, unlike every other tile here. This one
@@ -4325,24 +4364,24 @@ function perfGrid(r, app = '') {
             // alone, as if the rate were all that was missing.
             [r.totalBorrowedMissingFx ? RATE_MISSING : '', r.totalBorrowedUnsized ? NOT_SOLD : ''].filter(Boolean).join(' '),
         '',
-        tip(TIPS.totalBorrowed),
+        TIPS.totalBorrowed,
       )
     }
-    ${perfTile('Interest paid', valuedAny ? usd(r.interestPaid) : '', '', tip(TIPS.interestPaid))}
+    ${perfTile('Interest paid', valuedAny ? usd(r.interestPaid) : '', '', TIPS.interestPaid)}
     ${perfTile(
       'Total fees paid',
       isNum(r.feesPaid) ? usd(r.feesPaid) : '',
       '',
-      tip(TIPS.feesPaid),
+      TIPS.feesPaid,
       r.feesUnrecorded > 0
         ? `${r.feesUnrecorded} trade${r.feesUnrecorded === 1 ? '' : 's'} with fees not recorded`
         : '',
     )}
     ${perfTile(
       'Average hold',
-      r.avgHoldDays === null ? '' : `${r.avgHoldDays.toFixed(1)} days`,
+      holdText(r.avgHoldDays),
       '',
-      tip(TIPS.avgHold),
+      TIPS.avgHold,
     )}
     ${
       // The four figures above stay together on the first row, in the
@@ -4355,18 +4394,18 @@ function perfGrid(r, app = '') {
       // Both pairs keep the label that flips: on a ledger that has lost
       // money the second of each pair is a loss, and calling it the
       // smallest gain would be the card lying about the worst thing on it.
-      perfExtreme(bestLabel(r.best, 'netGain', 'USD'), r.best, tip(TIPS.best), 'usd', 'perf--row-start')
+      perfExtreme(bestLabel(r.best, 'netGain', 'USD'), r.best, TIPS.best, 'usd', 'perf--row-start')
     }
     ${perfExtreme(
       worstLabel(r.worst, 'netGain', 'USD'),
       r.worst,
-      tip(TIPS.worst),
+      TIPS.worst,
     )}
-    ${perfExtreme(bestLabel(r.bestPct, 'pct', '%'), r.bestPct, tip(TIPS.bestPct), 'pct')}
+    ${perfExtreme(bestLabel(r.bestPct, 'pct', '%'), r.bestPct, TIPS.bestPct, 'pct')}
     ${perfExtreme(
       worstLabel(r.worstPct, 'pct', '%'),
       r.worstPct,
-      tip(TIPS.worstPct),
+      TIPS.worstPct,
       'pct',
     )}
   </div>`;
@@ -4460,25 +4499,6 @@ function renderStatsView() {
       : `<button class="btn btn--sm" type="button" data-statement data-tip="${esc(statementTip)}"
           aria-description="${esc(statementTip)}">${STATEMENT_SVG} Statement</button>`;
 
-  // One Performance card per app that has trades in the year shown, over the
-  // same trades on the same day as the card for all of them. Collapsed until
-  // opened, and remembered. An app with none has no card: five cards saying
-  // "no trades" buried the ones that had some. By Platform still lists trades
-  // from before the platform was asked for, as not recorded.
-  const platformCards = PLATFORMS.map((p) => {
-    const mine = trades.filter((t) => t.platform === p);
-    if (!mine.length) return '';
-    const label = PLATFORM_META[p].label;
-    const ra = summaryReport(mine, asOf);
-    return collapsibleCard({
-      key: p,
-      title: `<span class="card__title-app">${platformLogo(p)}Performance (${esc(label)})</span>`,
-      note: perfNote(ra),
-      body: perfGrid(ra, label),
-      open: state.statsOpen.has(p),
-    });
-  }).join('');
-
   // The breakdown tables fold too, closed until opened, so the page
   // opens on the overview and Performance rather than a long scroll of tables.
   const total = breakdownTotal(r);
@@ -4515,7 +4535,6 @@ function renderStatsView() {
       ${scope}
       ${overview}
       ${summaryCard('Performance (All Platforms)', perfGrid(r), perfNote(r))}
-      ${platformCards}
       ${breakdownCards}
       ${SUMMARY_FOOT}
     </div>

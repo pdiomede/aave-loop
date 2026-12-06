@@ -1029,7 +1029,7 @@ html {
   padding: 20px;
 }
 
-/* A card that folds: the per-app Performance cards on Stats. The whole head
+/* A card that folds: Stats' breakdown tables. The whole head
    is the button, drawn as the head it replaces; closed, its hairline would
    sit on the card's own edge, so it goes. */
 .card__heading {
@@ -1082,12 +1082,6 @@ html {
   .card__chevron {
     transition: none;
   }
-}
-
-.card__title-app {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 /* ---------------------------------------------------------------- fields */
@@ -2987,6 +2981,42 @@ th[aria-sort="ascending"] .th-sort__caret {
   margin: -4px 0;
 }
 
+/* Stats' By Platform: nine columns since it took over the per-platform
+   Performance cards' interest, fees and hold. With its chips beside their
+   figures it ran to 1,126px, past its card at any width, so here a chip sits
+   under its figure (no room needs holding: a chip no longer moves the figure
+   it follows), a header may wrap onto two lines, and the cells are a little
+   tighter. Where even that does not fit, it is cards, as on a phone (below). */
+.table--platform thead th {
+  white-space: normal;
+}
+
+.table--platform thead th,
+.table--platform tbody td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+@media (min-width: 1081px) {
+  /* Top-aligned, so a figure with a chip under it reads on the line of the
+     figures beside it rather than above them. */
+  .table--platform tbody td {
+    vertical-align: top;
+  }
+
+  .table--platform td.num .chip {
+    display: block;
+    width: max-content;
+    margin: 4px 0 0 auto;
+  }
+
+  /* As specific as the rule above, or the held room stood under every figure
+     with no chip and made each row a chip taller. */
+  .table--platform td.num .chip--room {
+    display: none;
+  }
+}
+
 .table--flush thead th:first-child,
 .table--flush tbody td:first-child {
   padding-left: 0;
@@ -4253,5 +4283,71 @@ th[aria-sort="ascending"] .th-sort__caret {
   .ticker__chip {
     gap: 4px;
     padding: 2px 6px;
+  }
+}
+
+/* Stats' By Platform between the phone and 1,081px: even narrowed it needs
+   about 880px, which its card has only from about 1,060px, so it is cards here
+   as on a phone (the phone's own rules, under max-width 760px, for this table
+   alone). A scroll box would have clipped the tooltips of the chips in its
+   last rows, the one place those chips explain themselves. */
+@media (min-width: 761px) and (max-width: 1080px) {
+  .table--platform thead {
+    display: none;
+  }
+
+  .table--platform,
+  .table--platform tbody,
+  .table--platform tr,
+  .table--platform td {
+    display: block;
+    width: 100%;
+  }
+
+  .table--platform tbody tr {
+    padding: 8px 0;
+    box-shadow: inset 0 -1px 0 var(--hairline);
+  }
+
+  .table--platform tbody tr.table__total {
+    box-shadow: inset 0 2px 0 var(--text-faint);
+  }
+
+  .table--platform tbody tr.table__total td,
+  .table--platform tbody tr.table__total:last-child td,
+  .table--platform tbody tr:last-child td {
+    box-shadow: none;
+  }
+
+  .table--platform tbody td,
+  .table--platform tbody td:first-child,
+  .table--platform tbody td:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 4px 0;
+    box-shadow: none;
+    text-align: right;
+  }
+
+  .table--platform tbody td::before {
+    content: attr(data-label);
+    color: var(--text-muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  /* A card has one figure per line, so no room is held beside it. */
+  .table--platform .chip--room {
+    display: none;
+  }
+
+  /* The platform's "no rate" sits at the card's right edge here, so its
+     bubble grows left, as on a phone, not right off the page. */
+  .table--platform tbody td:first-child .chip--warn[data-tip]::after {
+    left: auto;
+    right: 0;
   }
 }

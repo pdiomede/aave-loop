@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 ### Added
 
 - **The `est` beside an open trade's Net gain explains itself on hover or focus:** what the trade would net if closed today, at today's price.
+- **Stats' By Platform shows each app's Interest paid, Fees paid and Avg hold,** the figures the per-app Performance cards held, which are gone: one table to compare the apps in, its Total matching the Performance tiles. A fee not recorded is flagged on its row; between 761px and 1,080px wide the table is drawn as cards, as on a phone.
 - **History filters by platform too:** a row of chips under the status chips - All, Aave, Ether.fi, Jupiter, Kamino, Morpho (and Not recorded while a trade has none) - with their logos and counts. Platforms combine with each other and with the status chips (Closed with Aave and Kamino shows closed trades on either); each count is what the table would show, and the choice is remembered.
 
 ### Fixed
@@ -25,6 +26,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **A stage form typed into while another save was on its way lost its figures** when that save moved the table to another page (widening History's filter, say); they are kept, and back when its page is turned to.
 - **Pressing a History chip, sorting the table or picking a year closed an open stage form and lost what was typed into it,** even when its row stayed on the first page; the form now stays unless its row leaves that page, and a chip that adds or removes no row (Open at 0 beside Closed) leaves the page and the form as they were.
 - **A percentage in the thousands was not grouped:** Stats' Biggest gain in % read `+5055.74%` beside `+$207.77`; every percentage is grouped like money now (`+5,055.74%`), on the page, in Telegram and on the Statement PDF.
+- **Rates and holds on a half-way figure rounded two ways:** a 5.475% rate read 5.48% on the page but 5,47 in the CSV, and an Average hold of 1.15 days 1.2 on Stats but 1.1 on the Statement; all round as the page does now.
 - **History's platform chips:** a saved filter with every app pressed loads as All once no trade lacks a platform; a Not recorded chip left on screen after its last trade got a platform works again, and letting it go no longer sends focus to the top of the page; the empty table no longer calls "no platform recorded" a platform; Tab reaches New trade before the platform row.
 
 ## [3.1.0] - 2026-11-30

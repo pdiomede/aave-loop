@@ -145,6 +145,16 @@ check('a percentage in the thousands is grouped, as money is', () => {
   assert.ok(!pdf.includes('1094.27%'), 'never ungrouped');
 });
 
+check('Average hold rounds as the page prints it', () => {
+  // 17 loans held a day and 3 held two: 23 / 20 = 1.15 days, which the page
+  // prints 1.2. Through toFixed the statement printed 1.1.
+  const held = (n, days) => trade({ loan: 1000, proceeds: 1010, buyGas: 0, sellGas: 0,
+    sell_date: `2026-03-0${1 + days}`, repay_date: `2026-03-0${1 + days}`, id: 900 + n });
+  const pdf = build(Array.from({ length: 20 }, (_, n) => held(n, n < 17 ? 1 : 2)));
+  assert.ok(shows(pdf, '1.2 days'), 'rounded as the page does');
+  assert.ok(!shows(pdf, '1.1 days'));
+});
+
 check('hand-worked year: totals, extremes, month, version', () => {
   const pdf = build(sample);
   // +1,000 less 5 of gas, and -200 less 2: +995 and -202, +793 between them.

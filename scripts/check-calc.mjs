@@ -481,6 +481,10 @@ check('the CSV keeps an estimate out of net_gain_usd and rounds the rate as the 
   // Closed: -1 on 10,000 over 3 days is -1.2167% annualized, printed -1.22%.
   const closed1 = csvRows([flat(1)]);
   assert.equal(closed1.at(closed1.rows[0], 'annualized_pct'), '-1,22');
+  // +4.50 on 10,000 over 3 days: 4.5 / 10,000 x 365 / 3 x 100 = 5.475%, which
+  // the page prints 5.48%. Through toFixed the file wrote 5,47.
+  const half = csvRows([{ ...flat(0), sell_amount: 10004.5 }]);
+  assert.equal(half.at(half.rows[0], 'annualized_pct'), '5,48');
 });
 
 check('the CSV files a trade by the year it was repaid, and names the file by year', () => {
@@ -1040,6 +1044,31 @@ check('SOL and PSOL are each valued at their own price', () => {
   near(g.rows[0].gain, -106.63, 'SOL position');
   near(g.rows[1].gain, -406.63, 'PSOL position');
   near(g.total, -106.63 - 406.63, 'total');
+});
+
+check("Stats: By Platform carries each app's interest, fees and average hold, adding up", () => {
+  // Aave: +50 in 10 days repaying 1,002.74 (2.74 interest) with $2.50 + $1.25
+  // of swaps, and +30 in 20 days repaying 1,001.11 (1.11) with $1 - 3.85 of
+  // interest, $4.75 of fees, held 15 days on average - plus 2,000 still open
+  // with its borrow gas not recorded, so 1 trade's fees are left out. Jupiter,
+  // +20 in 5 days: its $9 typed is ignored, a known $0.00, not unmeasured.
+  // Nowhere: +10 in 10 days with $0.50. The tab: 3.85, 5.25, (10+20+5+10)/4.
+  const open = { id: 5, borrow_currency: 'USDC', borrow_date: '2026-09-01', borrow_amount: 2000, borrow_apr: 0, platform: 'aave' };
+  const r = summaryReport([
+    shut(1, '2026-03-11', 50, { platform: 'aave', repay_amount: 1002.74, buy_gas_usd: 2.5, sell_gas_usd: 1.25 }),
+    shut(2, '2026-03-21', 30, { platform: 'aave', repay_amount: 1001.11, buy_gas_usd: 1 }),
+    open,
+    shut(3, '2026-03-06', 20, { platform: 'jupiter', buy_gas_usd: 9 }),
+    shut(4, '2026-03-11', 10, { buy_gas_usd: 0.5 }),
+  ], AS_OF);
+  const cost = (b) => [b.interestPaid, b.feesPaid, b.feesUnrecorded, b.avgHoldDays];
+  assert.deepEqual(r.byPlatform.map((b) => b.platform), ['aave', 'jupiter', null]);
+  assert.deepEqual(r.byPlatform.map(cost), [[3.85, 4.75, 1, 15], [0, 0, 0, 5], [0, 0.5, 0, 10]]);
+  assert.deepEqual(cost(breakdownTotal(r)), [3.85, 5.25, 1, 11.25]);
+  assert.deepEqual(cost(breakdownTotal(r)), cost(r), 'the Total is the Performance tiles');
+  // A platform with only an open trade has no closed loan to average or charge.
+  const only = summaryReport([{ ...open, borrow_gas_usd: 0 }], AS_OF).byPlatform[0];
+  assert.deepEqual(cost(only), [null, 0, 0, null]);
 });
 
 check('Stats: Jupiter and Kamino have By Platform rows of their own, after Morpho, adding up', () => {
