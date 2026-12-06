@@ -2419,6 +2419,19 @@ th[aria-sort="ascending"] .th-sort__caret {
   font-weight: 600;
 }
 
+/* The room an `est` takes, held empty beside a Net gain figure that has none
+   (`EST_ROOM`), so the column's figures end on one line. A card has one Net
+   gain per row, beside its label, so it holds no room there. */
+.chip--room {
+  visibility: hidden;
+}
+
+@media (max-width: 760px) {
+  .chip--room {
+    display: none;
+  }
+}
+
 /* A figure that is missing its exchange rate, rather than one that is zero. */
 .chip--warn {
   background: var(--warn-soft);
@@ -3003,6 +3016,11 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 .stage__row dt {
   color: var(--text-muted);
+  /* The cards sit in a trades table cell, which is nowrap: "Cost of WBTC sold"
+     could not break, and its "18,981.02 USDT" ran past the card's padding to
+     its border, 15px right of every figure above it. The label gives way; the
+     figure stays on one line. */
+  white-space: normal;
 }
 
 .stage__row dd {
@@ -3246,8 +3264,10 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 /* The no rate chip explains itself wherever it lands: a hero tile, a trades
-   cell, a detail row or the currency table. */
-.chip--warn[data-tip] {
+   cell, a detail row or the currency table. So does the plain `est` in a Net
+   gain cell (`chip--est`). */
+.chip--warn[data-tip],
+.chip--est[data-tip] {
   position: relative;
   cursor: help;
 }
@@ -3255,7 +3275,8 @@ th[aria-sort="ascending"] .th-sort__caret {
 /* Nearly everywhere the chip lands it is at the right hand end of its line, in
    a right aligned cell, a hero tile or a detail row, so the bubble grows
    leftwards by default and cannot run off the screen. */
-.chip--warn[data-tip]::after {
+.chip--warn[data-tip]::after,
+.chip--est[data-tip]::after {
   right: 0;
   max-width: min(260px, calc(100vw - 48px));
 }
@@ -3933,6 +3954,28 @@ th[aria-sort="ascending"] .th-sort__caret {
   .table tbody .row td,
   .table tbody .row-static td {
     white-space: normal;
+  }
+
+  /* A card's lines share one edge on each side. `.table tbody td:first-child`
+     and `:last-child` kept the desktop table's 20px ends, so the Trade date
+     label stood 6px right of every label under it and the Status pill 6px
+     short of every value above it, on Trades and in Onchain Data alike. */
+  .table tbody .row td:first-child,
+  .table tbody .row-static td:first-child {
+    padding-left: 14px;
+  }
+
+  .table tbody .row td:last-child,
+  .table tbody .row-static td:last-child {
+    padding-right: 14px;
+  }
+
+  /* The table's last row rounds its outer cells' bottom corners, for the card
+     edge. In a card those cells are lines of their own, and the last card's
+     Trade date line had its rule curve up at its left end, mid-card. */
+  .table tbody tr.row:last-child td,
+  .table tbody tr.row-static:last-child td {
+    border-radius: 0;
   }
 
   /* The label stays on one line; it is the value beside it that gives way. */

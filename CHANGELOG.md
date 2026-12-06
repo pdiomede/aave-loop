@@ -5,12 +5,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [3.1.1] - 2026-12-06
 
+### Added
+
+- **The `est` beside an open trade's Net gain explains itself on hover or focus:** what the trade would net if closed today, at today's price.
+
 ### Fixed
 
 - **A recorded purchase can be switched between SOL and PSOL:** a PSOL purchase left on the SOL that Jupiter and Kamino start on could only be deleted and entered again. ETH still cannot be switched to or from either.
 - **A long message beside a stage card's Save ran on one line behind the cards to its right,** pushing Save out of its card; it wraps inside the card, with the buttons below it.
 - **A wallet rename that could not be saved showed its error above the name box,** a side effect of the fix above; it sits below it again.
 - **The Amount column's logos wandered from row to row,** each as far left as its figure was wide (0.4459 against 25.0171); the logos now line up down the column, as the figures do.
+- **A closed trade's Net gain sat a chip's width right of the estimates above it;** every figure and dash in the column now ends on one line.
+- **A stage card's long line ran past the card's edge:** "Cost of WBTC sold 18,981.02 USDT" reached its border, and "Total fees paid" with its "2 stages not recorded" went 10px over. The label wraps; the figure stays whole.
+- **On a phone, each trade card's Trade date label stood 6px right of the labels under it and its Status 6px short of the values above,** on Trades and in Onchain Data; they line up now. The last card's Trade date rule no longer curves up at its left end.
 
 ## [3.1.0] - 2026-11-30
 

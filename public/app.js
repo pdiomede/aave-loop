@@ -342,6 +342,7 @@ const TIPS = {
     share: "This row's result compared with the largest in the table.",
   },
   noRate: 'No rate yet. Use Fetch rates on Stats.',
+  est: "Estimate: what this trade would net if closed today, at today's price.",
   estToday: "Estimated at today's exchange rate. This trade's own rate is not fetched yet; it is looked up every hour.",
   alerts: {
     trade:
@@ -2851,6 +2852,15 @@ function shownGain(t, d) {
   return isNum(d.netGainUsd) ? d.netGainUsd : estimatedGainUsd(t, d, priceNow(t), state.fxNow);
 }
 
+/**
+ * The room an `est` takes beside an estimate, kept empty beside a figure that
+ * has none - a closed trade's result, a dash - so every figure in the Net gain
+ * column ends on one line: with All showing, a result sat a chip's width right
+ * of the estimates above it. Hidden, and gone in the card layout, where each
+ * card has its one Net gain beside its label.
+ */
+const EST_ROOM = ' <span class="chip chip--room" aria-hidden="true">est</span>';
+
 function gainCellHtml(t, d) {
   const gain = shownGain(t, d);
   // One span around the figure and its chip: below 760px the cell is a flex
@@ -2865,7 +2875,7 @@ function gainCellHtml(t, d) {
     const note = priceNote(t, d);
     const standIn = !d.fxComplete && estimateRate(t, d, state.fxNow) !== null;
     const chips = note ? (standIn ? `${note} ${estChip(t, d)}` : note) : estChip(t, d);
-    return `<span><span class="${gainClass(gain)}">${signedUsd(gain)}</span>${isNum(d.netGainUsd) ? '' : ` ${chips}`}</span>`;
+    return `<span><span class="${gainClass(gain)}">${signedUsd(gain)}</span>${isNum(d.netGainUsd) ? EST_ROOM : ` ${chips}`}</span>`;
   }
   // The chip only where a rate is what stands between the row and a figure.
   // A position waiting on its market's price would be sent to fetch rates that
@@ -2874,11 +2884,12 @@ function gainCellHtml(t, d) {
   // says "no rate" for it. A trade with nothing to estimate keeps the old
   // rule, once the ETH is sold.
   const dash = '<span class="muted">-</span>';
+  const roomyDash = `<span>${dash}${EST_ROOM}</span>`;
   if (hasEstimate(d)) {
     if (estimateNeedsPrice(d) && priceNow(t) === null) return `<span>${dash} ${priceNote(t, d)}</span>`;
-    return d.fxComplete ? dash : RATE_MISSING;
+    return d.fxComplete ? roomyDash : RATE_MISSING;
   }
-  return d.stages.sold && !d.fxComplete ? RATE_MISSING : dash;
+  return d.stages.sold && !d.fxComplete ? RATE_MISSING : roomyDash;
 }
 
 /**
@@ -2905,14 +2916,15 @@ function closeAlertsOnSale(id, { assetChanged = false } = {}) {
  * rate the trade itself is missing: the figure is fine as a rough guide, but
  * the trade still needs its own rate before it can close with a real result,
  * and the "no rate" chip that used to say so here gave way to the estimate.
+ * The plain one says what an estimate is, on hover or focus, as the warning
+ * one does: a bare "est" left the reader to guess what was estimated.
  */
 function estChip(t, d) {
   const standIn = !d.fxComplete && estimateRate(t, d, state.fxNow) !== null;
-  return standIn
-    ? `<span class="chip chip--warn" tabindex="0" data-tip="${esc(TIPS.estToday)}">est<span class="sr-only">: ${esc(
-        TIPS.estToday,
-      )}</span></span>`
-    : '<span class="chip">est</span>';
+  const tip = standIn ? TIPS.estToday : TIPS.est;
+  return `<span class="chip${standIn ? ' chip--warn' : ' chip--est'}" tabindex="0" data-tip="${esc(tip)}">est<span class="sr-only">: ${esc(
+    tip,
+  )}</span></span>`;
 }
 
 /**
