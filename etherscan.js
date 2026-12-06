@@ -373,14 +373,28 @@ async function nodeRows(network, address, fromMs, toMs) {
  */
 const solanaWindows = new Map();
 
+/** `{ rows, unread }`, as `solanaRows` answers. */
 async function solanaWindow(address, fromMs, toMs) {
   const k = `${address}:${fromMs}:${toMs}`;
   const kept = solanaWindows.get(k);
-  if (kept && Date.now() - kept.at < TRANSFERS_MS) return kept.rows;
-  const rows = await solanaRows(address, fromMs, toMs);
+  if (kept && Date.now() - kept.at < TRANSFERS_MS) return kept.read;
+  const read = await solanaRows(address, fromMs, toMs);
   for (const [old, v] of solanaWindows) if (Date.now() - v.at >= TRANSFERS_MS) solanaWindows.delete(old);
-  solanaWindows.set(k, { at: Date.now(), rows });
-  return rows;
+  solanaWindows.set(k, { at: Date.now(), read });
+  return read;
+}
+
+/**
+ * What a Solana search could not read, as a sentence for its note: a
+ * transaction newer than solana.js reads is skipped, and may be the one the
+ * stage needs, so a stage not found says so rather than only "no transfer".
+ */
+function unreadText(unread, noun) {
+  if (!unread.length) return '';
+  const versions = [...new Set(unread.map((u) => u.version).filter((v) => v != null))].sort((a, b) => a - b);
+  const which = versions.length ? `version ${versions.join(' and ')}` : 'a newer version';
+  const count = unread.length === 1 ? 'One transaction' : `${unread.length} transactions`;
+  return ` ${count} in those days could not be read (Solana transaction ${which}, newer than this app reads); ${unread.length === 1 ? 'it' : 'one'} may be this ${noun}.`;
 }
 
 /**
@@ -629,8 +643,10 @@ export async function findStageTx(t, stage, wallet, claimed = new Set(), own = {
   if (refused && refused.until > Date.now()) return { found: false, reason: refused.reason, kind: 'unsupported' };
   const { from, to } = windowOf(t, stage);
   try {
-    const rows = solana
-      ? await solanaWindow(wallet.address, from, to)
+    const read = solana ? await solanaWindow(wallet.address, from, to) : null;
+    const unread = read?.unread ?? [];
+    const rows = read
+      ? read.rows
       : node
         ? await nodeRows(network, wallet.address, from, to)
         : await transfersBetween(chain.chainId, wallet.address, from, to, key);
@@ -648,7 +664,7 @@ export async function findStageTx(t, stage, wallet, claimed = new Set(), own = {
       reason:
         `No ${leg.label} transfer of about ${leg.shown(Number(t[r.amount]))} ` +
         `${r.dir === 'in' ? 'into' : 'out of'} ${wallet.name}${network === 'ethereum' ? '' : ` on ${chain.label}`} ${span} ` +
-        `fits this ${r.noun}.${native} Paste its hash instead.`,
+        `fits this ${r.noun}.${native}${unreadText(unread, r.noun)} Paste its hash instead.`,
     };
   } catch (err) {
     if (err instanceof SolanaError) {
