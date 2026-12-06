@@ -21,6 +21,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **Stats' Borrowed column: a figure carrying "not sold" sat 60px left of the figures under it;** they line up now, Total included. On a phone, By currency's "$32,400.00" floated mid-row beside its "30,000.00 EURC", which ran past the card's edge; the coin line is back under its figure.
 - **A stage card's long line ran past the card's edge:** "Cost of WBTC sold 18,981.02 USDT" reached its border, and "Total fees paid" with its "2 stages not recorded" went 10px over. The label wraps; the figure stays whole.
 - **On a phone, each trade card's Trade date label stood 6px right of the labels under it and its Status 6px short of the values above,** on Trades and in Onchain Data; they line up now. The last card's Trade date rule no longer curves up at its left end.
+- **On a phone, History's Holding chip took a line of its own,** even with one-digit counts; the four status chips now fit on one line with three-digit counts on a 360px screen.
+- **Pressing a History chip closed an open stage form and lost what was typed into it,** even when its row stayed on the first page; the form now stays unless its row leaves that page, and a chip that adds or removes no row (Open at 0 beside Closed) leaves the page and the form as they were.
+- **History's platform chips:** a saved filter with every app pressed loads as All once no trade lacks a platform; a Not recorded chip left on screen after its last trade got a platform works again, and letting it go no longer sends focus to the top of the page; the empty table no longer calls "no platform recorded" a platform; Tab reaches New trade before the platform row.
 
 ## [3.1.0] - 2026-11-30
 

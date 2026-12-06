@@ -890,17 +890,32 @@ a.brand {
 }
 
 /* After the rules above, which it must win over. At full size the four came
-   to 388px and a 375px phone has 343: Holding took a line of its own. */
+   to 388px, and inside the Trades folder a 375px phone leaves them 309 and a
+   360px one 294: Holding took a line of its own even with one-digit counts.
+   Sized so the four fit with three-digit counts, as the All tab of a long
+   ledger has, down to 360px (293px at 375, 282 at 360): the dot goes, since
+   each chip's words are in its status's colour already, and below 370px the
+   text is a half point smaller. At 320px they wrap. */
 @media (max-width: 760px) {
   .filterbar {
-    gap: 5px;
+    gap: 4px;
   }
 
   .fchip {
-    gap: 4px;
-    padding: 4px 8px;
-    font-size: 11px;
-    letter-spacing: 0.02em;
+    gap: 3px;
+    padding: 4px 5px;
+    font-size: 10.5px;
+    letter-spacing: 0;
+  }
+
+  .fchip::before {
+    display: none;
+  }
+}
+
+@media (max-width: 370px) {
+  .fchip {
+    font-size: 10px;
   }
 }
 

@@ -691,6 +691,16 @@ function platformChips() {
   return PLATFORM_FILTERS.filter((p) => p !== 'none' || none);
 }
 
+/**
+ * Every chip drawn pressed is All, as the status row's three are: with Not
+ * recorded drawn whenever a trade has no platform, they are then every trade.
+ * Asked on a click and again as the row is drawn: five apps pressed while a
+ * trade had none were saved as five, and once `set-platform.mjs` gave it one
+ * the row loaded with all five pressed and All not.
+ */
+const settlePlatforms = (list, chips = platformChips()) =>
+  list.length > 0 && list.length === chips.length - 1 ? [] : list;
+
 function loadPlatformFilter() {
   try {
     const saved = stored('platform-filter');
@@ -814,8 +824,9 @@ function sortedTrades() {
   });
 }
 
-/** The History table's rows: sorted, then narrowed to the status filter. The
- *  pager counts these, so its pages and "1-10 of N" are the filter's. */
+/** The History table's rows: sorted, then narrowed to the year shown and to
+ *  both rows of chips, status and platform. The pager counts these, so its
+ *  pages and "1-10 of N" are the filter's. */
 const tableTrades = () => {
   const ids = new Set(tradesView().rows.map((t) => t.id));
   return sortedTrades().filter((t) => ids.has(t.id) && inFilter(t));
@@ -831,6 +842,13 @@ const pageCount = (total) => Math.max(1, Math.ceil(total / PAGE_SIZE));
 function pageOfTrade(id) {
   const i = tableTrades().findIndex((t) => t.id === id);
   return i < 0 ? state.page : Math.floor(i / PAGE_SIZE) + 1;
+}
+
+/** Whether the open stage form's row is in the table, on the given page. */
+function editorOnPage(page) {
+  if (!state.editing) return false;
+  const i = tableTrades().findIndex((t) => t.id === state.editing.id);
+  return i >= 0 && Math.floor(i / PAGE_SIZE) + 1 === page;
 }
 
 /**
@@ -3444,6 +3462,11 @@ function renderFilterBar() {
     if (platformMount) platformMount.innerHTML = '';
     return;
   }
+  const settled = settlePlatforms(state.platformFilter);
+  if (settled !== state.platformFilter) {
+    state.platformFilter = settled;
+    savePlatformFilter();
+  }
   // Within the year shown, each trade by its status now, as its row shows it.
   const rows = tradesView().rows;
   const only = (f) => (f === 'all' ? [] : [f]);
@@ -3497,14 +3520,21 @@ function filterEmptyWords() {
   ].join(' or ');
   const head = `No ${statuses ? `${statuses} ` : ''}trades${where ? ` ${where}` : ''}`;
   const status = state.filter.length > 1 ? 'any of those statuses' : 'that status';
-  const platform = state.platformFilter.length > 1 ? 'any of those platforms' : 'that platform';
-  const why = !state.platformFilter.length
-    ? `Nothing in ${year} has ${status} right now.`
-    : !state.filter.length
-      ? state.platformFilter.join() === 'none'
-        ? `Every trade in ${year} has its platform recorded.`
-        : `Nothing in ${year} was run on ${platform}.`
-      : `Nothing in ${year} has ${status} on ${platform} right now.`;
+  // Not recorded is no platform, so never "on that platform": it was said
+  // of Closed with Not recorded alone.
+  const none = state.platformFilter.includes('none');
+  const on = apps.length > 1 ? 'any of those platforms' : 'that platform';
+  let why;
+  if (!state.platformFilter.length) why = `Nothing in ${year} has ${status} right now.`;
+  else if (!state.filter.length) {
+    why = !apps.length
+      ? `Every trade in ${year} has its platform recorded.`
+      : `Nothing in ${year} was run on ${on}${none ? ' or is without a platform' : ''}.`;
+  } else {
+    why = !apps.length
+      ? `Nothing in ${year} without a platform has ${status} right now.`
+      : `Nothing in ${year} has ${status} on ${on}${none ? ' or without a platform' : ''} right now.`;
+  }
   return { head: esc(head), why };
 }
 
@@ -7450,6 +7480,7 @@ function wire() {
       let status = state.filter;
       let platforms = state.platformFilter;
       let focusTo;
+      let focusElse;
       if ('tradeFilter' in filterBtn.dataset) {
         const to = filterBtn.dataset.tradeFilter;
         if (!TRADE_FILTERS.includes(to)) return;
@@ -7458,14 +7489,18 @@ function wire() {
         focusTo = `.fchip[data-trade-filter="${to}"]`;
       } else if ('platformFilter' in filterBtn.dataset) {
         const to = filterBtn.dataset.platformFilter;
+        // Any chip the row can draw, not only those it would draw now: a
+        // reload that changed no figure redraws nothing, and a Not recorded
+        // still on screen after set-platform.mjs filled in its last trade did
+        // nothing however often it was pressed. Pressed, it shows that there
+        // are none; the redraw settles the rest.
+        if (!PLATFORM_FILTERS.includes(to)) return;
         const chips = platformChips();
-        if (!chips.includes(to)) return;
-        platforms = toggled(platforms, to, pickPlatforms);
-        // Every chip drawn pressed is All, as the status row's three are: with
-        // Not recorded drawn whenever a trade has no platform, they are then
-        // every trade.
-        if (platforms.length === chips.length - 1) platforms = [];
+        platforms = settlePlatforms(toggled(platforms, to, pickPlatforms), chips);
         focusTo = `.fchip[data-platform-filter="${to}"]`;
+        // Or the row's All, when the chip let go is gone with it: Not
+        // recorded, drawn only while pressed once no trade lacks a platform.
+        focusElse = '.fchip[data-platform-filter="all"]';
       } else {
         status = [];
         platforms = [];
@@ -7475,18 +7510,24 @@ function wire() {
       const statusChanged = status.join(',') !== state.filter.join(',');
       const platformsChanged = platforms.join(',') !== state.platformFilter.join(',');
       if (statusChanged || platformsChanged) {
+        const before = tableTrades().map((t) => t.id).join();
         state.filter = status;
         state.platformFilter = platforms;
         if (statusChanged) saveFilter();
         if (platformsChanged) savePlatformFilter();
-        // As a sort change: page 1, and an editor whose row may have just left
-        // the table closes rather than stranding its draft.
-        state.page = 1;
-        state.editing = null;
+        // As a sort change: page 1, and an editor whose row has left that page
+        // closes rather than stranding its draft. Only then: closing it
+        // whatever its row did threw away the figures typed into a row still
+        // first on the page. And a chip that adds and takes no row (Open at 0
+        // beside Closed) leaves the table, its page and the form as they were.
+        if (tableTrades().map((t) => t.id).join() !== before) {
+          state.page = 1;
+          if (!editorOnPage(1)) state.editing = null;
+        }
         const hadFocus = filterBtn === document.activeElement;
         render();
         // The chips are redrawn; back to the pressed one.
-        if (hadFocus) document.querySelector(focusTo)?.focus();
+        if (hadFocus) (document.querySelector(focusTo) ?? (focusElse && document.querySelector(focusElse)))?.focus();
       }
       return;
     }
