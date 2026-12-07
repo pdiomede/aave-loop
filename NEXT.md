@@ -587,6 +587,11 @@ Accepted for now, worth knowing:
     it, so at worst it lasts an hour.
 - **Small thing seen and left:** a PATCH with a bad body to a trade that does not
   exist answers 400, not 404.
+- **The API takes a missing asset as ETH** (seen 7 Dec): a new short, or a long's
+  first purchase, sent without `asset` gets the column's `DEFAULT 'eth'`, where the
+  page requires a pick (`startingAsset`). The page always sends it, so only a caller
+  of the API could hit this. Requiring it means adding `asset` to about 60 requests in
+  `scripts/check-server.mjs`, which send purchases without one.
 - **Bug hunt coverage:** on 20 Nov every area was hunted: Stats, CSV and PDF;
   alerts; trades; Telegram; the database; the interface and pagination; the price
   banner; the landing page; the upgrade from 2.1.7; exchange rates; the API; the
