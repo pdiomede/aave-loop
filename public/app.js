@@ -2182,7 +2182,13 @@ function applySide(form, trade = {}) {
   const picked = form.elements.borrow_currency?.value;
   if (picked) form.dataset.coin = picked;
   const kept = form.dataset.coin ? { borrow_currency: form.dataset.coin } : {};
-  grid.outerHTML = borrowFields({ ...trade, ...kept, ...payloadOf(form) }, { platform: editor });
+  // Short picked on a saved long's Borrowed editor: its row's asset is the
+  // column's default ETH, no choice anybody made, and the short's picker
+  // started on it - a SOL short on Jupiter saved as ETH at $150, inside ETH's
+  // range, then locked there by its sale. It starts where a new short's does
+  // (`startingAsset`); a saved short's own asset is kept.
+  const unpicked = !form.elements.asset && !isShort(trade) ? { asset: '' } : {};
+  grid.outerHTML = borrowFields({ ...trade, ...kept, ...unpicked, ...payloadOf(form) }, { platform: editor });
   syncGasFields(form);
   back();
   const amount = form.elements.borrow_amount?.value ?? '';
@@ -5771,6 +5777,14 @@ async function pasteTx(form) {
   try {
     const before = state.stageTxs?.[id]?.[stage]?.hash;
     const dep = searchedDependent(id, stage);
+    // A purchase or sale pasted onto the hash a search stored as the trade's
+    // loan or repayment: the server forgets that one, as the page does.
+    const dups =
+      stage === 'buy' || stage === 'sell'
+        ? Object.entries(state.stageTxs?.[id] ?? {})
+            .filter(([s, r]) => (s === 'borrow' || s === 'repay') && r?.source === 'search' && r.hash === hash)
+            .map(([s]) => [s, searchedDependent(id, s)])
+        : [];
     const row = await api(`/api/trades/${id}/tx/${stage}`, { method: 'PUT', body: JSON.stringify({ hash }) });
     // Read before the redraw replaces the form: was the reader still in it?
     // The save takes a moment; one who moved on meanwhile, into the next
@@ -5782,6 +5796,10 @@ async function pasteTx(form) {
     // A new purchase or sale: the server dropped the searched loan or
     // repayment found by way of the old one, and so does the page.
     if (dep && before !== row.hash) dropStageTx(id, dep);
+    for (const [s, d] of dups) {
+      dropStageTx(id, s);
+      if (d) dropStageTx(id, d);
+    }
     delete state.txPaste[key];
     delete state.txPasteError[key];
     delete state.txNote[key];

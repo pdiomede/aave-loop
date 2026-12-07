@@ -563,12 +563,16 @@ export function summaryText(s, held = [], owed = []) {
       `${h.ticker} held`,
       `${totalText(h)}${Number.isFinite(h.price) ? ` (${usd(h.total * h.price)})` : ''}`,
     ]),
-    // And what the open shorts owe, a line per asset, apart from what is held
-    // as /holding keeps it (`shortNow`): listed under Open positions, they
-    // had no line of their own here, only the longs' "held".
+    // And what the open shorts have to buy back, a line per asset, apart from
+    // what is held as /holding keeps it (`shortNow`): listed under Open
+    // positions, they had no line of their own here, only the longs' "held".
+    // Named for what it is, as /holding's "Short ... to buy back": it is what
+    // is owed less any of the loan never sold, and as "ETH owed" a short of 10
+    // with 8 sold read "ETH owed: 8.0000 ETH" beside an alert's "Owed now:
+    // 10.0000 ETH" for the same trade.
     ...owed.map((h) => [
-      `${h.ticker} owed`,
-      `${totalText(h)}${Number.isFinite(h.price) ? ` (${usd(h.total * h.price)} to buy back)` : ''}`,
+      `${h.ticker} to buy back`,
+      `${totalText(h)}${Number.isFinite(h.price) ? ` (${usd(h.total * h.price)})` : ''}`,
     ]),
   ];
 
@@ -603,8 +607,10 @@ export function helpText(every = '20 minutes') {
     '<b>ETH Roundtrip</b>',
     '',
     `/price - ${TICKER_WORDS} now, with 24h, 7d and 30d change`,
-    `/holding - trades still holding ${ASSET_WORDS}, one line each`,
-    '/summary - realized gain, annualized, closed, open and held',
+    // Open shorts too: /holding lists what each owes, and /summary what they
+    // have to buy back, which this left out.
+    `/holding - trades still holding ${ASSET_WORDS}, and open shorts, one line each`,
+    '/summary - realized gain, annualized, closed, open, held and to buy back',
     `/watch - send the ${TICKER_WORDS} prices every ${every}`,
     '/unwatch - stop the price updates',
   ].join('\n');

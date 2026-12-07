@@ -1190,6 +1190,21 @@ check('short in EURC: each swap at its own rate, no borrow or repay rate needed'
   near(d.borrowNative, 31000, 'loan in the coin');
 });
 
+check('short repaid the next day: its interest is no part of the cover cost', () => {
+  // A day at 2% on 10 ETH is 0.000548, owed 10.0005; bought back for
+  // 30,001.50, ETH at 3,000. Buying back the 10 sold is 30,000.00 and the
+  // 0.0005 of interest 1.50 - under 0.01% of the loan, it read 0.00.
+  const one = { buy_date: '2026-09-02', buy_amount: 30001.5, buy_eth: 10.0005, repay_date: '2026-09-02', repay_amount: 10.0005 };
+  const d = derive(shortClosed(one), AS_OF);
+  near(d.coverCost, 30000, 'cover');
+  near(d.grossGain, 4500, 'gross');
+  near(d.interestPaid, 1.5, 'interest');
+  near(d.netGainUsd, 34500 - 30001.5 - 12, 'net usd');
+  // Bought back and not repaid: the projection takes the interest off once.
+  const b = derive(shortBack({ buy_date: '2026-09-02', buy_amount: 30001.5, buy_eth: 10.0005 }), '2026-09-02');
+  near(b.projectedNetGainUsd, 34500 - 30000 - c2((3000 * 10 * 0.02) / 365) - 12, 'projection');
+});
+
 check('short bought back past the repayment: the change is not charged', () => {
   // 10.02 bought for 30,012 where 10.0164 was repaid: 30,012 / 10.02 an ETH.
   const t = shortClosed({ buy_amount: 30012, buy_eth: 10.02 });

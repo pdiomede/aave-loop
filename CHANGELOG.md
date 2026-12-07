@@ -3,13 +3,23 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [3.1.2] - 2026-12-07
 
 ### Fixed
 
 - **A SOL purchase made while the wallet held wrapped SOL was misread onchain:** Jupiter unwraps the wSOL it closes, so 100 SOL bought beside 5 wSOL read as 105 SOL in, and the search could pick another loop's purchase or the audit flag it. Wrapped and native SOL now count as one.
 - **A Kamino loan that opened the position was misread onchain:** the ~0.03 SOL of rent for Kamino's records read as SOL moved, so a small SOL short's loan arrived 3% short and was not found, and a long's loan was ranked and audited as a swap. Rent for accounts a transaction opens is now set aside, as the network fee is.
 - **On Solana, a cbBTC, WBTC or ETH purchase could be stored as the trade's repayment,** since none of them had a known Solana mint and the search could not tell the swap from a plain transfer; Portal's ETH and WBTC and Coinbase's cbBTC are now known there.
+- **A short repaid within a day or so read Interest cost 0.00 and its Gross gain low by the interest:** 10.0005 ETH bought back for 10 sold put all 30,001.50 under Cost of ETH sold, beside "Interest 0.0005 ETH", and Stats and the CSV counted no interest. The interest is costed apart however small; Net gain was right and is unchanged.
+- **Short picked on a saved long's Borrowed editor started on ETH,** the long's unused default: a SOL short on Jupiter saved that way passed as ETH at $150, was estimated at -$165,141 for a -$6 position, and could not be switched to SOL once sold. It starts on SOL on Jupiter and Kamino and empty elsewhere, as a new short does.
+- **A purchase or sale made in native ETH could be stored as the trade's repayment or loan:** with no WETH moving, the search read it as a plain transfer of the coin, and the purchase was then never found. Such a swap is now known by its coin to the cent on its own days.
+- **The hash audit let a repayment that is a recorded purchase stand,** calling it CHECK, and judged a hash shared by two stages of one trade only across trades; `--apply` now forgets such searched hashes. A purchase pasted onto a searched loan or repayment's transaction forgets that one too.
+- **The audit called a Solana, Base or Optimism hash WRONG when the node knew no such transaction,** and `--apply` forgot it, though a node with no history that far back answers so for a real one; it is CHECK now.
+- **A stage not found said "no transfer fits" when one did but was passed over;** it names that transfer and why (another trade's, another stage's, a recorded swap).
+- **An alert sent late, at the price its goal was reached at, carried today's interest:** a short's "Owed then" was owed now. It is worked out on the day the goal was reached.
+- **Changing a sold trade's asset was refused for the sale's fee** on a trade from before fees were asked for, naming a field the Bought card does not have; it is asked only if the sale changes, and the error says to record it on the Sold card.
+- **`/help` and `/watch` spoke only of trades holding an asset;** they say open shorts count too.
+- **`/summary`'s "ETH owed" line gave what is left to buy back,** less than owed when part of a short's loan was never sold, beside an alert's "Owed now" for the full amount; it reads "ETH to buy back" now, as `/holding` says.
 
 ## [3.1.1] - 2026-12-06
 

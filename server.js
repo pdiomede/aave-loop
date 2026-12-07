@@ -71,7 +71,7 @@ import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
 import { labelOf } from './lib/input.js';
 import { NETWORKS, NETWORK_META, parseAddress, parseTxHash, walletName, walletNameError } from './lib/address.js';
-import { anchorsOf, TX_STAGES, findStageTx, stageRecorded, txBasis } from './etherscan.js';
+import { anchorsOf, TX_STAGES, findStageTx, stageRecorded, swapsOf, txBasis } from './etherscan.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -673,15 +673,24 @@ const SWAP_KEYS = {
   sell: ['sell_date', 'sell_amount', 'sell_eth'],
 };
 
-function checkSwapFee(patch, row) {
+function checkSwapFee(patch, row, current = null) {
   // A Solana platform's trade records no gas, swap costs included (`tracksGas`).
   if (!tracksGas(row)) return;
   const reached = new Set(reachedStages(stages(row)));
+  const changes = (k) => k in patch && (current === null || patch[k] !== current[k]);
   for (const [stage, keys] of Object.entries(SWAP_KEYS)) {
     const key = gasKey(stage);
-    const touched = [...keys, key].some((k) => k in patch);
+    // Sent by the other swap's form, and unchanged, is not written: the
+    // Bought card sends the sale's quantity again with a change of asset
+    // (`resold`), and a sale from before fees were asked for refused it for a
+    // fee that card does not show. Its own form, or a bare call, still asks.
+    const otherForm = !(key in patch) && gasKey(stage === 'buy' ? 'sell' : 'buy') in patch;
+    const touched = otherForm ? keys.some(changes) : [...keys, key].some((k) => k in patch);
     if (touched && reached.has(stage) && row[key] == null) {
-      throw new BadRequest(`${SWAP_FEE} is required.`, key);
+      // A fee asked of a form that has no field for it is said with the card
+      // it is on, not as a field the reader cannot find.
+      const where = key in patch ? '' : ` Record it on the ${stage === 'buy' ? 'Bought' : 'Sold'} card first.`;
+      throw new BadRequest(`${SWAP_FEE} is required.${where}`, key);
     }
   }
 }
@@ -858,7 +867,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
         if (switched) throw new BadRequest(switched, 'asset');
         const merged = { ...current, ...patch };
         checkChronology(merged);
-        checkSwapFee(patch, merged);
+        checkSwapFee(patch, merged, current);
         checkUnitPrice(patch, merged, current);
 
         // An edit can invalidate a rate that was right when it was stored. Clear
@@ -1586,15 +1595,7 @@ function ownElsewhere(tradeId, stage) {
  * loan. The search compares a long's loan only with swaps in its own coin.
  */
 function walletSwaps(trade) {
-  return prepare('SELECT * FROM trades WHERE wallet_id = ?')
-    .all(trade.wallet_id)
-    .flatMap((t) =>
-      ['buy', 'sell']
-        .filter((st) => stageRecorded(t, st) && Number(t[`${st}_eth`]) > 0)
-        .map((st) => ({
-          stage: st, amount: Number(t[`${st}_amount`]), qty: Number(t[`${st}_eth`]), asset: assetOf(t), coin: t.borrow_currency,
-        })),
-    );
+  return swapsOf(prepare('SELECT * FROM trades WHERE wallet_id = ?').all(trade.wallet_id));
 }
 
 /** Who holds `hash`, other than this trade's own `stage`: what a search may not store over. */
@@ -1719,6 +1720,21 @@ app.put('/api/trades/:id/tx/:stage', (req, res) => {
       // A loan or repayment found by way of the purchase or sale this
       // replaces was settled against the old one.
       if (selectStageTx.get(trade.id, stage)?.hash !== hash) dropDependent(trade.id, stage);
+      // A purchase or sale pasted onto the transaction a search stored as the
+      // trade's loan or repayment: that one was wrong, since a search never
+      // takes a recorded swap for either, and a purchase pasted beside the
+      // repayment a search had taken it for left both. Not the other way: a
+      // repayment pasted onto a found purchase may be one transaction doing
+      // both, and a pasted one stands - its reader vouched for it.
+      const swapStage = stage === 'buy' || stage === 'sell';
+      for (const { stage: was } of swapStage
+        ? prepare(
+            "SELECT stage FROM stage_tx WHERE trade_id = ? AND stage IN ('borrow', 'repay') AND hash = ? AND source = 'search'",
+          ).all(trade.id, hash)
+        : []) {
+        prepare('DELETE FROM stage_tx WHERE trade_id = ? AND stage = ?').run(trade.id, was);
+        dropDependent(trade.id, was);
+      }
       prepare(
         'INSERT INTO stage_tx (trade_id, stage, hash, source, found_at) VALUES (?, ?, ?, ?, ?) ' +
           "ON CONFLICT (trade_id, stage) DO UPDATE SET hash = excluded.hash, source = 'manual', found_at = excluded.found_at",

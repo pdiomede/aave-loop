@@ -1064,6 +1064,24 @@ await check('editing a purchase does not re-check an old sale when the asset sta
   await api('DELETE', `/api/trades/${t.id}`);
 });
 
+await check('a change of asset on a sale with no fee asks for one only if the sale changes, on its own card', async () => {
+  // The Bought card sends the sale's quantity again with a change of asset;
+  // on a sale from before fees were asked for, it was refused for a fee that
+  // card does not show.
+  const t = (await api('POST', '/api/trades', borrow({ borrow_date: '2026-11-01', borrow_amount: '10000' }))).data;
+  const bought = { buy_date: '2026-11-02', buy_amount: '9700', buy_eth: '0.1', buy_gas_usd: '2' };
+  await api('PATCH', `/api/trades/${t.id}`, { ...bought, asset: 'cbbtc' });
+  const db = new Database(path.join(tmp, 'api.db'));
+  db.prepare("UPDATE trades SET sell_date = '2026-11-03', sell_amount = 9800, sell_eth = 0.1, sell_gas_usd = NULL WHERE id = ?").run(t.id);
+  db.close();
+  const same = await api('PATCH', `/api/trades/${t.id}`, { ...bought, asset: 'wbtc', sell_eth: '0.1' });
+  assert.equal(same.status, 200, JSON.stringify(same.data));
+  const other = await api('PATCH', `/api/trades/${t.id}`, { ...bought, asset: 'cbbtc', sell_eth: '0.099' });
+  assert.equal(other.status, 400);
+  assert.deepEqual([other.data.field, other.data.error], ['sell_gas_usd', 'Costs & Fees (swap) is required. Record it on the Sold card first.']);
+  await api('DELETE', `/api/trades/${t.id}`);
+});
+
 await check('a purchase is held to its own asset\'s price range', async () => {
   const t = (await api('POST', '/api/trades', borrow({ borrow_date: today, borrow_amount: '10000' }))).data;
   const bought = { buy_date: today, buy_amount: '10000', buy_gas_usd: '1' };
@@ -1520,6 +1538,7 @@ await check("a trade's own purchase is never found as its repayment", async () =
   assert.equal((await api('GET', '/api/stage-txs')).data[t.id].repay, undefined);
   // Pasted, one transaction may still be two stages: its reader vouched for it.
   assert.equal((await api('PUT', `/api/trades/${t.id}/tx/repay`, { hash: hashOf(32) })).status, 200);
+  assert.equal((await api('GET', '/api/stage-txs')).data[t.id].buy?.hash, hashOf(32), 'the found purchase stays');
   await api('DELETE', `/api/trades/${t.id}`);
 });
 
@@ -1555,6 +1574,42 @@ await check('a repayment searched before its purchase, or before another loop\'s
   assert.equal((await find(second.id, 'buy')).data.hash, hashOf(54));
   await api('DELETE', `/api/trades/${first.id}`);
   await api('DELETE', `/api/trades/${second.id}`);
+});
+
+await check('a purchase paid out in native ETH is not taken for the repayment searched before it', async () => {
+  // No WETH moves in it, so it read as a plain transfer of the coin: repaid
+  // with collateral, the repayment searched first stored the purchase, which
+  // was then never found.
+  const [day, next] = ['2026-06-08', '2026-06-09'];
+  mock.es.rows = [
+    xfer(401, `${day}T09:00:00Z`, EURC_C, POOL, SCAN, 30000),
+    xfer(402, `${day}T09:05:00Z`, EURC_C, SCAN, ROUTER, 30000),
+  ];
+  const a = (await api('POST', '/api/trades', loop(scanWallet.id, day, next, { repay_amount: '30000.5' }))).data;
+  const r = await find(a.id, 'repay');
+  assert.equal(r.data.found, false, `repayment stored as ${r.data.hash}`);
+  // Said as what it is, not as "no transfer fits".
+  assert.match(r.data.reason, /that fits this repayment, 0x00000000…000192, is a purchase or sale recorded on this wallet, not a repayment\./);
+  assert.equal((await find(a.id, 'buy')).data.hash, hashOf(402));
+  // Stored as the repayment by an older search, then pasted as the purchase:
+  // the repayment goes, or the one transaction stood as both.
+  const db = new Database(path.join(tmp, 'api.db'));
+  db.prepare('DELETE FROM stage_tx WHERE trade_id = ?').run(a.id);
+  db.prepare("INSERT INTO stage_tx (trade_id, stage, hash, source, found_at) VALUES (?, 'repay', ?, 'search', ?)").run(a.id, hashOf(402), new Date().toISOString());
+  db.close();
+  assert.equal((await api('PUT', `/api/trades/${a.id}/tx/buy`, { hash: hashOf(402) })).status, 200);
+  assert.deepEqual(Object.keys((await api('GET', '/api/stage-txs')).data[a.id]), ['buy']);
+  await api('DELETE', `/api/trades/${a.id}`);
+  // A repayment of its own beside it, a cent apart from nothing: still found.
+  const [d2, n2] = ['2026-06-11', '2026-06-12'];
+  mock.es.rows = [
+    xfer(403, `${d2}T09:00:00Z`, EURC_C, POOL, SCAN, 30000),
+    xfer(404, `${d2}T09:05:00Z`, EURC_C, SCAN, ROUTER, 30000),
+    xfer(405, `${n2}T10:05:00Z`, EURC_C, SCAN, POOL, 30000.5),
+  ];
+  const b = (await api('POST', '/api/trades', loop(scanWallet.id, d2, n2, { repay_amount: '30000.5' }))).data;
+  assert.equal((await find(b.id, 'repay')).data.hash, hashOf(405));
+  await api('DELETE', `/api/trades/${b.id}`);
 });
 
 await check('a swap paid in several transfers is found, and not swapped for the repayment', async () => {
@@ -2129,6 +2184,52 @@ await check('the audit keeps a shared hash on the trade it fits, and cannot chec
   mock.es.receipts = {};
   for (const t of [a, b, c]) await api('DELETE', `/api/trades/${t.id}`);
   await api('DELETE', `/api/wallets/${arb.id}`);
+
+  // Within one trade too, and a repayment that is a recorded purchase is
+  // wrong, not to check: the search rules both out, and the audit said CHECK
+  // ("it also moves the asset"), so --apply kept them. D's purchase, found
+  // again as D's repayment by an old search; E's repayment is F's purchase,
+  // made in native ETH and never stored, which E's hold kept unfindable.
+  const [d3, n3] = ['2026-06-14', '2026-06-15'];
+  mock.es.receipts = {
+    [hashOf(406)]: receipt(`${d3}T10:05:00Z`, [leg(EURC_C, SCAN, ROUTER, 30000), leg(WETH_C, ROUTER, SCAN, 12.6491, 18)]),
+    [hashOf(407)]: receipt(`${n3}T09:00:00Z`, [leg(EURC_C, SCAN, ROUTER, 29500)]),
+    [hashOf(408)]: receipt(`${d3}T11:00:00Z`, [leg(EURC_C, SCAN, ROUTER, 30000)]),
+  };
+  const d = (await api('POST', '/api/trades', loop(scanWallet.id, d3, n3, { repay_amount: '30000.5' }))).data;
+  const e = (await api('POST', '/api/trades', loop(scanWallet.id, d3, n3, {
+    borrow_amount: '29500', buy_amount: '29400', buy_eth: '12.35', repay_amount: '29500.25',
+  }))).data;
+  const f = (await api('POST', '/api/trades', borrow({
+    borrow_date: n3, borrow_amount: '29500', borrow_currency: 'EURC', wallet_id: scanWallet.id,
+    buy_date: n3, buy_amount: '29500', buy_eth: '12.4', buy_gas_usd: '1',
+  }))).data;
+  const db2 = new Database(path.join(tmp, 'api.db'));
+  const put2 = db2.prepare('INSERT INTO stage_tx (trade_id, stage, hash, source, found_at) VALUES (?, ?, ?, ?, ?)');
+  put2.run(d.id, 'buy', hashOf(406), 'search', new Date().toISOString());
+  put2.run(d.id, 'repay', hashOf(406), 'search', new Date().toISOString());
+  put2.run(e.id, 'repay', hashOf(407), 'search', new Date().toISOString());
+  // Two stages a reader pasted as one transaction stand.
+  put2.run(f.id, 'borrow', hashOf(408), 'manual', new Date().toISOString());
+  put2.run(f.id, 'buy', hashOf(408), 'manual', new Date().toISOString());
+  db2.close();
+  const out2 = await run();
+  const lines2 = out2.split('\n');
+  const block2 = (id, stage) => {
+    const i = lines2.findIndex((l) => l.includes(`#${id} ${stage}`));
+    return lines2.slice(i, i + 3).join('\n');
+  };
+  assert.match(block2(d.id, 'Bought'), /^OK .*\n.*also stored as the repaid stage of this trade, which it does not fit as well/);
+  assert.match(block2(d.id, 'Repaid'), /^WRONG .*\n.*it is the purchase recorded on this trade, not a repayment/);
+  assert.match(block2(e.id, 'Repaid'), new RegExp(`^WRONG .*\\n.*it is the purchase recorded on trade #${f.id}, not a repayment`));
+  assert.doesNotMatch(block2(f.id, 'Bought'), /also stored as/);
+  assert.match(await run('--apply'), /Forgot 2 wrong searched hashes\./);
+  const kept2 = (await api('GET', '/api/stage-txs')).data;
+  assert.deepEqual(Object.keys(kept2[d.id]), ['buy']);
+  assert.equal(kept2[e.id], undefined);
+  assert.deepEqual(Object.keys(kept2[f.id]).sort(), ['borrow', 'buy']);
+  mock.es.receipts = {};
+  for (const t of [d, e, f]) await api('DELETE', `/api/trades/${t.id}`);
 });
 
 // Base58, for Solana signatures and mints in the checks below.
@@ -2504,6 +2605,11 @@ await check('the audit reads a Solana signature from its node and judges it as a
   ).data;
   // The purchase pasted as the loan: it moves USDC out, not in.
   assert.equal((await api('PUT', `/api/trades/${t.id}/tx/borrow`, { hash: solSig(12) })).status, 200);
+  // A found signature the node knows nothing of: one keeping no history that
+  // far back answers so for a real transaction, which WRONG had --apply forget.
+  const db = new Database(path.join(tmp, 'api.db'));
+  db.prepare("INSERT INTO stage_tx (trade_id, stage, hash, source, found_at) VALUES (?, 'buy', ?, 'search', ?)").run(t.id, solSig(13), new Date().toISOString());
+  db.close();
   const out = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['scripts/audit-hashes.mjs'], {
       cwd: root,
@@ -2520,6 +2626,8 @@ await check('the audit reads a Solana signature from its node and judges it as a
   const i = lines.findIndex((l) => l.includes(`#${t.id} Borrowed`));
   assert.ok(i >= 0, out);
   assert.match(lines.slice(i, i + 3).join('\n'), /^WRONG .*\n.*it moves no USDC into Phantom on Solana/);
+  const j = lines.findIndex((l) => l.includes(`#${t.id} Bought`));
+  assert.match(lines.slice(j, j + 2).join('\n'), /^CHECK .*\n.*the Solana node knows no such transaction/);
   await api('DELETE', `/api/trades/${t.id}`);
   await api('DELETE', `/api/wallets/${wallet.id}`);
 });
@@ -3048,7 +3156,7 @@ await check('/summary says what is held of each asset, valued at its own market'
   assert.doesNotMatch(summaryText(summarize([])), /held:/, 'nothing held, no line');
 });
 
-await check('/summary lists what open shorts owe, apart from what is held, and counts the unsold ones', async () => {
+await check('/summary lists what open shorts have to buy back, apart from what is held, and counts the unsold ones', async () => {
   const { summaryText } = await import('../report.js');
   const { summarize } = await import('../lib/calc.js');
   const short = (id) => ({ id, side: 'short', asset: 'eth', platform: 'aave', borrow_currency: 'DAI', borrow_date: today, borrow_amount: 10, borrow_apr: 2 });
@@ -3057,8 +3165,9 @@ await check('/summary lists what open shorts owe, apart from what is held, and c
     [{ asset: 'eth', ticker: 'ETH', market: 'ETH', total: 4, price: 3000 }],
     [{ asset: 'eth', ticker: 'ETH', market: 'ETH', total: 9.5167, price: 3000 }],
   );
-  // 9.5167 ETH at $3,000 is $28,550.10.
-  assert.match(text, /\nETH owed: +9\.5167 ETH \(\$28,550\.10 to buy back\)<\/pre>$/);
+  // 9.5167 ETH at $3,000 is $28,550.10. Not "owed": with part of a loan never
+  // sold it is less than what is owed, which an alert calls "Owed now".
+  assert.match(text, /\nETH to buy back: +9\.5167 ETH \(\$28,550\.10\)<\/pre>$/);
   assert.match(text, /\nETH held: +4\.0000 ETH \(\$12,000\.00\)\n/);
   assert.match(text, /\(2 shorts not sold yet left out\)/);
   assert.match(summaryText(summarize([short(1)])), /\(a short not sold yet left out\)/);
@@ -3220,7 +3329,8 @@ await check('/holding names a missing ETH price as "an ETH price"', async () => 
 await check('/help says what /holding lists: trades still holding ETH', async () => {
   // Not "open positions": /summary counts a sold, unrepaid trade as open, and
   // /holding does not list it.
-  assert.match(helpText(), /\/holding - trades still holding ETH/);
+  assert.match(helpText(), /\/holding - trades still holding ETH.*, and open shorts, one line each/);
+  assert.match(helpText(), /\/summary - .*held and to buy back/);
   assert.doesNotMatch(helpText(), /open positions/);
 });
 
@@ -3645,6 +3755,21 @@ await check('an alert\'s lines add up to its gain, to the cent', async () => {
   const [, g, i, f, mv] = et.match(/Gain \(\$\): ([+-]?\$[\d,.]+) after (\$[\d,.]+) interest and (\$[\d,.]+) fees .*: ([+-]?\$[\d,.]+)\)/);
   const w = dollars(et.match(/Worth now: (\$[\d,.]+)/)[1]);
   assert.equal(Math.round((w - spentUsd - dollars(i) - dollars(f) + signed(mv)) * 100) / 100, signed(g), et);
+});
+
+await check('an alert sent late is worked out on the day its goal was reached', async () => {
+  // A short of 10 ETH at 10% from 30 days ago, its goal reached 20 days ago
+  // and sent only now: 10 days of interest is 0.0274 ETH, owed 10.0274 then.
+  // Worked out on today, "Owed then" read 10.0822, a month's interest.
+  const { alertMessage } = await import('../alerts.js');
+  const day = (n) => new Date(Date.parse(today) - n * 86_400_000).toISOString().slice(0, 10);
+  const t = { id: 3, side: 'short', asset: 'eth', platform: 'aave', borrow_currency: 'USDC', borrow_date: day(30),
+    borrow_amount: 10, borrow_apr: 10, sell_date: day(30), sell_amount: 34500, sell_eth: 10, sell_gas_usd: 0, borrow_gas_usd: 0 };
+  const text = alertMessage(t, { goal_price: 3000, fired_at: `${day(20)}T12:00:00` }, 3000, {}, { when: 'then' });
+  assert.match(text, /\nOwed then: 10\.0274 ETH \(0\.0274 ETH interest\)\n/);
+  assert.match(text, /\nBuy back then: \$30,082\.20\n/);
+  // Written now, it is today's.
+  assert.match(alertMessage(t, { goal_price: 3000 }, 3000), /\nOwed now: 10\.0822 ETH/);
 });
 
 /* --------------------------------------------------------------- the bot */

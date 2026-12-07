@@ -500,9 +500,14 @@ excluded. Nor is the trade's own hash at another stage (`ownElsewhere`): its pur
 stored as its repayment when no plain repayment transfer existed. A paste may still name
 one transaction for two stages. A loan or repayment never counts a transaction that moves the same coin back
 the other way (a USDC to USDC.e swap on a rollup), nor one that is a recorded purchase or
-sale of any trade on the wallet, its own included (`walletSwaps` in server.js: about its
-amount and asset quantity), whether or not that one's hash is stored yet; one that
-otherwise moves an asset ranks after a plain transfer. A transaction's coin legs in the
+sale of any trade on the wallet, its own included (`recordedSwap` over `swapsOf`, shared by
+the search and the audit: about its amount and asset quantity, or - an ETH swap paid in
+native ETH, which moves no token on its side - its amount to the cent on its own days,
+unless the stage says that cent too), whether or not that one's hash is stored yet; one that
+otherwise moves an asset ranks after a plain transfer. A purchase or sale pasted onto a
+searched loan or repayment's transaction forgets that one; a loan or repayment pasted
+onto a found swap keeps it, as one transaction may be both. A stage not found because
+its fit was passed over says which and why. A transaction's coin legs in the
 stage's direction are read together (`coinMoved`: their sum or one leg, whichever is
 nearer the amount), so a split-route swap is found; the audit reads them the same way. The purchase or sale it is settled against is the trade's own
 *pasted* hash when it has one; otherwise it is worked out again, and a guess passes
@@ -550,8 +555,11 @@ about the amount, a loan or repayment is no swap within the coin nor a purchase 
 a purchase or sale moves about the typed quantity, dated within a day
 (`withinStageDays`, which the search's candidates are held to as well - its window reaches
 a loan out to its purchase's day only to settle ties). A hash several trades hold stays
-with the one it fits best (OK over CHECK), the rest WRONG, equal fits all CHECK; a stage
-no longer recorded is WRONG, a coin with no contract on the chain unchecked. It opens the
+with the one it fits best (OK over CHECK), the rest WRONG, equal fits all CHECK - and so
+does one two stages of one trade hold once a search stored either (two pasted stand); a
+stage no longer recorded is WRONG, a coin with no contract on the chain unchecked. A hash
+Etherscan does not know is WRONG, one a node does not know CHECK (`{ missing }`): a node
+with no history that far back says the same of a real one. It opens the
 ledger read-only; `--apply` forgets the WRONG *searched* hashes in a conditional delete,
 and reports pasted ones only. A PATCH that undoes a stage deletes its hash, pasted too. It exists because hashes stored before
 a matching rule was tightened are never looked at again. `scripts/check-server.mjs` mocks Etherscan on loopback.
@@ -624,8 +632,9 @@ coin (Settled in), then the amount received, and Rebought the quantity, then the
 opened the position (`openingStage`); a goal below the price fires on a fall
 (`directionFor` needs nothing new). `HOLDING` in alerts.js and `/holding`'s query ask
 the short's own test (sold, not bought back, not repaid); `/holding` lists a short's
-quantity owed as negative, `shortNow`, never added to what is held, and `/summary` a
-line per asset owed. The Rebought quantity starts on what the buy-back needs that day
+quantity to buy back (owed less any of the loan never sold) as negative, `shortNow`,
+never added to what is held, and `/summary` a line per asset "to buy back", never
+"owed", which an alert's "Owed now" means in full. The Rebought quantity starts on what the buy-back needs that day
 (`rebuyOn`) and follows its date until a figure is typed (`data-auto`, as the
 repayment's amount does). The side can
 change only while nothing past the borrow is recorded, and with `borrow_amount` sent

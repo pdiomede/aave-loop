@@ -31,7 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { setting } from '../env.js';
-import { auditStage, txTransfers } from '../etherscan.js';
+import { auditStage, swapsOf, txTransfers } from '../etherscan.js';
 import { NETWORK_META, networkOf } from '../lib/address.js';
 
 const args = process.argv.slice(2);
@@ -86,7 +86,14 @@ for (const r of rows) {
   holders.get(r.hash).push({ trade_id: r.trade_id, stage: r.stage });
 }
 
-// First each hash on its own trade, then across the trades that share one.
+// Each wallet's recorded purchases and sales, which no loan or repayment is.
+const swapsBy = new Map();
+const swapsOn = (walletId) => {
+  if (!swapsBy.has(walletId)) swapsBy.set(walletId, swapsOf(db.prepare('SELECT * FROM trades WHERE wallet_id = ?').all(walletId)));
+  return swapsBy.get(walletId);
+};
+
+// First each hash on its own trade, then across the stages that share one.
 const judged = [];
 for (const r of rows) {
   let verdict;
@@ -100,11 +107,17 @@ for (const r of rows) {
     if (tx === null) {
       verdict = 'wrong';
       notes = [`no such transaction on ${NETWORK_META[networkOf(wallet)].label}`];
+    } else if (tx.missing) {
+      // A node's "none" is not Etherscan's: one keeping no history that far
+      // back, or behind, answers it for a real transaction, which WRONG had
+      // --apply forget.
+      verdict = 'check';
+      notes = [`the ${NETWORK_META[networkOf(wallet)].label} node knows no such transaction: it may keep no history that far back; look it up on the explorer`];
     } else if (tx.reason) {
       verdict = 'unchecked';
       notes = [tx.reason];
     } else {
-      ({ verdict, notes } = auditStage(r, r.stage, wallet, tx));
+      ({ verdict, notes } = auditStage(r, r.stage, wallet, tx, swapsOn(r.wallet_id)));
     }
   }
   judged.push({ r, verdict, notes });
@@ -115,15 +128,20 @@ for (const r of rows) {
 // purchase moving the asset fits a purchase better than a repayment - and the
 // rest are wrong; where it fits more than one equally, all are to check.
 // Marked wrong on every holder, --apply forgot the hash from the trade it fits
-// as well as from the one it does not.
+// as well as from the one it does not. Two stages of one trade are weighed
+// the same way once a search stored either - a search never stores a hash
+// its trade holds at another stage, and a purchase stored again as its own
+// repayment was left in place - but two a reader pasted stand: a paste may
+// name one transaction for two stages.
 for (const [hash, list] of holders) {
-  if (new Set(list.map((h) => h.trade_id)).size < 2) continue;
+  if (list.length < 2) continue;
   const sharers = judged.filter((j) => j.r.hash === hash);
+  if (new Set(list.map((h) => h.trade_id)).size < 2 && sharers.every((j) => j.r.source === 'manual')) continue;
   const best = ['ok', 'check'].map((v) => sharers.filter((j) => j.verdict === v)).find((g) => g.length) ?? [];
   const where = (j) =>
     sharers
-      .filter((o) => o.r.trade_id !== j.r.trade_id)
-      .map((o) => `the ${CARD[o.r.stage].toLowerCase()} stage of trade #${o.r.trade_id}`)
+      .filter((o) => o !== j)
+      .map((o) => `the ${CARD[o.r.stage].toLowerCase()} stage of ${o.r.trade_id === j.r.trade_id ? 'this trade' : `trade #${o.r.trade_id}`}`)
       .join(', ');
   for (const j of sharers) {
     if (j.verdict === 'unchecked') continue;

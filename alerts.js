@@ -388,7 +388,12 @@ export function deleteAllAlerts(through = null) {
  * rather than calling an hours-old cached figure "now".
  */
 export function alertMessage(trade, alert, price, fxNow = {}, { when = 'now' } = {}) {
-  const d = derive(trade, derivedOn(trade));
+  // Written 'then', at the price its goal was reached at, it is worked out on
+  // that day too: on today's, a short's "Owed then" carried interest to today
+  // beside the price of days before.
+  const firedAt = when === 'then' && alert.fired_at ? new Date(alert.fired_at) : null;
+  const firedDay = firedAt && !Number.isNaN(firedAt.getTime()) ? todayISO(firedAt) : undefined;
+  const d = derive(trade, derivedOn(trade, firedDay));
   const c = trade.borrow_currency;
   // The goal is a price of the market, BTC for a cbBTC trade; the quantity is
   // of the asset itself. The alert's own market when it has one, so a message

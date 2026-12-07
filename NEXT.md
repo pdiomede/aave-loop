@@ -46,6 +46,18 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 `/home/paolo/backup/aaveloop` holds one `myaave-...db` from 03:00 every night, 11 to
 24 Nov, fourteen in all as `--keep 14` asks.
 
+## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit
+
+Fixes only: no migration, no new setting, no inline script. With the deploy:
+
+- **BotFather:** paste the command list in step 4 again. `/holding` and `/summary`
+  now name open shorts.
+- **Audit the stored hashes again** (as in 2.2.1 below). The audit now calls a
+  loan or repayment that is a recorded purchase or sale WRONG, and the same for a
+  hash a search stored at two stages of one trade. Run it once to see, then with
+  `--apply` to forget the searched ones, then Get onchain data. A hash a node no
+  longer knows now reads CHECK, not WRONG.
+
 ## 3.1.0 (30 Nov): Real shorts, chip tips, stage cards four across
 
 Not deployed yet (3.0.1 never was: deploying 3.1.0 brings its chip tips and stage
@@ -325,8 +337,8 @@ Send `/setcommands` to @BotFather, pick the bot, and paste:
 
 ```
 price - BTC, ETH and SOL prices now, with 24h, 7d and 30d change
-holding - trades still holding ETH, cbBTC, WBTC, SOL or PSOL, one line each
-summary - realized gain, annualized, closed, open and held
+holding - trades still holding ETH, cbBTC, WBTC, SOL or PSOL, and open shorts, one line each
+summary - realized gain, annualized, closed, open, held and to buy back
 watch - send the BTC, ETH and SOL prices every 20 minutes
 unwatch - stop the price updates
 help - what this bot can do
