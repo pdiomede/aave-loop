@@ -5,13 +5,12 @@ the day's bug hunt was pushed to `main`; brought up to date on 7 Dec.
 
 ## Where it stands (7 Dec)
 
-The VPS runs 3.1.2 as of `3274eb9` on Node 24. The evening's bug-hunt round (half-cent
-rounding, the server's 409 and field wording, focus, Stats' layout) was folded into
-3.1.2 after that and **is not deployed: pull and restart** (step 1), no migration, no
-new setting, no inline script. Then `git log -1 --oneline` on the VPS shows the bug-hunt
-commit. The sections after this one are the record of what each release needed.
-UptimeRobot watches the seven sites and, with its own `uptimerobot` login, the app
-itself (step 7), all up since 7 Dec.
+The VPS runs 3.1.2 as of `868835a` on Node 24, so every release below is deployed,
+the evening's bug-hunt round (half-cent rounding, the server's 409 and field wording,
+focus, Stats' layout) included: it was folded into 3.1.2 and needed only a pull and
+restart. Nothing is left on the VPS. The sections after this one are the record of
+what each release needed. UptimeRobot watches the seven sites and, with its own
+`uptimerobot` login, the app itself (step 7), all up since 7 Dec.
 
 The social card: Telegram shows `og8.png` since 7 Dec (@WebpageBot); LinkedIn's
 refresh was skipped.
@@ -66,8 +65,8 @@ No migration, no new setting, no inline script: pull and restart.
 **3.1.2 went out in two parts on one day.** The VPS was deployed at 13:21 with the
 first (the Solana search, native ETH swaps and the audit, below); the second bug-hunt
 round and Onchain Data's chain check were folded into the same number afterwards, as
-one release a day asks. The footer reads v3.1.2 either way, so pull and restart again;
-`git log -1 --oneline` on the VPS should show the release commit, not `05ac7eb`.
+one release a day asks, and so was the evening's round after that. The footer reads
+v3.1.2 throughout; each part was deployed by a pull and restart, the last at `868835a`.
 
 Done on 7 Dec, with the first part:
 
