@@ -26,8 +26,9 @@
  * before and after (`pre/postTokenBalances`, by owner), so a swap routed
  * through ten pools is one leg in and one leg out, as a wallet sees it. SOL
  * itself moves as lamports, not as a token: its row, contract `native:sol`,
- * is the wallet's balance change with the fee it paid put back - the fee is
- * no part of what was bought or sold. Wrapped SOL is SOL: the wallet's wSOL
+ * is the wallet's balance change with the fee it paid and the rent of
+ * accounts it opened put back - neither is part of what was bought or sold.
+ * Wrapped SOL is SOL: the wallet's wSOL
  * change is added to that row and has none of its own, since a swap routed
  * through wSOL closes the wallet's wSOL account and unwraps what was already
  * in it - 5 wSOL held and 100 SOL bought read as 5 wSOL out and 105 SOL in. A
@@ -157,6 +158,41 @@ async function transaction(signature) {
 
 const keyOf = (k) => (typeof k === 'string' ? k : k?.pubkey);
 
+// Rent: what an account must hold to stay open, per byte of its data and
+// the 128 bytes every account carries (3,480 lamports a byte-year, two years).
+const RENT_PER_BYTE = 6960n;
+const ACCOUNT_OVERHEAD = 128n;
+
+/**
+ * The rent the wallet paid for accounts this transaction opened and left
+ * open: each `createAccount` it funded, as jsonParsed names it in the
+ * instructions or the inner ones. Opening a Kamino position takes about 0.03
+ * SOL for its obligation and user records - over `DUST`, so a loan read as
+ * one that also moved SOL, and a 1 SOL short's loan arrived 3% short and was
+ * not found. Never more than the rent the account's size needs: an account
+ * funded beyond it (a stake account) holds SOL the wallet really moved. One
+ * closed again before the end gave its rent back, and is not counted.
+ */
+function rentPaid(tx, address, keys) {
+  const list = [
+    ...(tx.transaction?.message?.instructions ?? []),
+    ...(tx.meta?.innerInstructions ?? []).flatMap((g) => g?.instructions ?? []),
+  ];
+  let rent = 0n;
+  for (const ix of list) {
+    const p = ix?.parsed;
+    if (ix?.program !== 'system' || (p?.type !== 'createAccount' && p?.type !== 'createAccountWithSeed')) continue;
+    const { source, newAccount, lamports, space } = p.info ?? {};
+    if (source !== address || !(Number(space) > 0)) continue;
+    const j = keys.indexOf(newAccount);
+    if (j < 0 || !(Number(tx.meta.postBalances?.[j]) > 0)) continue;
+    const paid = BigInt(lamports ?? 0);
+    const needed = (ACCOUNT_OVERHEAD + BigInt(space)) * RENT_PER_BYTE;
+    rent += paid < needed ? paid : needed;
+  }
+  return rent;
+}
+
 /**
  * One transaction's rows for `address`: a row per token whose balance the
  * wallet's accounts changed, and one for SOL itself. Pure.
@@ -196,19 +232,20 @@ export function rowsOf(tx, signature, address) {
     if (mint === WSOL) continue;
     row(mint, change(mint), (post.get(mint) ?? pre.get(mint)).decimals);
   }
-  // SOL: the wallet's lamports, with the fee it paid as the first signer put
-  // back, since the fee was neither bought nor sold, and its wSOL (9 places,
-  // as lamports), one row for both. Apart, closing a wSOL account that held
-  // 5 made a 100 SOL purchase read as 105 in, and wrapping alone read as SOL
-  // moved. Under 0.01 SOL it is the rent of an account opened or closed, or
-  // a tip, and no purchase or sale: kept, it made nearly every loan read as
-  // one that also moved the asset.
+  // SOL: the wallet's lamports, with the fee it paid as the first signer and
+  // the rent of accounts it opened (`rentPaid`) put back, since neither was
+  // bought nor sold, and its wSOL (9 places, as lamports), one row for both.
+  // Apart, closing a wSOL account that held 5 made a 100 SOL purchase read as
+  // 105 in, and wrapping alone read as SOL moved. Under 0.01 SOL it is the
+  // rent an account gave back on closing, or a tip, and no purchase or sale:
+  // kept, it made nearly every loan read as one that also moved the asset.
   const keys = (tx.transaction?.message?.accountKeys ?? []).map(keyOf);
   const i = keys.indexOf(address);
   let delta = change(WSOL);
   if (i >= 0 && tx.meta.preBalances?.[i] != null && tx.meta.postBalances?.[i] != null) {
     delta += BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]);
     if (i === 0) delta += BigInt(tx.meta.fee ?? 0);
+    delta += rentPaid(tx, address, keys);
   }
   if (delta >= DUST || delta <= -DUST) row(NATIVE_SOL, delta, 9);
   return rows;

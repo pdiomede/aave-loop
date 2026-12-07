@@ -2326,6 +2326,64 @@ await check("cbBTC bought on Solana is a purchase, never taken for the repayment
   assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
 });
 
+await check("the rent of a Kamino position opened with the loan is no SOL moved", async () => {
+  const [day, next] = ['2026-07-09', '2026-07-10'];
+  const wallet = (await api('POST', '/api/wallets', { name: 'Phantom', address: SOL_WALLET, network: 'solana' })).data;
+  // Accounts the wallet opens in a transaction (createAccount, from the
+  // wallet), each funded with `lamports` and holding `post` at the end.
+  const opening = (sol, accounts) => {
+    const inner = accounts.map((a) => {
+      const key = b58(Buffer.alloc(32, a.n));
+      sol.tx.transaction.message.accountKeys.push({ pubkey: key, signer: false, writable: true, source: 'transaction' });
+      sol.tx.meta.preBalances.push(0);
+      sol.tx.meta.postBalances.push(a.post ?? a.lamports);
+      return {
+        program: 'system',
+        programId: '11111111111111111111111111111111',
+        parsed: { type: 'createAccount', info: { source: SOL_WALLET, newAccount: key, lamports: a.lamports, space: a.space, owner: 'KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD' } },
+      };
+    });
+    sol.tx.meta.innerInstructions = [{ index: 0, instructions: inner }];
+    return sol;
+  };
+  // A 1 SOL short whose loan opened its Kamino obligation (3,336 bytes) and
+  // user record (1,024): 0.03212736 SOL of rent, so 0.968 SOL arrived, 3%
+  // short of the loan and not found. Then the sale, the rebuy, the repayment.
+  const rent = (128 + 3336) * 6960 + (128 + 1024) * 6960;
+  mock.sol_rpc.txs = [
+    opening(solTx({ n: 81, at: `${day}T10:00:00Z`, lamports: [lam(1), lam(2) - rent - 5000] }), [
+      { n: 91, space: 3336, lamports: (128 + 3336) * 6960 },
+      { n: 92, space: 1024, lamports: (128 + 1024) * 6960 },
+    ]),
+    solTx({ n: 82, at: `${day}T10:05:00Z`, tokens: { [SOL_USDC]: [0, usdc(140)] }, lamports: [lam(1.968), lam(0.968) - 5000] }),
+    solTx({ n: 83, at: `${next}T09:00:00Z`, tokens: { [SOL_USDC]: [usdc(140), usdc(10)] }, lamports: [lam(0.968), lam(1.9681) - 5000] }),
+    solTx({ n: 84, at: `${next}T09:05:00Z`, lamports: [lam(1.9681), lam(0.968) - 5000] }),
+  ];
+  const t = (
+    await api('POST', '/api/trades', {
+      borrow_date: day, borrow_amount: '1', borrow_apr: '1', platform: 'kamino', side: 'short', asset: 'sol', wallet_id: wallet.id,
+      borrow_currency: 'USDC', sell_date: day, sell_amount: '140', sell_eth: '1',
+      buy_date: next, buy_amount: '130', buy_eth: '1.0001', repay_date: next, repay_amount: '1.0001',
+    })
+  ).data;
+  for (const [stage, sig] of Object.entries({ borrow: solSig(81), sell: solSig(82), buy: solSig(83), repay: solSig(84) })) {
+    const r = await find(t.id, stage);
+    assert.equal(r.data.found, true, `${stage}: ${r.data.reason}`);
+    assert.equal(r.data.hash, sig, stage);
+  }
+  const { rowsOf } = await import('../solana.js');
+  const sol = (x) => rowsOf(x.tx, x.sig, SOL_WALLET).filter((r) => r.contractAddress === 'native:sol').map((r) => [r.to === SOL_WALLET ? 'in' : 'out', r.value]);
+  // An account opened and closed in the same transaction gave its rent back.
+  const temp = opening(solTx({ n: 85, at: `${day}T11:00:00Z`, lamports: [lam(10), lam(5) - 5000] }), [{ n: 93, space: 165, lamports: 2039280, post: 0 }]);
+  assert.deepEqual(sol(temp), [['out', String(lam(5))]]);
+  // An account funded beyond its rent (a stake account) holds SOL the wallet
+  // really moved: only the rent its 200 bytes need is put back.
+  const stake = opening(solTx({ n: 86, at: `${day}T11:00:00Z`, lamports: [lam(10), lam(5) - 5000] }), [{ n: 94, space: 200, lamports: lam(5) }]);
+  assert.deepEqual(sol(stake), [['out', String(lam(5) - 328 * 6960)]]);
+  await api('DELETE', `/api/trades/${t.id}`);
+  assert.equal((await api('DELETE', `/api/wallets/${wallet.id}`)).status, 204);
+});
+
 await check('a Solana transaction of version 1 is read and matched like any other', async () => {
   const [day, next] = ['2026-09-20', '2026-09-21'];
   const wallet = (await api('POST', '/api/wallets', { name: 'Phantom', address: SOL_WALLET, network: 'solana' })).data;

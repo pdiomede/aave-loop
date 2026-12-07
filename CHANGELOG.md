@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 ### Fixed
 
 - **A SOL purchase made while the wallet held wrapped SOL was misread onchain:** Jupiter unwraps the wSOL it closes, so 100 SOL bought beside 5 wSOL read as 105 SOL in, and the search could pick another loop's purchase or the audit flag it. Wrapped and native SOL now count as one.
+- **A Kamino loan that opened the position was misread onchain:** the ~0.03 SOL of rent for Kamino's records read as SOL moved, so a small SOL short's loan arrived 3% short and was not found, and a long's loan was ranked and audited as a swap. Rent for accounts a transaction opens is now set aside, as the network fee is.
 - **On Solana, a cbBTC, WBTC or ETH purchase could be stored as the trade's repayment,** since none of them had a known Solana mint and the search could not tell the swap from a plain transfer; Portal's ETH and WBTC and Coinbase's cbBTC are now known there.
 
 ## [3.1.1] - 2026-12-06

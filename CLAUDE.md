@@ -452,7 +452,9 @@ A Solana wallet is read from a Solana node instead (`solana.js`): Helius's with
 `getSignaturesForAddress` paged back from now to the window, then `getTransaction` for
 each successful one in it, kept for good. Each transaction becomes Etherscan-shaped rows
 of the wallet's net change per mint (`pre/postTokenBalances` by owner) and of its SOL
-(`native:sol`: lamports with the fee put back, plus the wallet's wSOL, which has no row of
+(`native:sol`: lamports with the fee and the rent of accounts it opened put back - `rentPaid`,
+capped at the rent each account's size needs, so a funded stake account still counts - plus
+the wallet's wSOL, which has no row of
 its own - a swap that closes a wSOL account unwraps what it held; under 0.01 SOL is rent or a
 tip and dropped), so `candidates`/`pick` match Solana as they do EVM. Mints (`STABLE.solana`,
 `ASSET_TOKEN.solana`: PSOL, and Portal's ETH and WBTC and Coinbase's cbBTC, so a purchase of
