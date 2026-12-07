@@ -570,7 +570,10 @@ Onchain Data checks a stored hash against its stage as the audit does, on the pa
 answers `auditStage`'s notes other than the figures (`issues`), and `stageFigures`: the
 amount (the coin, or a short loan's asset) and a swap's quantity as the chain moved them,
 to the cent or the asset's places, `differs` past one of the last place - not the search's
-0.05%, inside which a typo of 30,021.40 for 30,012.40 sits. The page draws the day itself,
+0.05%, inside which a typo of 30,021.40 for 30,012.40 sits. A difference worth under $1
+(`worthUsd`: the coin at its stage's rate, a quantity at its swap's own price; unvalued
+without a rate) is `small`: the page draws it muted with its Use and counts it nowhere, as
+the first real check flagged 22 stages, mostly rounding. The page draws the day itself,
 on its reader's calendar, shown and never offered, and checks a card with a hash as it is
 drawn (`queueCheck`, `txCheckOf` keyed by hash and `txBasisOf`), so an edit re-checks from
 the cache. **Use** is a PATCH with `base`, as a stage editor's save; the edit would drop

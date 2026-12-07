@@ -27,7 +27,7 @@
  */
 import { setting } from './env.js';
 import { etherscanKey, solanaNode } from './config.js';
-import { assetOf, parseDate, isShort, ASSET_META, cents, qtyAsPrinted } from './lib/calc.js';
+import { assetOf, parseDate, isShort, isUsdPegged, ASSET_META, cents, qtyAsPrinted } from './lib/calc.js';
 import { NETWORK_META, networkOf, isSolana } from './lib/address.js';
 import { NodeError, nodeFor, nodeReceipt, nodeTransfersBetween } from './chainnode.js';
 import { SolanaError, NATIVE_SOL, solanaRows, solanaTx, hideSolana } from './solana.js';
@@ -942,7 +942,15 @@ export function auditStage(t, stage, wallet, tx, swaps = []) {
  * agree within one of the last place printed: a transfer of 30,001.094107 is
  * the 30,001.09 typed, and one of 30,001.095 is 30,001.09 truncated as a
  * wallet shows it or 30,001.10 rounded. Not the search's 0.05%: 30,021.40
- * typed for 30,012.40 is within it, and that typo is what this is for. Pure.
+ * typed for 30,012.40 is within it, and that typo is what this is for.
+ *
+ * `worthUsd` is what a difference is worth in dollars, and `small` marks one
+ * under $1: a quantity typed as the swap's page rounded it (5.09 for 5.0879
+ * SOL) or a dollar typed without its cents (32,293 for 32,293.23). The first
+ * real check found 22 stages differing and most were these; counted, they hid
+ * the three worth looking at. A coin is valued at its stage's rate, a quantity
+ * at the price its own swap implies (a short's loan and repayment at its
+ * sale's, else its buy-back's); with no rate or price it is not small. Pure.
  */
 export function stageFigures(t, stage, wallet, tx) {
   const r = RULE[stage];
@@ -955,16 +963,38 @@ export function stageFigures(t, stage, wallet, tx) {
     tx.transfers.filter((x) => tokens.includes(fold(x.contractAddress)) && (dir === 'in' ? fold(x.to) === w : fold(x.from) === w));
   // In the last place printed: cents for the coin, the asset's places for a quantity.
   const units = (v, dp) => (dp === 2 ? cents(v) : Math.round(qtyAsPrinted(v, assetOf(t)) * 10 ** dp));
-  const figure = (field, moved, dp, unit) => {
+  // Dollars per coin at a stage, and per unit of the asset as a swap's own
+  // figures price it; null where the row has no rate or no such swap.
+  const rateAt = (st) => {
+    if (isUsdPegged(t.borrow_currency)) return 1;
+    const v = Number(t[`${st}_fx`]);
+    return t[`${st}_fx`] != null && v > 0 ? v : null;
+  };
+  const unitUsd = (st) => {
+    const coin = Number(t[RULE[st].amount]);
+    const qty = Number(t[RULE[st].qty]);
+    const rate = rateAt(st);
+    return coin > 0 && qty > 0 && rate !== null ? (coin / qty) * rate : null;
+  };
+  const figure = (field, moved, dp, unit, perUnitUsd) => {
     const typed = Number(t[field]);
     const chain = moved === null || !(moved > 0) ? null : dp === 2 ? cents(moved) / 100 : qtyAsPrinted(moved, assetOf(t));
-    return { field, chain, typed, unit, dp, differs: chain !== null && Math.abs(units(chain, dp) - units(typed, dp)) > 1 };
+    const differs = chain !== null && Math.abs(units(chain, dp) - units(typed, dp)) > 1;
+    const worthUsd = differs && perUnitUsd !== null ? cents(Math.abs(chain - typed) * perUnitUsd) / 100 : null;
+    return { field, chain, typed, unit, dp, differs, worthUsd, small: worthUsd !== null && worthUsd < 1 };
   };
+  const swapStage = r.qty ? stage : unitUsd('sell') !== null ? 'sell' : 'buy';
   const amountDp = leg.asset ? assetDp : 2;
-  const amount = figure(r.amount, coinMoved(moving(leg.tokens, r.dir), Number(t[r.amount])), amountDp, leg.label);
+  const amount = figure(
+    r.amount,
+    coinMoved(moving(leg.tokens, r.dir), Number(t[r.amount])),
+    amountDp,
+    leg.label,
+    leg.asset ? unitUsd(swapStage) : rateAt(stage),
+  );
   if (!r.qty || !(Number(t[r.qty]) > 0)) return [amount];
   const qtyLegs = moving(ASSET_TOKEN[network]?.[assetOf(t)] ?? [], r.qtyDir);
-  const qty = figure(r.qty, qtyLegs.length ? qtyLegs.reduce((s, x) => s + amountOf(x), 0) : null, assetDp, ticker);
+  const qty = figure(r.qty, qtyLegs.length ? qtyLegs.reduce((s, x) => s + amountOf(x), 0) : null, assetDp, ticker, unitUsd(stage));
   // As the cards print them: Spent then Bought, Sold then Received.
   return stage === 'sell' ? [qty, amount] : [amount, qty];
 }

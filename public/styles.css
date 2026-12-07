@@ -3835,7 +3835,38 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 /* Get onchain data's report: the counts, then what was not found or wants
-   checking, scrolling within the window when there are many. */
+   checking. The report scrolls as one between the title and Close: each list
+   once scrolled in a box of its own, 220px high, and a long report read as if
+   cut off, its lists' scrollbars easy to miss. Wider than a question, as its
+   lines are sentences. `[open]` keeps the flex off a closed dialog, which
+   would otherwise show. */
+.modal[open]:has(> .scan-report) {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - 32px));
+}
+
+.modal[open]:has(> .scan-report) > .modal__head {
+  flex: none;
+}
+
+.scan-report {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 16px;
+}
+
+.scan-report__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.scan-report > .form__actions {
+  flex: none;
+}
+
 .scan-report__totals {
   display: flex;
   flex-wrap: wrap;
@@ -3859,8 +3890,6 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 .scan-report__list {
-  max-height: 220px;
-  overflow-y: auto;
   margin: 0 0 14px;
   padding-left: 18px;
   font-size: 12.5px;

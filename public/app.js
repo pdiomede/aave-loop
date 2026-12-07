@@ -5493,16 +5493,21 @@ const sentence = (note) => {
  * otherwise, `date` the chain's day when it is not the card's, `wrong` what the
  * audit's rules say cannot be this stage, `notes` what they only doubt (a loan
  * taken with its collateral, a native ETH swap whose quantity moves no token);
- * `differs` when any of the first three. Null with no check made.
+ * `differs` when any of the first three. `small` are figures the chain has
+ * otherwise by under $1 (the server's `small`: a quantity typed as a swap's
+ * page rounded it, a dollar typed without its cents), shown muted with their
+ * Use and never counted, or they buried the few worth looking at. Null with
+ * no check made.
  */
 function checkFindings(t, stage, r) {
   if (!r?.checked || r.verdict === 'unchecked') return null;
-  const figures = r.figures.filter((f) => f.differs);
+  const figures = r.figures.filter((f) => f.differs && !f.small);
+  const small = r.figures.filter((f) => f.differs && f.small);
   const day = r.at ? chainDay(r.at) : null;
   const date = day && day !== t[TX_FIELDS[stage][0]] ? day : null;
   const wrong = r.issues.filter((i) => i.level === 'wrong');
   const notes = r.issues.filter((i) => i.level !== 'wrong');
-  return { figures, date, wrong, notes, differs: Boolean(figures.length || date || wrong.length) };
+  return { figures, small, date, wrong, notes, differs: Boolean(figures.length || date || wrong.length) };
 }
 
 /** A figure of a check as its card prints it: a coin with its ticker, a quantity to its asset's places. */
@@ -5545,21 +5550,24 @@ function checkLine(t, stage) {
   }
   const f = checkFindings(t, stage, r);
   const busy = state.txUsing.has(key) ? ' aria-disabled="true"' : '';
+  const use = (field, chain) => {
+    const fig = r.figures.find((x) => x.field === field);
+    return ` <button class="btn btn--ghost btn--sm tx-check__use" type="button" data-tx-use="${key}" data-use-field="${field}"${busy}
+            aria-label="Use the chain's ${esc(figureText(chain, fig, t))} as ${esc(labelOf(field, t))}">Use ${esc(figureNum(chain, fig))}</button>`;
+  };
   const lines = findingLines(t, stage, f).map(
-    (line) => `<p class="tx-check tx-check--differs">${esc(line.text)}${
-      line.field
-        ? ` <button class="btn btn--ghost btn--sm tx-check__use" type="button" data-tx-use="${key}" data-use-field="${line.field}"${busy}
-            aria-label="Use the chain's ${esc(figureText(line.chain, r.figures.find((x) => x.field === line.field), t))} as ${esc(labelOf(line.field, t))}">Use ${esc(
-              figureNum(line.chain, r.figures.find((x) => x.field === line.field)),
-            )}</button>`
-        : ''
-    }</p>`,
+    (line) => `<p class="tx-check tx-check--differs">${esc(line.text)}${line.field ? use(line.field, line.chain) : ''}</p>`,
   );
   if (!f.differs) {
     // Said for what was compared: a native ETH sale's quantity moves no token.
     const unread = r.figures.filter((x) => x.chain === null);
     const what = unread.length ? `${r.figures.filter((x) => x.chain !== null).map((x) => labelOf(x.field, t)).join(' and ')} matches` : 'Matches';
-    lines.unshift(`<p class="tx-check tx-check--ok"><span aria-hidden="true">&#10003;</span> ${esc(what)} the chain</p>`);
+    lines.unshift(`<p class="tx-check tx-check--ok"><span aria-hidden="true">&#10003;</span> ${esc(what)} the chain${f.small.length ? ', within $1' : ''}</p>`);
+  }
+  for (const x of f.small) {
+    lines.push(`<p class="tx-check tx-check--muted">${esc(
+      `${labelOf(x.field, t)}: chain ${figureText(x.chain, x, t)}, you typed ${figureNum(x.typed, x)}, ${usd(x.worthUsd)} apart`,
+    )}${use(x.field, x.chain)}</p>`);
   }
   for (const i of f.notes) lines.push(`<p class="tx-check tx-check--muted">${esc(sentence(i.note))}</p>`);
   return lines.join('');
@@ -7437,7 +7445,7 @@ function reportDialog({ title, body }) {
       <h3 class="modal__title" id="confirm-dialog-title">${esc(title)}</h3>
     </div>
     <div class="modal__body scan-report">
-      ${body}
+      <div class="scan-report__scroll">${body}</div>
       <div class="form__actions">
         <span class="form__error"></span>
         <button class="btn btn--primary btn--sm" type="button" data-confirm="no">Close</button>

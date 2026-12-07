@@ -2346,6 +2346,8 @@ await check('a stage is checked against its transaction: a match, a typo with th
   const db = new Database(path.join(tmp, 'api.db'));
   const put = db.prepare("INSERT INTO stage_tx (trade_id, stage, hash, source, found_at) VALUES (?, ?, ?, 'search', ?)");
   for (const [stage, n] of [['borrow', 501], ['buy', 502], ['sell', 503], ['repay', 504]]) put.run(t.id, stage, hashOf(n), new Date().toISOString());
+  // Rates, so a difference can be valued in dollars (the rate service is offline here).
+  db.prepare('UPDATE trades SET borrow_fx = 1.1, buy_fx = 1.1 WHERE id = ?').run(t.id);
   db.close();
   const ask = (stage) => api('GET', `/api/trades/${t.id}/tx/${stage}/check`);
   const fig = (r, field) => r.data.figures.find((f) => f.field === field);
@@ -2355,7 +2357,7 @@ await check('a stage is checked against its transaction: a match, a typo with th
   assert.equal(loan.data.checked, true);
   assert.equal(loan.data.verdict, 'ok');
   assert.deepEqual(loan.data.issues, []);
-  assert.deepEqual(fig(loan, 'borrow_amount'), { field: 'borrow_amount', chain: 30000, typed: 30000, unit: 'EURC', dp: 2, differs: false });
+  assert.deepEqual(fig(loan, 'borrow_amount'), { field: 'borrow_amount', chain: 30000, typed: 30000, unit: 'EURC', dp: 2, differs: false, worthUsd: null, small: false });
   assert.equal(loan.data.at, new Date(Math.floor(Date.parse(`${day}T21:51:35Z`) / 12000) * 12000).toISOString());
 
   const calls = mock.es.calls;
@@ -2364,6 +2366,8 @@ await check('a stage is checked against its transaction: a match, a typo with th
     ['buy_amount', 30012.4, 30021.4, true],
     ['buy_eth', 12.6591, 12.6491, true],
   ]);
+  // Nine euros and a hundredth of an ETH are worth more than a dollar: counted.
+  for (const f of purchase.data.figures) assert.ok(f.worthUsd > 1 && f.small === false, JSON.stringify(f));
   // Read once: asked again, the chain is not.
   const read = mock.es.calls;
   assert.equal(read - calls, 2, 'a receipt and its block');
@@ -2403,6 +2407,26 @@ await check('a stage is checked against its transaction: a match, a typo with th
   assert.deepEqual([after.data.checked, fig(after, 'borrow_amount').chain, fig(after, 'borrow_amount').differs], [true, 3000, true]);
   // An amount more than 1% off is still a figure to put right, not only a note.
   assert.deepEqual(after.data.issues, []);
+  const rate = () => {
+    const d = new Database(path.join(tmp, 'api.db'));
+    const v = d.prepare('SELECT borrow_fx FROM trades WHERE id = ?').get(t.id).borrow_fx;
+    d.close();
+    return v;
+  };
+  const fx = rate();
+  assert.ok(fx > 0, 'the euro loan has its rate');
+  assert.deepEqual([fig(after, 'borrow_amount').worthUsd, fig(after, 'borrow_amount').small], [Math.round(27000 * fx * 100) / 100, false]);
+  // Thirty cents of euro typed off is under a dollar: small, still offered, not counted.
+  await api('PUT', `/api/trades/${t.id}/tx/borrow`, { hash: hashOf(506) });
+  mock.es.receipts[hashOf(506)] = receipt(`${day}T21:51:35Z`, [leg(EURC_C, POOL, SCAN, 29999.7)]);
+  const near = fig(await ask('borrow'), 'borrow_amount');
+  assert.deepEqual([near.differs, near.worthUsd, near.small], [true, Math.round(0.3 * fx * 100) / 100, true]);
+  // With no rate it cannot be valued, so it is not called small.
+  const d = new Database(path.join(tmp, 'api.db'));
+  d.prepare('UPDATE trades SET borrow_fx = NULL WHERE id = ?').run(t.id);
+  d.close();
+  const unvalued = fig(await ask('borrow'), 'borrow_amount');
+  assert.deepEqual([unvalued.differs, unvalued.worthUsd, unvalued.small], [true, null, false]);
   // A stage with no hash has nothing to check.
   assert.equal((await ask('buy')).status, 404);
   mock.es.receipts = {};
