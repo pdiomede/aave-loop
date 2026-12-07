@@ -86,20 +86,8 @@ Done on 7 Dec, with the second part:
   after the install next time.
 - **Backup** taken by hand: `myaave-20261207-153254.db` in `/home/paolo/backup/aaveloop`.
 - **UptimeRobot** set up (step 7).
-- **Get onchain data:** 60 hashes checked, 10 don't match, 36 stages not found.
-
-Left in Onchain Data, set aside for now:
-
-- Press Use on the ETH bought by #21, #23, #24 and #25 ($5-7 each, not rounding).
-- Dates a day early on #17 Bought and #29 Borrowed and Bought.
-- #29 Bought and #31 Borrowed both read 10,001.37: #31's loan hash is likely the wrong
-  transaction. #50 Borrowed reads 19,991.90 for 20,000: a fee taken on the way, most
-  likely, so the typed 20,000 stands.
-- #46: its Bought holds the Kamino repayment (`3uMn…fDsmm`); forget it, paste the
-  purchase, find the repayment, paste the sale. #32 Sold's hash sits on another of its
-  cards; #40's purchase hash on another trade; #30 Sold and #41 Bought to paste.
-- Frullino (#1-#9): no stage found at all, four coins; find which chain and address
-  they really ran on.
+- **Get onchain data:** 60 hashes checked, 10 don't match, 36 stages not found. Left as
+  they are: Onchain Data is a nice to have, and nothing else reads its hashes.
 
 ## 3.1.0 (30 Nov): Real shorts, chip tips, stage cards four across
 
@@ -561,10 +549,6 @@ The bare IP answers `000` by design: no site serves HTTPS for it.
   the swap fee and needs ETH's price on that day, so at most a hint under the field
   ("gas on chain: $1.84"). The figures are compared to the cent or the asset's last
   place, not the 0.05% first planned, which a typo of 30,021.40 for 30,012.40 is within.
-- **A short's loan or repayment taken as native ETH (done 30 Nov, the rest).** The
-  search now finds a short's loan and repayment by the asset token; ETH borrowed or
-  repaid through a lending gateway moves as native ETH, which `tokentx` does not
-  list. Reading `txlistinternal` for it would close that gap.
 - **The wallet everywhere (done 26 Nov).** Stats has By wallet, the CSV the wallet's
   name, address and chain, and `/holding` a wallet column and a line per wallet.
 
