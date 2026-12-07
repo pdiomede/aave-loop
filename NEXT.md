@@ -11,9 +11,10 @@ each needed. Left:
 
 - **UptimeRobot's Monitor 2** (step 7): a monitor on the app itself, behind its own
   login, as the landing page answers while the app is down.
-- **The social card** (optional): have @WebpageBot (Telegram) and LinkedIn's
-  [Post Inspector](https://www.linkedin.com/post-inspector/) fetch
-  `https://ethroundtrip.com/` again, so shared links show `og8.png`.
+- **The social card on LinkedIn** (optional): Telegram shows `og8.png` since 7 Dec
+  (@WebpageBot); LinkedIn's [Post Inspector](https://www.linkedin.com/post-inspector/)
+  can be asked to fetch `https://ethroundtrip.com/` again too, if the link is shared
+  there.
 
 ## Done on 20 and 24 Nov
 
@@ -120,8 +121,8 @@ long's figures back. What a deploy of it shows:
 
 Deployed on 28 Nov at 11:24 for Long/Short: every existing trade marked Long
 (`set-side.mjs --apply`, after a backup), checked from outside (footer v3.0.0,
-`og8.png` 200, `og7.png` 404). Still to do for Long/Short: the social card refresh
-under "Where it stands" above.
+`og8.png` 200, `og7.png` 404). The social card refresh: Telegram done on 7 Dec,
+LinkedIn optional (see "Where it stands" above).
 
 **The year tabs, the folder layout and the day's fixes went into 3.0.0 later the
 same day** (one release a day, no second bump), and are deployed (the VPS runs 3.1.2).
