@@ -3,7 +3,7 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [3.1.2] - 2026-12-07
 
 ### Added
 
@@ -19,11 +19,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 - **One failed rate lookup with the clock stepped back kept every rate asleep for hours;** the pause runs on a clock that only goes forward, as the prices' does.
 - **A price service answering with a web page reached `/price` as the parser's error,** quoting the page; it says the service did not answer with prices.
 - **A 31 Dec close was asked for before it existed,** on Rome's calendar an hour before the 00:00 UTC snapshot, and the refusal kept a day. It is asked for from then on, an early no again ten minutes later, and a coin with no history that day (PSOL before it existed) once a day, not every ten minutes; the page asks again for a close still missing a price.
-
-## [3.1.2] - 2026-12-07
-
-### Fixed
-
 - **A SOL purchase made while the wallet held wrapped SOL was misread onchain:** Jupiter unwraps the wSOL it closes, so 100 SOL bought beside 5 wSOL read as 105 SOL in, and the search could pick another loop's purchase or the audit flag it. Wrapped and native SOL now count as one.
 - **A Kamino loan that opened the position was misread onchain:** the ~0.03 SOL of rent for Kamino's records read as SOL moved, so a small SOL short's loan arrived 3% short and was not found, and a long's loan was ranked and audited as a swap. Rent for accounts a transaction opens is now set aside, as the network fee is.
 - **On Solana, a cbBTC, WBTC or ETH purchase could be stored as the trade's repayment,** since none of them had a known Solana mint and the search could not tell the swap from a plain transfer; Portal's ETH and WBTC and Coinbase's cbBTC are now known there.

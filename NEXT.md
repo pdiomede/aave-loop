@@ -46,32 +46,35 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 `/home/paolo/backup/aaveloop` holds one `myaave-...db` from 03:00 every night, 11 to
 24 Nov, fourteen in all as `--keep 14` asks.
 
-## Unreleased: Onchain Data checks each stage against its transaction
+## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit, the chain check
 
-Not released yet. No migration, no new setting, no inline script: pull and restart.
-Each transaction is read once per run of the service (two Etherscan calls for an EVM
-hash, one Helius call for a Solana one), so the first Get onchain data after a restart
-takes about a minute for 50 hashes; after that a check asks nothing. Check after the
-deploy, in Wallets > Onchain Data:
+No migration, no new setting, no inline script: pull and restart.
 
+**3.1.2 went out in two parts on one day.** The VPS was deployed at 13:21 with the
+first (the Solana search, native ETH swaps and the audit, below); the second bug-hunt
+round and Onchain Data's chain check were folded into the same number afterwards, as
+one release a day asks. The footer reads v3.1.2 either way, so pull and restart again;
+`git log -1 --oneline` on the VPS should show the release commit, not `05ac7eb`.
+
+Done on 7 Dec, with the first part:
+
+- **BotFather:** the command list in step 4 pasted again; `/holding` and `/summary`
+  name open shorts.
+- **Audit of the stored hashes:** 52 hashes, 45 OK, 7 CHECK, 0 WRONG, so no `--apply`.
+  The CHECKs: #10 and #16 Sold (native ETH or CoW Swap), #29, #30, #45 and #47
+  Borrowed (collateral moved in the loan's transaction), #46 Bought (Solana: no asset
+  came into the wallet; worth a look on Solscan).
+
+Left with the second part, in Wallets > Onchain Data:
+
+- **Get onchain data** once: it now checks every stored hash against its transaction.
+  Each is read once per run of the service (two Etherscan calls for an EVM hash, one
+  Helius call for a Solana one), so the first run after a restart takes about a
+  minute for 52 hashes; after that a check asks nothing. The report says "N checked
+  against the chain" and lists any that differ.
 - Open a trade: each stage with a hash reads "Matches the chain", or names the figure
   the chain has otherwise, with a Use button.
-- Get onchain data reports "N checked against the chain" and lists any that differ.
-- Expect notes, not mismatches, on the audit's CHECKs of 7 Dec: #10 and #16 Sold (native
-  ETH or CoW Swap), #29, #30, #45 and #47 Borrowed (collateral moved in the loan's
-  transaction), #46 Bought.
-
-## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit
-
-Fixes only: no migration, no new setting, no inline script. With the deploy:
-
-- **BotFather:** paste the command list in step 4 again. `/holding` and `/summary`
-  now name open shorts.
-- **Audit the stored hashes again** (as in 2.2.1 below). The audit now calls a
-  loan or repayment that is a recorded purchase or sale WRONG, and the same for a
-  hash a search stored at two stages of one trade. Run it once to see, then with
-  `--apply` to forget the searched ones, then Get onchain data. A hash a node no
-  longer knows now reads CHECK, not WRONG.
+- Expect notes, not mismatches, on the seven CHECKs above.
 
 ## 3.1.0 (30 Nov): Real shorts, chip tips, stage cards four across
 
@@ -485,7 +488,7 @@ The bare IP answers `000` by design: no site serves HTTPS for it.
 
 ## To build next
 
-- **Onchain Data checks each stage against its transaction (built 7 Dec, unreleased).**
+- **Onchain Data checks each stage against its transaction (done 7 Dec, in 3.1.2).**
   Left from the plan: gas. The receipt gives the gas paid, but Costs & Fees is gas plus
   the swap fee and needs ETH's price on that day, so at most a hint under the field
   ("gas on chain: $1.84"). The figures are compared to the cent or the asset's last
