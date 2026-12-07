@@ -400,7 +400,15 @@ async function fetchPrices() {
       return {};
     }
 
-    const body = await res.json();
+    // Not `res.json()` as it stands: a 200 that is not JSON - a portal's
+    // sign-in page - threw the parser's own message, which quotes the start of
+    // the page, and /price sent it to Telegram as the reason. fx.js's
+    // `getJson` says it in its own words the same way.
+    const body = await readJson(res);
+    if (body === NOT_JSON) {
+      recordFailure('The price service did not answer with prices.');
+      return {};
+    }
     // The endpoint answers with an array of coins, in no promised order.
     const coins = Array.isArray(body) ? body : [];
     const fetchedAt = new Date().toISOString();
@@ -456,6 +464,16 @@ async function fetchPrices() {
   }
 }
 
+/** A reply's JSON, or `NOT_JSON` for a body that is not JSON. */
+const NOT_JSON = Symbol('not JSON');
+async function readJson(res) {
+  try {
+    return await res.json();
+  } catch {
+    return NOT_JSON;
+  }
+}
+
 /* ------------------------------------------------------------ closing prices */
 
 // A failed day is not asked for again for this long: the Trades tab asks when
@@ -464,6 +482,8 @@ async function fetchPrices() {
 // the history it will serve - is not asked again for a day.
 const CLOSE_RETRY_MS = 600_000;
 const CLOSE_REFUSED_MS = 86_400_000;
+// How long after its 00:00 UTC snapshot a close is taken to be published.
+const CLOSE_SETTLED_MS = 2 * 3_600_000;
 const closeFailedAt = {};
 const closeInFlight = {};
 
@@ -529,6 +549,17 @@ async function fetchClosing(day) {
       problems[market] = 'Price lookups are switched off.';
       continue;
     }
+    // The close is the next day's 00:00 UTC snapshot, which does not exist
+    // until then: on Rome's calendar 2026 is over at 23:00 UTC on 31 Dec, and
+    // asking then had the service's refusal remembered for a day.
+    const snapshot = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
+    if (Date.now() < snapshot) {
+      problems[market] = `The ${market} close of ${day} is not out yet: it is the price at 00:00 UTC the day after.`;
+      continue;
+    }
+    // And for its first hours a no may only be early, so it is asked again at
+    // the usual pace rather than a day later.
+    const refusedMs = Date.now() < snapshot + CLOSE_SETTLED_MS ? CLOSE_RETRY_MS : CLOSE_REFUSED_MS;
     const failed = closeFailedAt[key];
     const limited = monoNow() < closeSleepUntil;
     if (networkIsOut() || limited || (failed && monoNow() < failed.until)) {
@@ -553,13 +584,23 @@ async function fetchClosing(day) {
         const reason = `The price service answered ${res.status}.`;
         // A 4xx is the service's answer about this coin or day, not a hiccup.
         if (res.status >= 400 && res.status < 500) {
-          closeFailedAt[key] = { until: monoNow() + CLOSE_REFUSED_MS, reason };
+          closeFailedAt[key] = { until: monoNow() + refusedMs, reason };
           problems[market] = reason;
           continue;
         }
         throw new Error(reason);
       }
-      const body = await res.json();
+      const body = await readJson(res);
+      if (body === NOT_JSON) throw new Error('The price service did not answer with prices.');
+      // A coin the service has no history for that day - PSOL before it
+      // existed - comes back as a 200 with no market data: a definite no,
+      // like a 4xx, not a hiccup to ask about again every ten minutes.
+      if (body && typeof body === 'object' && !('market_data' in body)) {
+        const reason = `The price service has no ${market} price for ${day}.`;
+        closeFailedAt[key] = { until: monoNow() + refusedMs, reason };
+        problems[market] = reason;
+        continue;
+      }
       const price = body?.market_data?.current_price?.usd;
       const problem = validate(price, market);
       if (problem) throw new Error(problem);

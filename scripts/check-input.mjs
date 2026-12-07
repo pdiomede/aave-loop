@@ -463,6 +463,23 @@ check('a short\'s loan and repayment are quantities of its asset, to its places'
   assert.equal(validateField('repay_amount', '21', t), 'That is a long way above the 10.0000 ETH borrowed.');
 });
 
+check('before an asset is picked a quantity names none, and is not judged to any asset\'s places', () => {
+  // A new short and a purchase start on no asset; `assetOf` falls back to ETH,
+  // and 0.00001 typed first was "ETH borrowed must be at least 0.0001." under
+  // a field reading Quantity borrowed - a figure cbBTC's places would keep.
+  const short = { side: 'short', asset: '' };
+  assert.equal(labelOf('borrow_amount', short), 'Quantity borrowed');
+  assert.equal(validateField('borrow_amount', '', short), 'Quantity borrowed is required.');
+  assert.equal(validateField('borrow_amount', '0.00001', short), null);
+  assert.equal(labelOf('buy_eth', { asset: '' }), 'Quantity purchased');
+  assert.equal(validateField('buy_eth', '0.00001', { asset: '' }), null);
+  // Picked, the asset's own words and places.
+  assert.equal(validateField('borrow_amount', '0.00001', { side: 'short', asset: 'eth' }), 'ETH borrowed must be at least 0.0001.');
+  assert.equal(validateField('borrow_amount', '0.00001', { side: 'short', asset: 'cbbtc' }), null);
+  // A trade with no asset in its context is the saved one's, ETH by default.
+  assert.equal(labelOf('buy_eth', {}), 'ETH purchased');
+});
+
 check('a short sells no more than it borrowed, at a price its asset could trade at', () => {
   const t = { side: 'short', asset: 'eth', borrow_amount: 10, sell_amount: 34500 };
   assert.equal(validateField('sell_eth', '10', t), null);

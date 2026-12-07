@@ -590,7 +590,11 @@ UTC, kept for good in `market_close`; rates through `resolveRate`), fetched once
 per year by `loadYearEnd`. A missing price is said ("No ETH price for 31 Dec
 2025"), never replaced by today's. The history calls go out 1.5 s apart, and a
 429 on them sleeps the history alone (`closeSleepUntil`), never the live prices
-the ticker and the alert sweep read; a 4xx is remembered for a day. Only a past
+the ticker and the alert sweep read; a 4xx is remembered for a day, as is a 200
+with no market data (a coin not trading yet that day). Nothing is asked before
+the 00:00 UTC snapshot that is the close, and in its first two hours a no is
+asked again ten minutes on (`CLOSE_SETTLED_MS`); the page asks again ten minutes
+on for an answer still missing a figure (`loadYearEnd`). Only a past
 year is cut at 31 Dec: the current one is read as it is (`yearView`'s `past`),
 and `activeInYear` bounds a year by its calendar end, not today, because the
 server takes its own tomorrow from a reader ahead of it.
@@ -638,7 +642,8 @@ never added to what is held, and `/summary` a line per asset "to buy back", neve
 (`rebuyOn`) and follows its date until a figure is typed (`data-auto`, as the
 repayment's amount does). The side can
 change only while nothing past the borrow is recorded, and with `borrow_amount` sent
-again (`checkSideChange`). A buy-back is in full: within a tenth of what was sold
+again (`checkSideChange`); the form empties the loan's figure on a switch, keeping what
+was typed for each side and the coin and asset picked (`SIDE_KEPT`, carried by the draft). A buy-back is in full: within a tenth of what was sold
 and what was owed that day (`rebuyRange`, shared by `checkShortChronology` and
 `shortQtyError`), since a slipped digit inside the asset's price range passed. A short's
 asset, picked on Borrowed away from its swaps, is judged against its recorded sale and

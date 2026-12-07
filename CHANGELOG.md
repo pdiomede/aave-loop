@@ -3,6 +3,19 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Switching a loan between Long and Short kept its figure in the other unit:** 25,000 USDC left in the field saved as 25,000 ETH, and a 5 ETH short switched to Long as a 5 DAI loan. The field now holds what was typed for that side, or nothing.
+- **A short picked on a saved long's Borrowed editor lost its picks:** after any redraw PSOL picked read "SOL borrowed"; Short, Long, Short again dropped the asset; a coin picked before Short came back as the saved one. Each pick is kept now.
+- **Creating a short said "Add the purchase next"** and left focus on the page; it points to the sale and focuses the Sold card's Add.
+- **Before an asset was picked, a quantity's error named ETH** ("ETH borrowed must be at least 0.0001." under Quantity borrowed); it names none, and the quantity is judged once the asset is picked.
+- **Stats' By asset tips spoke of longs only,** though a short is filed there from its loan; they, and the Borrowed tips by currency, platform and wallet, say a short counts at what it sold for.
+- **One failed rate lookup with the clock stepped back kept every rate asleep for hours;** the pause runs on a clock that only goes forward, as the prices' does.
+- **A price service answering with a web page reached `/price` as the parser's error,** quoting the page; it says the service did not answer with prices.
+- **A 31 Dec close was asked for before it existed,** on Rome's calendar an hour before the 00:00 UTC snapshot, and the refusal kept a day. It is asked for from then on, an early no again ten minutes later, and a coin with no history that day (PSOL before it existed) once a day, not every ten minutes; the page asks again for a close still missing a price.
+
 ## [3.1.2] - 2026-12-07
 
 ### Fixed

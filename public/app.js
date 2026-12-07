@@ -303,7 +303,8 @@ const TIPS = {
     closed: 'Trades sold and repaid in this currency.',
     open: 'Trades in this currency not yet repaid.',
     borrowed:
-      'Everything borrowed in this currency, open and closed, in dollars. Below, the same total in the coin.',
+      'Everything borrowed in this currency, open and closed, in dollars, and what shorts sold for in it. ' +
+      'Below, the same total in the coin.',
     netGain: 'Dollar result of closed trades in this currency, after gas.',
     avgPct: 'Closed trades in this currency, blended by loan size and days held.',
   },
@@ -311,7 +312,8 @@ const TIPS = {
     platform: 'Where the loop was run. A trade from before this was asked for is not recorded.',
     closed: 'Trades sold and repaid on this platform.',
     open: 'Trades on this platform not yet repaid.',
-    borrowed: 'Everything borrowed on this platform, open and closed, in dollars.',
+    borrowed:
+      'Everything borrowed on this platform, open and closed, in dollars; a short at what it sold for, one not sold yet left out.',
     netGain: 'Dollar result of closed trades on this platform, after gas.',
     avgPct: 'Closed trades on this platform, blended by loan size and days held.',
     interestPaid:
@@ -328,17 +330,23 @@ const TIPS = {
     wallet: 'The wallet the trade was run from, as named on the Wallets tab. A trade that names none has its own row.',
     closed: 'Trades from this wallet, sold and repaid.',
     open: 'Trades from this wallet not yet repaid.',
-    borrowed: 'Everything borrowed by trades run from this wallet, open and closed, in dollars.',
+    borrowed:
+      'Everything borrowed by trades run from this wallet, open and closed, in dollars; a short at what it sold for, ' +
+      'one not sold yet left out.',
     netGain: 'Dollar result of closed trades from this wallet, after gas.',
     avgPct: 'Closed trades from this wallet, blended by loan size and days held.',
   },
+  // A short is filed under the asset it borrowed from the day it borrows it
+  // (`summaryReport`), so these speak of both sides: "Trades that bought
+  // this" counted an unsold short, and "borrowed to buy this" a short's sale.
   asset: {
-    asset: 'What the loan bought. A loan with nothing bought yet has no asset, and its own row.',
-    closed: 'Trades that bought this, sold and repaid.',
-    open: 'Trades that bought this, not yet repaid.',
-    borrowed: 'Everything borrowed to buy this, open and closed, in dollars.',
-    netGain: 'Dollar result of closed trades that bought this, after gas.',
-    avgPct: 'Closed trades that bought this, blended by loan size and days held.',
+    asset: 'What a long bought, or a short borrowed to sell. A long with nothing bought yet has no asset, and its own row.',
+    closed: 'Trades in this asset, long or short, sold and repaid.',
+    open: 'Trades in this asset not yet repaid, a short not sold yet included.',
+    borrowed:
+      'Everything borrowed to buy this, open and closed, in dollars; a short of it at what it sold for, one not sold yet left out.',
+    netGain: 'Dollar result of closed trades in this asset, after gas.',
+    avgPct: 'Closed trades in this asset, blended by loan size and days held.',
   },
   month: {
     month: 'The month the loan was repaid, which is when the gain became real.',
@@ -2165,11 +2173,24 @@ function shortLoanFields(t) {
 }
 
 /**
+ * What a borrow form keeps on itself while the side redraws its fields: the
+ * coin picked while Long showed (`coin`), the asset while Short did (`asset`),
+ * the side the fields are drawn for (`drawn`) and the loan figure typed for
+ * each side (`amountLong`, `amountShort`). The draft carries them across a
+ * redraw, and the new trade card lets them go when it opens afresh.
+ */
+const SIDE_KEPT = ['coin', 'asset', 'drawn', 'amountLong', 'amountShort'];
+
+/**
  * Redraw a borrow form's fields for the side, or a short's asset, picked: a
  * short's loan is a quantity of its asset, with the asset picked beside it,
  * where a long's is the coin. Everything typed is kept, as `applyAsset` keeps
- * it, and the amount is judged again in its new unit - 4,000 typed as USDC and
- * left there is 4,000 ETH once Short is picked.
+ * it, but the loan figure, which is in the side's unit: a switch puts back the
+ * figure typed for the new side, or nothing. 25,000 USDC left in the field was
+ * saved as 25,000 ETH once Short was picked - nothing bounds a short's
+ * quantity, and the server's demand that it be sent again (`checkSideChange`)
+ * is met by a form that sends every field - and a 5 ETH short switched to
+ * Long as a 5 DAI loan. The amount is judged again for a short's asset picked.
  */
 function applySide(form, trade = {}) {
   const grid = form.querySelector('.grid');
@@ -2182,13 +2203,31 @@ function applySide(form, trade = {}) {
   const picked = form.elements.borrow_currency?.value;
   if (picked) form.dataset.coin = picked;
   const kept = form.dataset.coin ? { borrow_currency: form.dataset.coin } : {};
+  // And a short's asset while Long hides its picker: Short, PSOL, Long, then
+  // Short again came back on SOL, where Jupiter starts.
+  const pickedAsset = form.elements.asset?.value;
+  if (pickedAsset) form.dataset.asset = pickedAsset;
   // Short picked on a saved long's Borrowed editor: its row's asset is the
   // column's default ETH, no choice anybody made, and the short's picker
   // started on it - a SOL short on Jupiter saved as ETH at $150, inside ETH's
   // range, then locked there by its sale. It starts where a new short's does
   // (`startingAsset`); a saved short's own asset is kept.
-  const unpicked = !form.elements.asset && !isShort(trade) ? { asset: '' } : {};
-  grid.outerHTML = borrowFields({ ...trade, ...kept, ...unpicked, ...payloadOf(form) }, { platform: editor });
+  const keptAsset = form.elements.asset
+    ? {}
+    : form.dataset.asset
+      ? { asset: form.dataset.asset }
+      : isShort(trade)
+        ? {}
+        : { asset: '' };
+  const side = form.elements.side?.value === 'short' ? 'Short' : 'Long';
+  const drawn = form.dataset.drawn ?? (isShort(trade) ? 'Short' : 'Long');
+  const typed = {};
+  if (side !== drawn && form.elements.borrow_amount) {
+    form.dataset[`amount${drawn}`] = form.elements.borrow_amount.value;
+    typed.borrow_amount = form.dataset[`amount${side}`] ?? '';
+  }
+  form.dataset.drawn = side;
+  grid.outerHTML = borrowFields({ ...trade, ...kept, ...keptAsset, ...payloadOf(form), ...typed }, { platform: editor });
   syncGasFields(form);
   back();
   const amount = form.elements.borrow_amount?.value ?? '';
@@ -3400,6 +3439,10 @@ function captureDraft() {
     id: Number(form.dataset.trade),
     stage: form.dataset.stageForm,
     values: payloadOf(form),
+    // What a borrow form keeps on itself across a switch of side
+    // (`SIDE_KEPT`): drawn afresh from the saved trade, a coin picked before
+    // Short came back as the saved one, and Long again as the figure typed.
+    kept: Object.fromEntries(SIDE_KEPT.filter((k) => k in form.dataset).map((k) => [k, form.dataset[k]])),
     // The fields still following their date (`data-auto`): the repayment's
     // amount, a short's rebought quantity.
     auto: [...form.querySelectorAll('input[data-auto="1"]')].map((i) => i.name),
@@ -3456,6 +3499,20 @@ function restoreDraft(draft) {
     form.dataset.stageForm === 'borrow' &&
     ((draft.values.side ?? '') !== (trade?.side ?? '') ||
       (draft.values.side === 'short' && draft.values.asset && draft.values.asset !== assetOf(trade ?? {})));
+  // What the switches of side kept, back on the form; its fields hold the
+  // draft's figures, typed for the draft's side, so `applySide` has no switch
+  // to make. And the asset the draft picked: drawn from the saved long, the
+  // form had no asset picker to put it back into, so its fields came back for
+  // the one a short starts on, "SOL borrowed" beside PSOL picked.
+  // And the coin kept while Short hid its picker: drawn from the saved long,
+  // the picker came back on the saved coin, which `applySide` took for a
+  // pick, and Long came back on USDC with EURC picked.
+  if (form.dataset.stageForm === 'borrow') {
+    Object.assign(form.dataset, draft.kept, { drawn: draft.values.side === 'short' ? 'Short' : 'Long' });
+    if (draft.values.asset) form.dataset.asset = draft.values.asset;
+    const coin = form.elements.borrow_currency;
+    if (coin && draft.kept?.coin && !('borrow_currency' in draft.values)) coin.value = draft.kept.coin;
+  }
   if (trade && resided) {
     applySide(form, trade);
     for (const [name, value] of Object.entries(draft.values)) {
@@ -4688,20 +4745,30 @@ function openGainLines(v = tradesView(), year = state.tradesYear) {
 /**
  * A past year's close, asked for once when its tab is first shown and kept
  * for the session; the hero is redrawn when it lands. A failure is asked
- * again a minute later at the earliest, so a redraw cannot become a loop.
+ * again a minute later at the earliest, so a redraw cannot become a loop. An
+ * answer missing a price or a rate is asked again ten minutes on, the pace the
+ * server asks the service at (`CLOSE_RETRY_MS`), showing what it has
+ * meanwhile: kept for the session, a close not out yet when first asked - the
+ * year over on the reader's calendar before 00:00 UTC - stayed missing.
  */
 function loadYearEnd(year) {
   const have = state.yearEnd[year];
-  if (have && !have.failed) return;
-  if (have?.failed && Date.now() - have.at < 60_000) return;
+  if (have?.loading || have?.refreshing) return;
+  if (have && !have.failed && !have.partial) return;
+  if (have && Date.now() - have.at < (have.partial ? 600_000 : 60_000)) return;
   const token = {};
-  state.yearEnd[year] = { loading: true, token };
+  state.yearEnd[year] = have?.partial ? { ...have, refreshing: true, token } : { loading: true, token };
   api(`/api/year-end?year=${encodeURIComponent(year)}`)
     .then((r) => {
-      if (state.yearEnd[year]?.token === token) state.yearEnd[year] = { prices: r.prices ?? {}, fx: r.fx ?? {}, problems: r.problems ?? {} };
+      if (state.yearEnd[year]?.token !== token) return;
+      const prices = r.prices ?? {};
+      const fx = r.fx ?? {};
+      const partial = [...Object.values(prices), ...Object.values(fx)].some((v) => !isNum(v));
+      state.yearEnd[year] = { prices, fx, problems: r.problems ?? {}, partial, at: Date.now() };
     })
     .catch((err) => {
-      if (state.yearEnd[year]?.token === token) state.yearEnd[year] = { failed: err.message, at: Date.now() };
+      if (state.yearEnd[year]?.token !== token) return;
+      state.yearEnd[year] = have?.partial ? { ...have, at: Date.now() } : { failed: err.message, at: Date.now() };
     })
     .finally(() => {
       if (state.tradesYear === year) renderHeroStats();
@@ -6486,11 +6553,15 @@ async function submitBorrow(form) {
   // `focusStageButton` would take for a choice the user made, so let it go.
   const newCard = document.getElementById('new-trade-card');
   if (newCard.contains(document.activeElement)) document.activeElement.blur();
-  focusStageButton(created.id, 'buy');
+  // A short's next step is its sale: its Rebought card has no Add until then,
+  // so the focus found nothing and fell to the page, under a toast that
+  // pointed at a purchase.
+  const short = isShort(created);
+  focusStageButton(created.id, short ? 'sell' : 'buy');
   done();
   toast(
     reloaded
-      ? 'Trade created. Add the purchase next.'
+      ? `Trade created. Add the ${short ? 'sale' : 'purchase'} next.`
       : 'Trade created. The ledger could not be reloaded; it will catch up on the next change.',
   );
 }
@@ -7289,6 +7360,9 @@ function wire() {
       document.getElementById('new-trade-platform').innerHTML = platformHeadPicker();
       syncNewTradeWallet({ fresh: true });
       document.getElementById('new-trade-side').innerHTML = sideHeadPicker();
+      // The form element outlives its fields: a coin or asset kept by the last
+      // trade's switch of side (`SIDE_KEPT`) is no pick made for this one.
+      for (const key of SIDE_KEPT) delete borrowForm.dataset[key];
       borrowForm.innerHTML = borrowFields() + actions('Create trade', 'data-close-new');
       refreshHints(borrowForm, {}, 'borrow');
       borrowForm.querySelector('input')?.focus();

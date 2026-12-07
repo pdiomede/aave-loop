@@ -57,6 +57,9 @@ mock.historyCalls = 0;
 mock.historyDates = [];
 mock.historyTimes = [];
 mock.historyStatus = {};
+// Coins whose history answers 200 with no market data, as CoinGecko answers
+// for a day before a coin existed.
+mock.historyBare = new Set();
 // Etherscan's V2 API: a block per twelve seconds, the transfers in `rows`,
 // or `error` as its refusal. `calls` counts every request, `keys` every key.
 mock.es = { calls: 0, keys: new Set(), rows: [], error: null };
@@ -195,6 +198,7 @@ const mockServer = http.createServer((req, res) => {
         res.statusCode = mock.historyStatus[id];
         return res.end('{"error":"stand-in"}');
       }
+      if (mock.historyBare.has(id)) return res.end(JSON.stringify({ id, symbol: id, name: id }));
       const usd = mock.history[id];
       if (usd == null) {
         res.statusCode = 404;
@@ -204,6 +208,11 @@ const mockServer = http.createServer((req, res) => {
     }
     if (req.url.startsWith('/coins/markets')) {
       mock.asked += 1;
+      // A captive portal's page, not CoinGecko's answer.
+      if (mock.marketsHtml) {
+        res.setHeader('Content-Type', 'text/html');
+        return res.end('<html><body>Sign in to the hotel Wi-Fi</body></html>');
+      }
       // Every coin, whatever was asked, as CoinGecko answers a list of ids;
       // a null `btc`, `wbtc`, `sol` or `psol` leaves that coin out of the answer.
       const coins = [{ id: 'ethereum', current_price: mock.price }];
@@ -245,6 +254,10 @@ const mockServer = http.createServer((req, res) => {
     // `html` answers with a portal's page.
     const fxAsk = req.url.match(/^\/(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?\?/);
     if (fxAsk) {
+      if (mock.fx.status) {
+        res.statusCode = mock.fx.status;
+        return res.end('{}');
+      }
       if (mock.fx.html) {
         res.setHeader('Content-Type', 'text/html');
         return res.end('<html><body>Sign in to the network</body></html>');
@@ -621,6 +634,85 @@ await check('closingPrices: 31 Dec from CoinGecko\'s 1 Jan history, kept for goo
   // A fixed price is today's: a past 31 Dec is still looked up.
   const fixed = await run(`console.log(JSON.stringify(await closingPrices('2023-12-31')));`, { ETHROUNDTRIP_ETH_PRICE: '1234' });
   assert.equal(fixed.prices.ETH, 3330.5);
+});
+
+await check('a close is asked for once it exists: not before its snapshot, a no in its first hours again soon, a coin with no history that day not for a day', async () => {
+  const file = path.join(tmp, 'close-when.db');
+  // The clock (`fake`) and the monotonic one (`later` ahead) both faked.
+  const run = (code) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', `
+        const realNow = Date.now.bind(Date);
+        let fake = null;
+        Date.now = () => fake ?? realNow();
+        const realMono = performance.now.bind(performance);
+        let later = 0;
+        performance.now = () => realMono() + later;
+        const { closingPrices } = await import('./prices.js');
+        ${code}
+      `], { cwd: root, env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: file, ETHROUNDTRIP_CLOSE_SPACING_MS: '1000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (c) => (out += c));
+      child.stderr.on('data', (c) => (err += c));
+      child.on('close', (status) => (status === 0 ? resolve(JSON.parse(out.trim().split('\n').at(-1))) : reject(new Error(err))));
+    });
+  // 23:30 UTC on 31 Dec is 1 Jan in Rome, but the snapshot that is the close
+  // comes at 00:00 UTC: asked then, its refusal was remembered for a day.
+  let before = mock.historyCalls;
+  const early = await run(`fake = Date.parse('2026-12-31T23:30:00Z'); console.log(JSON.stringify(await closingPrices('2026-12-31')));`);
+  assert.equal(mock.historyCalls - before, 0, 'nothing asked before the snapshot');
+  assert.equal(early.prices.ETH, null);
+  assert.match(early.problems.ETH, /not out yet/);
+  // Half an hour after it, PSOL's no (a 404 here) may only be early: asked
+  // again ten minutes on, not a day.
+  before = mock.historyCalls;
+  const soon = await run(`
+    fake = Date.parse('2027-01-01T00:30:00Z');
+    const a = await closingPrices('2026-12-31');
+    later = 11 * 60_000;
+    const b = await closingPrices('2026-12-31');
+    console.log(JSON.stringify({ a, b }));
+  `);
+  assert.equal(soon.a.prices.ETH, 3330.5);
+  assert.equal(soon.a.prices.PSOL, null);
+  assert.equal(mock.historyCalls - before, 6, 'five, then PSOL again');
+  // Long after it, a 200 with no market data is a definite no, like a 4xx:
+  // it was asked about again every ten minutes.
+  mock.historyBare.add('phantom-staked-sol');
+  before = mock.historyCalls;
+  const settled = await run(`
+    fake = Date.parse('2027-01-02T12:00:00Z');
+    const a = await closingPrices('2026-12-31');
+    later = 11 * 60_000;
+    const b = await closingPrices('2026-12-31');
+    console.log(JSON.stringify({ a, b }));
+  `);
+  mock.historyBare.delete('phantom-staked-sol');
+  assert.equal(settled.a.prices.PSOL, null);
+  assert.equal(settled.a.problems.PSOL, 'The price service has no PSOL price for 2026-12-31.');
+  assert.equal(settled.b.problems.PSOL, settled.a.problems.PSOL);
+  assert.equal(mock.historyCalls - before, 1, 'PSOL once, not again ten minutes on');
+});
+
+await check('a price service answering with a web page is reported in words, not with the page', async () => {
+  mock.marketsHtml = true;
+  const out = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      const prices = await import('./prices.js');
+      const got = await prices.marketPrices();
+      console.log(JSON.stringify({ got, error: prices.priceStatus().lastError }));
+    `], { cwd: root, env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: path.join(tmp, 'portal.db') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let o = '';
+    let e = '';
+    child.stdout.on('data', (c) => (o += c));
+    child.stderr.on('data', (c) => (e += c));
+    child.on('close', (status) => (status === 0 ? resolve(JSON.parse(o.trim().split('\n').at(-1))) : reject(new Error(e))));
+  }).finally(() => {
+    mock.marketsHtml = false;
+  });
+  assert.equal(out.error, 'The price service did not answer with prices.');
+  assert.equal(out.got.ETH?.price ?? null, null);
 });
 
 await check('a platform can be changed but not cleared, and a trade without one still edits', async () => {
@@ -3571,6 +3663,26 @@ await check('a rate service answering with a web page is reported in words, not 
   assert.equal(r.hit, null);
   assert.equal(r.error, 'The rate service did not answer with rates.');
   mock.fx = { rate: 1.1 };
+});
+
+await check('a rate lookup that failed wakes a minute later on the clock that runs, whatever the wall clock does', async () => {
+  // Timed by the wall clock, one 500 followed by the clock stepped back six
+  // hours kept every rate asleep six hours and a minute.
+  mock.fx = { rate: 1.1, status: 500 };
+  const r = await fxChild(`
+    const realNow = Date.now.bind(Date);
+    const realMono = performance.now.bind(performance);
+    const first = await fx.resolveRate('EURC', '${fxDay}');
+    const asleep = fx.fxStatus().sleeping;
+    Date.now = () => realNow() - 6 * 3_600_000;
+    performance.now = () => realMono() + 120_000;
+    console.log(JSON.stringify({ first, asleep, after: fx.fxStatus().sleeping }));
+  `).finally(() => {
+    mock.fx = { rate: 1.1 };
+  });
+  assert.equal(r.first, null);
+  assert.equal(r.asleep, true, 'asleep at once');
+  assert.equal(r.after, false, 'awake two minutes on');
 });
 
 await check('set-platform refuses a ledger that does not exist, and creates none', async () => {

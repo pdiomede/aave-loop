@@ -76,13 +76,18 @@ const RANGE_TIMEOUT_MS = 15_000;
  */
 const COOLDOWN_MS = 60_000;
 
-const state = { cooldownUntil: 0, lastError: null, lastTriedAt: null };
+// `cooldownUntil` is the wall-clock time, for showing; the test runs on the
+// monotonic clock, as prices.js's does. Timed by `Date.now()`, a clock stepped
+// back six hours after one failed lookup kept every rate asleep six hours and
+// a minute: saves left their rate empty, and the refresher did nothing.
+const state = { cooldownUntil: 0, sleepUntil: 0, lastError: null, lastTriedAt: null };
+const monoNow = () => performance.now();
 
 export function fxStatus() {
   return {
     provider: OFFLINE ? 'offline' : FX_URL,
     offline: OFFLINE,
-    sleeping: Date.now() < state.cooldownUntil,
+    sleeping: monoNow() < state.sleepUntil,
     cooldownUntil: state.cooldownUntil || null,
     lastError: state.lastError,
     lastTriedAt: state.lastTriedAt,
@@ -91,19 +96,21 @@ export function fxStatus() {
 
 /** True when a lookup would certainly fail, so we do not bother trying. */
 function networkIsOut() {
-  return OFFLINE || Date.now() < state.cooldownUntil;
+  return OFFLINE || monoNow() < state.sleepUntil;
 }
 
 function recordFailure(message) {
   state.lastError = message;
   state.lastTriedAt = new Date().toISOString();
   state.cooldownUntil = Date.now() + COOLDOWN_MS;
+  state.sleepUntil = monoNow() + COOLDOWN_MS;
 }
 
 function recordSuccess() {
   state.lastError = null;
   state.lastTriedAt = new Date().toISOString();
   state.cooldownUntil = 0;
+  state.sleepUntil = 0;
 }
 
 /* -------------------------------------------------------------------- cache */
