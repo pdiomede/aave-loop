@@ -76,6 +76,31 @@ Left with the second part, in Wallets > Onchain Data:
   the chain has otherwise, with a Use button.
 - Expect notes, not mismatches, on the seven CHECKs above.
 
+Done on 7 Dec, with the second part:
+
+- **Deployed `3274eb9`** (the chain check, differences under $1 left uncounted, the
+  report scrolling as one), checked with `sudo -u www-data git log -1 --oneline`.
+- **Node 20 -> 24.23.0** (NodeSource), then `sudo -u www-data npm rebuild
+  better-sqlite3` and a restart. apt's own restart ran the app under Node 24 before the
+  rebuild, so it was down for a moment (14:44:59, binding not found); rebuild straight
+  after the install next time.
+- **Backup** taken by hand: `myaave-20261207-153254.db` in `/home/paolo/backup/aaveloop`.
+- **UptimeRobot** set up (step 7).
+- **Get onchain data:** 60 hashes checked, 10 don't match, 36 stages not found.
+
+Left in Onchain Data, set aside for now:
+
+- Press Use on the ETH bought by #21, #23, #24 and #25 ($5-7 each, not rounding).
+- Dates a day early on #17 Bought and #29 Borrowed and Bought.
+- #29 Bought and #31 Borrowed both read 10,001.37: #31's loan hash is likely the wrong
+  transaction. #50 Borrowed reads 19,991.90 for 20,000: a fee taken on the way, most
+  likely, so the typed 20,000 stands.
+- #46: its Bought holds the Kamino repayment (`3uMn…fDsmm`); forget it, paste the
+  purchase, find the repayment, paste the sale. #32 Sold's hash sits on another of its
+  cards; #40's purchase hash on another trade; #30 Sold and #41 Bought to paste.
+- Frullino (#1-#9): no stage found at all, four coins; find which chain and address
+  they really ran on.
+
 ## 3.1.0 (30 Nov): Real shorts, chip tips, stage cards four across
 
 Not deployed yet (3.0.1 never was: deploying 3.1.0 brings its chip tips and stage
@@ -440,7 +465,7 @@ The `listen` lines were left as they are on purpose: changing `listen
 135.181.96.122:80` to `listen 80` in the shared file would change which site
 answers a request whose name matches none of them.
 
-### 7. Watch every site from outside (UptimeRobot)
+### 7. Watch every site from outside (UptimeRobot, done 7 Dec)
 
 The 4 Dec outage went unnoticed for 11.5 hours, and it took down all seven sites on
 the VPS, not only this one. A check from outside the VPS catches nginx down, the
@@ -474,8 +499,51 @@ all done in the UptimeRobot dashboard, and seven monitors fit the free plan.
 
 ETH Roundtrip's `/` is the landing page, served by nginx from disk, so green means
 nginx is up, not that the ledger behind `/app` is running (nginx asks for the
-password before it reaches the app, so a 401 proves nothing either). The app is
-restarted by systemd; if the bot stops answering `/price`, the app is down.
+password before it reaches the app, so a 401 proves nothing either). Monitor 2 below
+watches the app itself.
+
+#### Monitor 2: the app itself
+
+The app can be down while nginx and the landing page are up: on 7 Dec apt restarted
+it under Node 24 before better-sqlite3 was rebuilt, and it exited at once. This
+monitor logs in past nginx's password and asks the app for its version, so it goes
+red when the app does. It logs in as a user of its own, so your password is never
+handed to a third party and its login can be removed alone.
+
+1. Find nginx's password file:
+
+   ```bash
+   sudo grep -n auth_basic_user_file /etc/nginx/sites-available/all-sites.conf
+   ```
+
+2. Add a user `uptimerobot` to that file (the path from step 1, likely
+   `.htpasswd-aave`). **No `-c`**: it would empty the file and remove your own login.
+   `htpasswd` comes with `sudo apt install apache2-utils` if it is missing.
+
+   ```bash
+   sudo htpasswd /etc/nginx/.htpasswd-aave uptimerobot
+   ```
+
+   No reload is needed: nginx reads the file on each request.
+
+3. In UptimeRobot, **+ New monitor**: type HTTP(s), URL
+   `https://ethroundtrip.com/api/version`, interval 5 minutes, and under the advanced
+   settings HTTP authentication **Basic** with `uptimerobot` and that password. Up is
+   a 200 with the app's version; a 502 is nginx with no app behind it.
+
+Watch for:
+
+- **fail2ban:** a wrong password in the monitor is a run of failed logins, and the
+  `nginx-http-auth` jail bans UptimeRobot's servers for it. A monitor red from its
+  first check is the password, first.
+- **Cloudflare:** Bot Fight Mode can challenge UptimeRobot. A 403 or 503 on the
+  monitor while the site opens in a browser is that.
+- **The free plan:** if it offers no HTTP authentication, the alternative is an nginx
+  location that serves `/api/version` alone without the password (it shows nothing
+  but the version number), added to ETH Roundtrip's block in `all-sites.conf` with a
+  backup, `nginx -t` and a reload as in step 2.
+
+To remove the monitor's login later: `sudo htpasswd -D /etc/nginx/.htpasswd-aave uptimerobot`.
 
 A new site on the VPS needs its own monitor. To list what nginx serves and what each
 answers, on the VPS:
