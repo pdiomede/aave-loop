@@ -7,14 +7,11 @@ the day's bug hunt was pushed to `main`; brought up to date on 7 Dec.
 
 The VPS runs 3.1.2 (`3274eb9`, the last commit that changed the app) on Node 24, so
 every release below is deployed; the sections after this one are the record of what
-each needed. Left:
+each needed. Nothing is left on the VPS: UptimeRobot watches the seven sites and, with
+its own `uptimerobot` login, the app itself (step 7), all up since 7 Dec.
 
-- **UptimeRobot's Monitor 2** (step 7): a monitor on the app itself, behind its own
-  login, as the landing page answers while the app is down.
-- **The social card on LinkedIn** (optional): Telegram shows `og8.png` since 7 Dec
-  (@WebpageBot); LinkedIn's [Post Inspector](https://www.linkedin.com/post-inspector/)
-  can be asked to fetch `https://ethroundtrip.com/` again too, if the link is shared
-  there.
+The social card: Telegram shows `og8.png` since 7 Dec (@WebpageBot); LinkedIn's
+refresh was skipped.
 
 ## Done on 20 and 24 Nov
 
@@ -98,7 +95,8 @@ Done on 7 Dec, with the second part:
   rebuild, so it was down for a moment (14:44:59, binding not found); rebuild straight
   after the install next time.
 - **Backup** taken by hand: `myaave-20261207-153254.db` in `/home/paolo/backup/aaveloop`.
-- **UptimeRobot** set up (step 7).
+- **UptimeRobot** set up (step 7): the seven sites, and Monitor 2 on the app
+  (`/api/version`, user `uptimerobot` in `/etc/nginx/.htpasswd-aave`).
 - **Get onchain data:** 60 hashes checked, 10 don't match, 36 stages not found. Left as
   they are: Onchain Data is a nice to have, and nothing else reads its hashes.
 
@@ -122,7 +120,7 @@ long's figures back. What a deploy of it shows:
 Deployed on 28 Nov at 11:24 for Long/Short: every existing trade marked Long
 (`set-side.mjs --apply`, after a backup), checked from outside (footer v3.0.0,
 `og8.png` 200, `og7.png` 404). The social card refresh: Telegram done on 7 Dec,
-LinkedIn optional (see "Where it stands" above).
+LinkedIn skipped.
 
 **The year tabs, the folder layout and the day's fixes went into 3.0.0 later the
 same day** (one release a day, no second bump), and are deployed (the VPS runs 3.1.2).
@@ -250,7 +248,7 @@ arrived as `77`).
 ## On the VPS
 
 Steps 1, 3 and 4 were first done on 20 Nov, step 2 on 24 Nov, step 6's fix on 4 Dec and
-step 7 on 7 Dec (Monitor 2 left).
+step 7 on 7 Dec.
 
 ### 1. Deploy `main`
 
@@ -468,7 +466,7 @@ The `listen` lines were left as they are on purpose: changing `listen
 135.181.96.122:80` to `listen 80` in the shared file would change which site
 answers a request whose name matches none of them.
 
-### 7. Watch every site from outside (UptimeRobot, set up 7 Dec; Monitor 2 left)
+### 7. Watch every site from outside (UptimeRobot, done 7 Dec)
 
 The 4 Dec outage went unnoticed for 11.5 hours, and it took down all seven sites on
 the VPS, not only this one. A check from outside the VPS catches nginx down, the
@@ -505,7 +503,7 @@ nginx is up, not that the ledger behind `/app` is running (nginx asks for the
 password before it reaches the app, so a 401 proves nothing either). Monitor 2 below
 watches the app itself.
 
-#### Monitor 2: the app itself
+#### Monitor 2: the app itself (done 7 Dec)
 
 The app can be down while nginx and the landing page are up: on 7 Dec apt restarted
 it under Node 24 before better-sqlite3 was rebuilt, and it exited at once. This
@@ -519,8 +517,8 @@ handed to a third party and its login can be removed alone.
    sudo grep -n auth_basic_user_file /etc/nginx/sites-available/all-sites.conf
    ```
 
-2. Add a user `uptimerobot` to that file (the path from step 1, likely
-   `.htpasswd-aave`). **No `-c`**: it would empty the file and remove your own login.
+2. Add a user `uptimerobot` to that file (the path from step 1: ETH Roundtrip's block
+   names `/etc/nginx/.htpasswd-aave`; the other sites use other files). **No `-c`**: it would empty the file and remove your own login.
    `htpasswd` comes with `sudo apt install apache2-utils` if it is missing.
 
    ```bash
