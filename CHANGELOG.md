@@ -11,6 +11,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ### Fixed
 
+- **Some figures on a half cent printed a cent low:** 43,539.25 EURC at 1.14 is 49,634.745, held by the computer as 49,634.744999…, so the card, the totals and the CSV said $49,634.74. Such a figure now rounds as written, to .75.
+- **A row left open on another year's tab held the table still:** with a 2025 trade open and the 2026 tab picked, a new price or rate no longer re-sorted Net gain until something else redrew it. Only rows on the tab drawn count now.
+- **Setting an alert with an open short's row expanded redrew its Sold card with the buy-back's rows,** the sale's figures gone until the next redraw; the card the bell sits on is redrawn now.
+- **A save refused as changed elsewhere quoted the raw value** ("it is now 33,500", "etherfi", "2026-09-02"); it reads as the card does: 33,500.00 USDC, Ether.fi, 2 Sep 2026.
+- **The server named a refused field its own way:** a short's Rebought quantity as "ETH purchased", Amount spent as "Purchase amount". It uses the form's labels now.
+- **Focus left the field being typed in when another trade's save landed:** the caret fell to the page, or after a new trade jumped to its Add. It stays, and a redraw no longer moves it from a stage's gas fee to its first figure.
+- **Picking Short or Long on a trade already swapped was refused only at Save,** after the loan's fields were redrawn and typed in for it; it is said the moment it is picked.
+- **The Performance card had holes on a mid-width window:** three columns left gaps beside Average hold and Smallest gain in %. It takes four, two or one now.
+- **No wallet and Not sold yet sat out of line in Stats,** 6px right of the wallets and 36px left of the coins above them; each has an empty mark the size of its neighbours'.
 - **The chain check counted rounding as a mismatch:** 5.09 typed for 5.0879 SOL, or 32,293 for 32,293.23, made most of the first real report's 22. A difference worth under $1 is now shown muted with its Use ("$0.34 apart") and not counted.
 - **Get onchain data's report looked cut off:** each list scrolled in a 220px box of its own, easy to miss. The report now scrolls as one between its title and Close, in a wider window.
 - **Switching a loan between Long and Short kept its figure in the other unit:** 25,000 USDC left in the field saved as 25,000 ETH, and a 5 ETH short switched to Long as a 5 DAI loan. The field now holds what was typed for that side, or nothing.

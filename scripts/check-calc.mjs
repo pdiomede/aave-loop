@@ -43,6 +43,7 @@ import {
   shortNow,
   unsizedShort,
   isRealized,
+  cents,
 } from '../lib/calc.js';
 import { tradesCsv, csvFileName } from '../lib/csv.js';
 
@@ -404,6 +405,29 @@ check('the CSV rounds 1.005 to 1.01, as the page prints it', () => {
   const [head, row] = tradesCsv([flat(1.005)]).trim().split(/\r?\n/).map((l) => l.split(';'));
   assert.equal(row[head.indexOf('fees_usd')], '1,01');
   assert.equal(row[head.indexOf('net_gain_usd')], '-1,01');
+});
+
+check('a product on a half cent rounds up, on the card, in the CSV and in an estimate', () => {
+  // 43,539.25 EURC at 1.14 is 49,634.745 by hand, held as 49634.744999999995;
+  // 9,738.80 at 1.0125 is 9,860.535. Each printed a cent low.
+  const t = {
+    id: 1, borrow_date: '2026-09-01', borrow_amount: 43539.25, borrow_currency: 'EURC', borrow_apr: 4, borrow_fx: 1.14,
+    buy_date: '2026-09-01', buy_amount: 9738.8, buy_eth: 3, buy_fx: 1.0125, buy_gas_usd: 1,
+  };
+  const d = derive(t, AS_OF);
+  assert.equal(d.borrowUsd, 49634.75);
+  assert.equal(d.buyUsd, 9860.54);
+  const [head, row] = tradesCsv([t]).trim().split(/\r?\n/).map((l) => l.split(';'));
+  assert.equal(row[head.indexOf('borrow_usd')], '49634,75');
+  // 0.3 bought, 0.2 sold for 600: the 0.1 kept is worth 123.445 at $1,234.45,
+  // so $123.45, and the estimate is -66.67 + 123.45 - 333.33 = -276.55. The
+  // quantity kept, 0.3 - 0.2, is held as 0.09999999999999998.
+  const p = {
+    id: 2, side: 'long', platform: 'aave', borrow_date: '2026-09-01', borrow_amount: 1000, borrow_currency: 'USDC', borrow_apr: 0,
+    borrow_gas_usd: 0, buy_date: '2026-09-01', buy_amount: 1000, buy_eth: 0.3, buy_gas_usd: 0,
+    sell_date: '2026-09-02', sell_amount: 600, sell_eth: 0.2, sell_gas_usd: 0,
+  };
+  assert.equal(cents(estimatedGainUsd(p, derive(p, AS_OF), 1234.45)), -27655);
 });
 
 check('the CSV defuses a note a spreadsheet would run as a formula', () => {

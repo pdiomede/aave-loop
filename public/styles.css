@@ -2267,6 +2267,24 @@ html {
   border: 1.5px dashed var(--hairline-strong);
 }
 
+/* The same empty mark where a row has no coin or wallet to show, at the size
+   of the marks in the rows around it: a coin's 26px, a chain's 16px. */
+.mark-none {
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px dashed var(--hairline-strong);
+}
+
+.mark-none--26 {
+  width: 26px;
+  height: 26px;
+}
+
+.mark-none--16 {
+  width: 16px;
+  height: 16px;
+}
+
 .platform-mark[data-tip]::after {
   left: 0;
   width: max-content;
@@ -2918,18 +2936,33 @@ th[aria-sort="ascending"] .th-sort__caret {
    They read better as a grid than as two columns of a list, and a tile leaves
    room for the line under a figure that qualifies it - which trade a gain
    belongs to, and at what rate - without it looking like a second value.
-   auto-fit means four across on a wide screen, stepping down on its own with
-   no breakpoint of its own. */
+   Four across on a wide screen, then two, then one: never three. Eight tiles
+   split four and four (`.perf--row-start`), and auto-fit's three columns,
+   under 996px of grid, left two holes beside Average hold and one beside
+   Lowest return. Measured on `.perf-box`, the grid's own width. */
+.perf-box {
+  container-type: inline-size;
+}
+
 .perf-grid {
   display: grid;
   gap: 12px;
-  /* The shell is 1180px with 24px gutters and the card body adds 20px a side,
-     so the grid has 1092px at full width: four columns at a 12px gap is 264px
-     each, and a 240px floor is what settles it there. Below that it takes
-     three, then two, then one. Eight tiles fill both rows exactly: the four
-     figures about the whole tab on the first, the four extremes on the
-     second. */
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: 1fr;
+}
+
+/* Each column at least 240px at a 12px gap: two need 492px, four 996px. Inside
+   the Stats folder and its card the grid has 1034px at full width, four
+   columns of about 250px. */
+@container (min-width: 492px) {
+  .perf-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@container (min-width: 996px) {
+  .perf-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
 
 /*

@@ -534,6 +534,25 @@ check('a purchase starts on no asset: one must be picked, and no quantity is jud
   assert.equal(validateField('buy_eth', '0.1', eth), 'That is 97,000 USDC per ETH. Check the amount and the ETH.');
 });
 
+check('long or short is refused the moment it is picked once a swap is recorded, as the server refuses it', () => {
+  // The Borrowed editor offered the other side on a trade already bought, and
+  // the switch was refused only at Save, after its fields were typed in.
+  const loan = { side: 'long', asset: 'eth', borrow_currency: 'USDC', borrow_date: '2026-09-01', borrow_amount: 30000 };
+  const pick = (saved, side) => validateField('side', side, contextFrom(saved, { side }, 'side'));
+  const LOCKED = 'Long or short cannot change once a swap is recorded.';
+  assert.equal(pick({ ...loan, buy_date: '2026-09-01', buy_amount: 30000, buy_eth: 10 }, 'short'), LOCKED);
+  assert.equal(pick({ ...loan, side: 'short', sell_date: '2026-09-02', sell_amount: 30000, sell_eth: 10 }, 'long'), LOCKED);
+  // Only the loan recorded: still a pick. Its own side, always.
+  assert.equal(pick(loan, 'short'), null);
+  assert.equal(pick({ ...loan, buy_date: '2026-09-01', buy_amount: 30000, buy_eth: 10 }, 'long'), null);
+  // A trade from before the side was asked for may be recorded Long, never Short.
+  const old = { ...loan, side: null, buy_date: '2026-09-01', buy_amount: 30000, buy_eth: 10 };
+  assert.equal(pick(old, 'long'), null);
+  assert.equal(pick(old, 'short'), LOCKED);
+  // A new trade has nothing recorded to lock it.
+  assert.equal(validateField('side', 'short', contextFrom({}, { side: 'short' }, 'side')), null);
+});
+
 check('ETH cannot be switched to or from SOL or PSOL once a quantity is recorded; SOL and PSOL can', () => {
   // Their ranges overlap: 66.6667 SOL for 10,000 switched to ETH passed as ETH at $150.
   const bought = { side: 'long', asset: 'sol', borrow_currency: 'USDC', buy_date: '2026-09-01', buy_amount: 10000, buy_eth: 66.6667 };

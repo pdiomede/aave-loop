@@ -12,7 +12,7 @@
  * look like two different figures.
  */
 
-import { assetMeta } from './lib/calc.js';
+import { asDecimal, assetMeta } from './lib/calc.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -31,7 +31,7 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
  */
 const fixed = (v, dp) =>
   isNum(v)
-    ? Number(v).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })
+    ? asDecimal(Number(v)).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })
     : MISSING;
 
 export const n2 = (v) => fixed(v, 2);

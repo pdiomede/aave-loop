@@ -857,7 +857,7 @@ await check('a save over a field changed elsewhere since the form opened is refu
   assert.equal(stale.status, 409);
   assert.equal(stale.data.field, 'sell_amount');
   assert.equal(stale.data.error,
-    'Amount received was changed elsewhere after this form was opened: it is now 33,500. Your figures are still here; save again to replace it.');
+    'Amount received was changed elsewhere after this form was opened: it is now 33,500.00 USDC. Your figures are still here; save again to replace it.');
   assert.equal(stale.data.current.sell_amount, 33500, 'the row as it is now comes back');
   const kept = (await api('GET', '/api/trades')).data.find((x) => x.id === t.id);
   assert.equal(kept.sell_amount, 33500, 'nothing was written over');
@@ -873,6 +873,51 @@ await check('a save over a field changed elsewhere since the form opened is refu
   assert.equal((await api('PATCH', `/api/trades/${t.id}`, { sell_gas_usd: '8', base: { sell_gas_usd: 6 } })).status, 200);
   assert.equal((await api('PATCH', `/api/trades/${t.id}`, { sell_amount: '34000' })).status, 200);
   await api('DELETE', `/api/trades/${t.id}`);
+});
+
+await check('a conflict names what the field is now as its card prints it', async () => {
+  // Raw, it read "it is now 2026-09-02", "10.5", "etherfi" and "5" beside
+  // cards printing 2 Sep 2026, 10.5000 ETH, Ether.fi and $5.00.
+  const t = (await api('POST', '/api/trades', borrow())).data;
+  await api('PATCH', `/api/trades/${t.id}`, buy);
+  const now = async (key, elsewhere, was) => {
+    assert.equal((await api('PATCH', `/api/trades/${t.id}`, { [key]: elsewhere })).status, 200, key);
+    const r = await api('PATCH', `/api/trades/${t.id}`, { [key]: String(was), base: { [key]: was } });
+    assert.equal(r.status, 409, key);
+    assert.equal(r.data.field, key);
+    return r.data.error.match(/it is now (.*)\. Your figures/)[1];
+  };
+  assert.equal(await now('buy_date', '2026-09-02', '2026-09-01'), '2 Sep 2026');
+  assert.equal(await now('buy_eth', '10.5', 10), '10.5000 ETH');
+  assert.equal(await now('buy_amount', '30100.5', 30000), '30,100.50 USDC');
+  assert.equal(await now('buy_gas_usd', '5', 3), '$5.00');
+  assert.equal(await now('borrow_apr', '4.5', 4), '4.50%');
+  assert.equal(await now('platform', 'etherfi', 'aave'), 'Ether.fi');
+  await api('DELETE', `/api/trades/${t.id}`);
+  // A short's loan is a quantity of its asset, not the coin's cents.
+  const s = (await api('POST', '/api/trades', borrow({ side: 'short', asset: 'cbbtc', borrow_amount: '1' }))).data;
+  assert.equal((await api('PATCH', `/api/trades/${s.id}`, { borrow_amount: '1.25' })).status, 200);
+  const r = await api('PATCH', `/api/trades/${s.id}`, { borrow_amount: '1', base: { borrow_amount: 1 } });
+  assert.match(r.data.error, /^cbBTC borrowed was changed elsewhere after this form was opened: it is now 1\.25000000 cbBTC\./);
+  await api('DELETE', `/api/trades/${s.id}`);
+});
+
+await check('a refused field is named as the form names it, on a long and on a short', async () => {
+  // The server had names of its own: a short's Rebought fields were refused
+  // as "ETH purchased" and "Purchase date", a long's Amount spent as
+  // "Purchase amount", the gas as "Repayment gas fee".
+  const t = (await api('POST', '/api/trades', borrow())).data;
+  const spent = await api('PATCH', `/api/trades/${t.id}`, { ...buy, buy_amount: 'lots' });
+  assert.equal(spent.data.error, 'Amount spent must be a number.');
+  const gas = await api('PATCH', `/api/trades/${t.id}`, { repay_gas_usd: 'x' });
+  assert.equal(gas.data.error, 'Gas fee must be a number.');
+  await api('DELETE', `/api/trades/${t.id}`);
+  const s = (await api('POST', '/api/trades', borrow({ side: 'short', asset: 'cbbtc', borrow_amount: '1' }))).data;
+  const rebought = await api('PATCH', `/api/trades/${s.id}`, { buy_date: '2026-09-03', buy_amount: '90000', buy_eth: 'one' });
+  assert.equal(rebought.data.error, 'cbBTC rebought must be a number.');
+  const when = await api('PATCH', `/api/trades/${s.id}`, { buy_date: 'soon' });
+  assert.match(when.data.error, /^Rebought date /);
+  await api('DELETE', `/api/trades/${s.id}`);
 });
 
 await check('an exchange rate in a request is refused', async () => {

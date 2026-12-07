@@ -29,7 +29,10 @@ import {
   CURRENCIES,
   isUsdPegged,
   PLATFORMS,
+  PLATFORM_META,
   SIDES,
+  SIDE_META,
+  sideSwitchError,
   isShort,
   ASSETS,
   ASSET_META,
@@ -70,6 +73,7 @@ import {
 import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
 import { labelOf } from './lib/input.js';
+import { fmtDate, n2, qty } from './format.js';
 import { NETWORKS, NETWORK_META, networkOf, parseAddress, parseTxHash, walletName, walletNameError } from './lib/address.js';
 import {
   anchorsOf,
@@ -252,18 +256,31 @@ function changedSince(base, patch, current) {
 
 function conflictMessage(key, current) {
   const v = current[key];
-  const now =
-    key === 'wallet_id'
-      ? walletNow(v)
-      : v == null || v === ''
-        ? 'blank'
-        : typeof v === 'number'
-          ? v.toLocaleString('en-US', { maximumFractionDigits: 8 })
-          : String(v);
+  const now = key === 'wallet_id' ? walletNow(v) : v == null || v === '' ? 'blank' : conflictValue(key, v, current);
   return (
     `${labelOf(key, current)} was changed elsewhere after this form was opened: it is now ${now}. ` +
     'Your figures are still here; save again to replace it.'
   );
+}
+
+/**
+ * A field's value as its card prints it. Raw, the message read "it is now
+ * 33,500" under a card showing 33,500.00 USDC, and "cbbtc", "etherfi",
+ * "2026-12-06" where the page says cbBTC, Ether.fi and 6 Dec 2026.
+ */
+function conflictValue(key, v, t) {
+  if (key.endsWith('_date')) return fmtDate(v);
+  if (key.endsWith('_gas_usd')) return `$${n2(v)}`;
+  if (key === 'asset') return ASSET_META[v]?.ticker ?? String(v);
+  if (key === 'platform') return PLATFORM_META[v]?.label ?? String(v);
+  if (key === 'side') return SIDE_META[v]?.label ?? String(v);
+  if (key === 'borrow_apr') return `${n2(v)}%`;
+  if (typeof v !== 'number') return String(v);
+  // A quantity of the asset: a swap's, and a short's loan and repayment.
+  if (key === 'buy_eth' || key === 'sell_eth' || (isShort(t) && (key === 'borrow_amount' || key === 'repay_amount'))) {
+    return qty(v, t);
+  }
+  return `${n2(v)} ${t.borrow_currency}`;
 }
 
 // A wallet is named in a conflict, never by its id: "it is now 3" says nothing.
@@ -368,29 +385,47 @@ function normalise(body, { requireBorrow, asset = null, side = null }) {
   const out = {};
   const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
 
-  const numericField = (key, label, opts) => {
-    if (!has(key)) return;
-    out[key] = isBlank(body[key]) ? null : toNumber(body[key], key, label, opts);
-  };
-  const dateField = (key, label) => {
-    if (!has(key)) return;
-    out[key] = isBlank(body[key]) ? null : toDate(body[key], key, label);
-  };
-
   // A short borrows its asset and repays it, so its loan and repayment are
   // quantities, read as a purchase's is (`buy_eth`): not to the cent, where
   // 0.0062 ETH of interest is 0.01. The side this request sets, else the
   // trade's own (`side`, read by the caller).
   const sideNow = has('side') && typeof body.side === 'string' ? body.side.trim().toLowerCase() : side;
   const short = sideNow === 'short';
-  dateField('borrow_date', 'Borrow date');
-  numericField('borrow_amount', 'Borrow amount', { money: !short });
+
+  // One of ASSETS, by id in any case. Never blank: the column is NOT NULL and a
+  // purchase is always of something. Read first, as the fields' labels name it
+  // ("cbBTC purchased").
+  if (has('asset')) {
+    const a = typeof body.asset === 'string' ? body.asset.trim().toLowerCase() : '';
+    if (!ASSETS.includes(a)) throw new BadRequest('Pick an asset.', 'asset');
+    out.asset = a;
+  }
+  // The quantities are named for the asset they count: the one this request
+  // sets, else the trade's own (`asset`, read by the caller), else ETH.
+  const assetKey = out.asset ?? (ASSETS.includes(asset) ? asset : ASSETS[0]);
+
+  // Each field named as the page's form names it (`labelOf`), so a refusal
+  // reads the same from either: with labels of their own, a short's Rebought
+  // fields were refused as "ETH purchased" and "Purchase date", and a long's
+  // Amount spent as "Purchase amount".
+  const label = (key) => labelOf(key, { side: sideNow, asset: assetKey });
+  const numericField = (key, opts) => {
+    if (!has(key)) return;
+    out[key] = isBlank(body[key]) ? null : toNumber(body[key], key, label(key), opts);
+  };
+  const dateField = (key) => {
+    if (!has(key)) return;
+    out[key] = isBlank(body[key]) ? null : toDate(body[key], key, label(key));
+  };
+
+  dateField('borrow_date');
+  numericField('borrow_amount', { money: !short });
   // A promotional or incentivised borrow really can sit at 0%.
-  numericField('borrow_apr', 'Borrow APR', { allowZero: true });
+  numericField('borrow_apr', { allowZero: true });
   // Gas can genuinely be nothing - a sponsored or batched transaction - so 0
   // is a figure. Blank is stored as NULL, not recorded, on the borrow and the
   // repayment; `checkSwapFee` refuses it on a swap being written.
-  numericField('borrow_gas_usd', 'Borrow gas fee', { allowZero: true });
+  numericField('borrow_gas_usd', { allowZero: true });
   if (has('borrow_currency')) {
     const c = typeof body.borrow_currency === 'string' ? body.borrow_currency.toUpperCase() : '';
     if (!CURRENCIES.includes(c)) throw new BadRequest('Pick a supported currency.', 'borrow_currency');
@@ -421,51 +456,38 @@ function normalise(body, { requireBorrow, asset = null, side = null }) {
   // Optional: blank unlinks the trade from its wallet.
   if (has('wallet_id')) out.wallet_id = walletIdIn(body.wallet_id);
 
-  // One of ASSETS, by id in any case. Never blank: the column is NOT NULL and a
-  // purchase is always of something. Absent on a new trade, it starts on ETH
-  // as the picker does (the column's default).
-  if (has('asset')) {
-    const a = typeof body.asset === 'string' ? body.asset.trim().toLowerCase() : '';
-    if (!ASSETS.includes(a)) throw new BadRequest('Pick an asset.', 'asset');
-    out.asset = a;
-  }
-  // The quantities are named for the asset they count: the one this request
-  // sets, else the trade's own (`asset`, read by the caller), else ETH.
-  const ticker = ASSET_META[out.asset ?? (ASSETS.includes(asset) ? asset : ASSETS[0])].ticker;
-
-  dateField('buy_date', 'Purchase date');
-  numericField('buy_amount', 'Purchase amount', { money: true });
-  numericField('buy_eth', `${ticker} purchased`);
-  numericField('buy_gas_usd', SWAP_FEE, { allowZero: true });
+  dateField('buy_date');
+  numericField('buy_amount', { money: true });
+  numericField('buy_eth');
+  numericField('buy_gas_usd', { allowZero: true });
   // Optional: not every loop supplies the ETH (or cbBTC) on Aave, so blank is accepted.
-  numericField('buy_lend_gas_usd', 'Lending gas fee', { allowZero: true });
+  numericField('buy_lend_gas_usd', { allowZero: true });
 
-  dateField('sell_date', 'Sale date');
-  numericField('sell_amount', 'Sale amount', { money: true });
-  numericField('sell_eth', `${ticker} sold`);
-  numericField('sell_gas_usd', SWAP_FEE, { allowZero: true });
-  numericField('sell_unstake_gas_usd', 'Unstaking gas fee', { allowZero: true });
+  dateField('sell_date');
+  numericField('sell_amount', { money: true });
+  numericField('sell_eth');
+  numericField('sell_gas_usd', { allowZero: true });
+  numericField('sell_unstake_gas_usd', { allowZero: true });
 
   // A quantity prints to its asset's places, so one that prints 0.0000 is no
   // quantity on its card: 0.00004 ETH for 0.12 USDC was saved, and read
   // "Bought 0.0000 ETH" at $3,000.00 - the quantity's side of the amounts
   // refused above for printing 0.00.
-  const assetKey = out.asset ?? (ASSETS.includes(asset) ? asset : ASSETS[0]);
   const dp = ASSET_META[assetKey].dp;
-  const qtyKeys = [['buy_eth', 'purchased'], ['sell_eth', 'sold']];
-  if (short) qtyKeys.push(['borrow_amount', 'borrowed']);
-  for (const [key, verb] of qtyKeys) {
+  const qtyKeys = ['buy_eth', 'sell_eth'];
+  if (short) qtyKeys.push('borrow_amount');
+  for (const key of qtyKeys) {
     if (typeof out[key] === 'number' && qtyAsPrinted(out[key], assetKey) === 0) {
-      throw new BadRequest(`${ticker} ${verb} must be at least ${(10 ** -dp).toFixed(dp)}.`, key);
+      throw new BadRequest(`${label(key)} must be at least ${(10 ** -dp).toFixed(dp)}.`, key);
     }
   }
 
-  dateField('repay_date', 'Repayment date');
-  numericField('repay_amount', 'Repaid amount', { money: !short });
+  dateField('repay_date');
+  numericField('repay_amount', { money: !short });
   if (short && typeof out.repay_amount === 'number' && qtyAsPrinted(out.repay_amount, assetKey) === 0) {
-    throw new BadRequest(`${ticker} repaid must be at least ${(10 ** -dp).toFixed(dp)}.`, 'repay_amount');
+    throw new BadRequest(`${label('repay_amount')} must be at least ${(10 ** -dp).toFixed(dp)}.`, 'repay_amount');
   }
-  numericField('repay_gas_usd', 'Repayment gas fee', { allowZero: true });
+  numericField('repay_gas_usd', { allowZero: true });
 
   if (has('notes')) {
     // Text or nothing. Anything else was coerced - {"a":1} stored as
@@ -659,10 +681,9 @@ function checkSideChange(patch, current) {
   // A side recorded for the first time on a trade from before it was asked
   // for, as Long, changes nothing: it was worked out as a long already.
   if (current.side == null && patch.side !== 'short') return;
-  const st = stages(current);
-  if (st.bought || st.sold || st.repaid) {
-    throw new BadRequest('Long or short cannot change once a swap is recorded.', 'side');
-  }
+  // In the form's words, which judges the pick with the same function.
+  const locked = sideSwitchError(current, patch.side);
+  if (locked) throw new BadRequest(locked, 'side');
   if (!('borrow_amount' in patch)) {
     throw new BadRequest('Enter the borrow amount again for the new side.', 'borrow_amount');
   }

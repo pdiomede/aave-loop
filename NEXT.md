@@ -5,10 +5,13 @@ the day's bug hunt was pushed to `main`; brought up to date on 7 Dec.
 
 ## Where it stands (7 Dec)
 
-The VPS runs 3.1.2 (`3274eb9`, the last commit that changed the app) on Node 24, so
-every release below is deployed; the sections after this one are the record of what
-each needed. Nothing is left on the VPS: UptimeRobot watches the seven sites and, with
-its own `uptimerobot` login, the app itself (step 7), all up since 7 Dec.
+The VPS runs 3.1.2 as of `3274eb9` on Node 24. The evening's bug-hunt round (half-cent
+rounding, the server's 409 and field wording, focus, Stats' layout) was folded into
+3.1.2 after that and **is not deployed: pull and restart** (step 1), no migration, no
+new setting, no inline script. Then `git log -1 --oneline` on the VPS shows the bug-hunt
+commit. The sections after this one are the record of what each release needed.
+UptimeRobot watches the seven sites and, with its own `uptimerobot` login, the app
+itself (step 7), all up since 7 Dec.
 
 The social card: Telegram shows `og8.png` since 7 Dec (@WebpageBot); LinkedIn's
 refresh was skipped.

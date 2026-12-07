@@ -40,6 +40,7 @@ import {
   isShort,
   stageOrder,
   qtyAsPrinted,
+  asDecimal,
   unsizedShort,
   STATUS,
 } from '/lib/calc.js';
@@ -81,7 +82,8 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const USD_DP = 2;
 
 function amount(v, dp) {
-  return Math.abs(v).toLocaleString('en-US', {
+  // As `cents` rounds it: 49634.744999999995 is the 49,634.745 it stands for.
+  return asDecimal(Math.abs(v)).toLocaleString('en-US', {
     minimumFractionDigits: dp,
     maximumFractionDigits: dp,
   });
@@ -1438,8 +1440,11 @@ function refreshAlertMarks() {
     const t = state.trades.find((x) => String(x.id) === bell.dataset.alertTrade);
     if (!t) continue;
     const d = derive(t);
+    // The bell's own card: a long's Bought, a short's Sold. Always Bought's,
+    // a short's Sold card was redrawn with its buy-back's rows - "no rate",
+    // "not recorded" - and lost its sale and its Alert line.
     const rows = bell.closest('article.stage')?.querySelector(':scope > dl.stage__rows');
-    if (rows) setKeepingFocus(rows, stageSummary('buy', t, d));
+    if (rows) setKeepingFocus(rows, stageSummary(openingStage(t), t, d));
     const holder = document.createElement('div');
     holder.innerHTML = alertBell(t, d);
     const fresh = holder.firstElementChild;
@@ -2241,6 +2246,13 @@ function applySide(form, trade = {}) {
   if (amount.trim() !== '') {
     const error = validateField('borrow_amount', amount, formContext(form, trade, 'borrow_amount'));
     if (error) showFormError(form, error, 'borrow_amount', { focus: false });
+  }
+  // The side itself, the moment it is picked: once a swap is recorded it
+  // cannot change, and was refused only at Save.
+  const sidePicked = form.elements.side?.value ?? '';
+  if (editor && sidePicked) {
+    const error = validateField('side', sidePicked, formContext(form, trade, 'side'));
+    if (error) showFormError(form, error, 'side', { focus: false });
   }
   // And a short's asset, against the sale and buy-back already recorded, the
   // moment it is picked, as `applyAsset` judges a long's quantity.
@@ -3146,7 +3158,10 @@ function keepingFocus(el) {
   const active = document.activeElement;
   const inside = el.contains(active) && active !== el;
   const index = inside ? [...el.querySelectorAll(FOCUSABLE)].indexOf(active) : -1;
-  const keys = inside ? focusKeys(active) : [];
+  // Only keys that find this control now: `data-numeric` is on every figure
+  // in a form, and focus on a stage's gas fee came back on its amount, the
+  // caret with it, when another trade's save redrew the table.
+  const keys = inside ? focusKeys(active).filter((sel) => el.querySelector(sel) === active) : [];
   let caret = null;
   try {
     if (inside && typeof active.selectionStart === 'number') caret = [active.selectionStart, active.selectionEnd];
@@ -3320,10 +3335,12 @@ function underUsersHands() {
   // Any expanded row, not only one on the page drawn: read from state rather
   // than the table, which a new order may already have moved it out of. A row
   // left open on another page only delays the redraw to the next render.
-  // But not one the History filter hides: no page shows it, and no price or
-  // rate changes a status to bring it back, so it held the Net gain order
-  // and new rates back until something else redrew the table.
-  if (state.trades.some((t) => state.openIds.has(t.id) && inFilter(t))) return true;
+  // But not one the History filter hides, nor one of another year: no page
+  // shows it, and no price or rate brings it back, so it held the Net gain
+  // order and new rates back until something else redrew the table - a 2025
+  // row left open, then the 2026 tab picked, kept a -$8,093 row above the
+  // +$1,107 ones.
+  if (tableTrades().some((t) => state.openIds.has(t.id))) return true;
   if (document.querySelector('[data-stage-form], dialog[open]')) return true;
   return !!document.querySelector('main')?.contains(document.activeElement);
 }
@@ -4005,9 +4022,12 @@ function walletTable(rows, total) {
     const [x, y] = [place(a), place(b)];
     return x[0] - y[0] || x[1] - y[1];
   });
+  // No wallet in the wallets' own box (`walletCell`), a 16px mark 6px from
+  // its name: in a platform's 18px mark 10px away, its name sat 6px right of
+  // every wallet's above it.
   const label = (id, extra) =>
     id === null
-      ? `<span class="row__asset"><span class="platform-mark" aria-hidden="true"><span class="platform-mark__none"></span></span><span class="muted">No wallet</span>${extra}</span>`
+      ? `<span class="row__asset"><span class="wallet-ref"><span class="mark-none mark-none--16" aria-hidden="true"></span><span class="muted">No wallet</span></span>${extra}</span>`
       : `<span class="row__asset">${walletCell(id)}${extra}</span>`;
   return `<table class="table table--flush">
     <thead>
@@ -4091,8 +4111,10 @@ function currencyTable(rows, total) {
         .map(
           (r) => `<tr>
         <td data-label="Currency">${
+          // In a coin's place, as By asset's Nothing bought yet stands in an
+          // asset's: with none, Not sold yet sat 36px left of every coin's name.
           r.currency === null
-            ? '<span class="muted">Not sold yet</span>'
+            ? '<span class="row__asset"><span class="mark-none mark-none--26" aria-hidden="true"></span><span class="muted">Not sold yet</span></span>'
             : `<span class="row__asset">${coin(r.currency)}<span>${esc(r.currency)}</span>${r.missingFx ? ` ${RATE_MISSING}` : ''}</span>`
         }</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
@@ -4427,7 +4449,9 @@ function yearTabs(years, selected, attr = 'stats-year', variant = '') {
  */
 function perfGrid(r) {
   const valuedAny = r.valuedCount > 0;
-  return `<div class="perf-grid">
+  // In a box of its own, which the grid's columns are measured against
+  // (styles.css): a grid cannot ask its own width.
+  return `<div class="perf-box"><div class="perf-grid">
     ${
       // Not gated on a closed trade, unlike every other tile here. This one
       // counts open trades too - the tooltip says so, and the Borrowed
@@ -4488,7 +4512,7 @@ function perfGrid(r) {
       TIPS.worstPct,
       'pct',
     )}
-  </div>`;
+  </div></div>`;
 }
 
 // What the Performance card says beside its title.
@@ -6808,7 +6832,13 @@ async function submitStage(form) {
     showTrade(id);
     state.page = pageOfTrade(id);
     closeAlertsOnSale(id, { assetChanged });
+    // Another trade's editor, open while this save was on its way, keeps its
+    // figures across the redraw (`render` keeps the draft) and keeps focus
+    // too: the field being typed into was drawn anew and the caret fell to
+    // the page, the next keystroke lost.
+    const back = mine ? () => {} : keepingFocus(document.getElementById('table-mount'));
     render();
+    back();
     if (mine) {
       state.draft = null;
       focusStageButton(id, stage);
@@ -6906,7 +6936,13 @@ async function submitBorrow(form) {
   // its page is: it used to be let go here, the figures with it.
   document.getElementById('new-trade-card').hidden = true;
   syncNewTradeButton();
+  // A field of another trade's editor being typed into while this was saved
+  // keeps focus, as a stage save leaves it (`submitStage`): it fell to the
+  // page, and `focusStageButton` below took that for nowhere and moved it to
+  // the new trade.
+  const back = keepingFocus(document.getElementById('table-mount'));
   render();
+  back();
   // Focus to the next thing to do, rather than the body: the card it was in
   // has gone, and the next Tab went to the top of the table. A browser may
   // still report the hidden Create trade button as focused, which

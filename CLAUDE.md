@@ -795,7 +795,10 @@ card of its own; a closing statement has no nothing-bought row.
   nearly half of random ledgers. The open-position estimate is built the same way,
   term by term as the alert prints them (worth, cost with the currency move, interest,
   fees; `unrealisedUsd`/`markedUsd` and the sold path), so an alert's lines add up to
-  its Gain. New figures follow the same rule.
+  its Gain. New figures follow the same rule. Every formatter of a figure passes it
+  through `asDecimal` first (`cents`, `qtyAsPrinted`, the page's `amount`, `money` in
+  `lib/csv.js`, `fixed` in `format.js`): a product on a half cent is held just under
+  it - 43,539.25 x 1.14 is 49,634.744999... - and printed a cent low.
 - **A figure and its label must describe the same thing.** A number that is
   arithmetically correct under a label describing something else is a bug here.
 - **Exchange rates are resolved server-side and never accepted from a request.** A
