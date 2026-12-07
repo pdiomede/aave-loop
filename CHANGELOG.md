@@ -3,13 +3,6 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 
-## [Unreleased]
-
-### Fixed
-
-- **The chain check counted rounding as a mismatch:** 5.09 typed for 5.0879 SOL, or 32,293 for 32,293.23, made most of the first real report's 22. A difference worth under $1 is now shown muted with its Use ("$0.34 apart") and not counted.
-- **Get onchain data's report looked cut off:** each list scrolled in a 220px box of its own, easy to miss. The report now scrolls as one between its title and Close, in a wider window.
-
 ## [3.1.2] - 2026-12-07
 
 ### Added
@@ -18,6 +11,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ### Fixed
 
+- **The chain check counted rounding as a mismatch:** 5.09 typed for 5.0879 SOL, or 32,293 for 32,293.23, made most of the first real report's 22. A difference worth under $1 is now shown muted with its Use ("$0.34 apart") and not counted.
+- **Get onchain data's report looked cut off:** each list scrolled in a 220px box of its own, easy to miss. The report now scrolls as one between its title and Close, in a wider window.
 - **Switching a loan between Long and Short kept its figure in the other unit:** 25,000 USDC left in the field saved as 25,000 ETH, and a 5 ETH short switched to Long as a 5 DAI loan. The field now holds what was typed for that side, or nothing.
 - **A short picked on a saved long's Borrowed editor lost its picks:** after any redraw PSOL picked read "SOL borrowed"; Short, Long, Short again dropped the asset; a coin picked before Short came back as the saved one. Each pick is kept now.
 - **Creating a short said "Add the purchase next"** and left focus on the page; it points to the sale and focuses the Sold card's Add.
