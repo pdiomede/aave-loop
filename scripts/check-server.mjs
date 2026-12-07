@@ -1728,7 +1728,7 @@ await check('a swap paid in several transfers is found, and not swapped for the 
   // And the audit reads it as the search does: "it moves 18,000.00 EURC" was WRONG.
   const { auditStage } = await import('../etherscan.js');
   const tx = { ok: true, at: Date.parse(`${day}T09:05:00Z`), transfers: mock.es.rows.filter((x) => x.hash === hashOf(62)) };
-  assert.deepEqual(auditStage(t, 'buy', scanWallet, tx), { verdict: 'ok', notes: [] });
+  assert.deepEqual(auditStage(t, 'buy', scanWallet, tx), { verdict: 'ok', notes: [], issues: [] });
   await api('DELETE', `/api/trades/${t.id}`);
 });
 
@@ -2322,6 +2322,91 @@ await check('the audit keeps a shared hash on the trade it fits, and cannot chec
   assert.deepEqual(Object.keys(kept2[f.id]).sort(), ['borrow', 'buy']);
   mock.es.receipts = {};
   for (const t of [d, e, f]) await api('DELETE', `/api/trades/${t.id}`);
+});
+
+await check('a stage is checked against its transaction: a match, a typo with the chain\'s figure, a hash it does not know', async () => {
+  const [day, next] = ['2026-05-20', '2026-05-21'];
+  const T = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const pad = (a) => `0x${'0'.repeat(24)}${a.slice(2).toLowerCase()}`;
+  const leg = (contract, from, to, amount, dec = 6) => ({
+    address: contract, topics: [T, pad(from), pad(to)], data: `0x${BigInt(Math.round(amount * 10 ** dec)).toString(16)}`,
+  });
+  const receipt = (iso, logs, status = '0x1') => ({ status, blockNumber: `0x${Math.floor(Date.parse(iso) / 12000).toString(16)}`, logs });
+  mock.es.receipts = {
+    // The loan as typed, to the cent of a transfer with more places.
+    [hashOf(501)]: receipt(`${day}T21:51:35Z`, [leg(EURC_C, POOL, SCAN, 30000.004107)]),
+    // The purchase: 30,012.40 spent and 12.659052 WETH in, typed as 30,021.40
+    // and 12.6491 - within the search's 0.05% and 0.5%, so it was found.
+    [hashOf(502)]: receipt(`${day}T21:52:59Z`, [leg(EURC_C, SCAN, ROUTER, 30012.4), leg(WETH_C, ROUTER, SCAN, 12.659052369569256, 18)]),
+    // The repayment, a transfer of 30,001.095: typed 30,001.09, a wallet's
+    // truncation, it matches.
+    [hashOf(504)]: receipt(`${next}T13:10:59Z`, [leg(EURC_C, SCAN, POOL, 30001.095)]),
+  };
+  const t = (await api('POST', '/api/trades', loop(scanWallet.id, day, next, { buy_amount: '30021.4' }))).data;
+  const db = new Database(path.join(tmp, 'api.db'));
+  const put = db.prepare("INSERT INTO stage_tx (trade_id, stage, hash, source, found_at) VALUES (?, ?, ?, 'search', ?)");
+  for (const [stage, n] of [['borrow', 501], ['buy', 502], ['sell', 503], ['repay', 504]]) put.run(t.id, stage, hashOf(n), new Date().toISOString());
+  db.close();
+  const ask = (stage) => api('GET', `/api/trades/${t.id}/tx/${stage}/check`);
+  const fig = (r, field) => r.data.figures.find((f) => f.field === field);
+
+  const loan = await ask('borrow');
+  assert.equal(loan.status, 200, JSON.stringify(loan.data));
+  assert.equal(loan.data.checked, true);
+  assert.equal(loan.data.verdict, 'ok');
+  assert.deepEqual(loan.data.issues, []);
+  assert.deepEqual(fig(loan, 'borrow_amount'), { field: 'borrow_amount', chain: 30000, typed: 30000, unit: 'EURC', dp: 2, differs: false });
+  assert.equal(loan.data.at, new Date(Math.floor(Date.parse(`${day}T21:51:35Z`) / 12000) * 12000).toISOString());
+
+  const calls = mock.es.calls;
+  const purchase = await ask('buy');
+  assert.deepEqual(purchase.data.figures.map((f) => [f.field, f.chain, f.typed, f.differs]), [
+    ['buy_amount', 30012.4, 30021.4, true],
+    ['buy_eth', 12.6591, 12.6491, true],
+  ]);
+  // Read once: asked again, the chain is not.
+  const read = mock.es.calls;
+  assert.equal(read - calls, 2, 'a receipt and its block');
+  await ask('buy');
+  assert.equal(mock.es.calls, read, 'a transaction already read is not asked for again');
+
+  assert.equal(fig(await ask('repay'), 'repay_amount').differs, false);
+
+  // Etherscan knows no such sale: said, never a match.
+  const sale = await ask('sell');
+  assert.deepEqual([sale.data.checked, sale.data.verdict, sale.data.issues], [true, 'wrong', [{ level: 'wrong', note: 'no such transaction on Ethereum' }]]);
+
+  // Use: the chain's amount saved keeps the hash it came from, and the check
+  // answers against the trade as it is now. The loan was settled against the
+  // purchase's figures, so its searched hash goes, as any edit to them takes it.
+  const used = await api('PATCH', `/api/trades/${t.id}`, { buy_amount: '30012.4', base: { buy_amount: 30021.4 } });
+  assert.equal(used.status, 200, JSON.stringify(used.data));
+  let held = (await api('GET', '/api/stage-txs')).data[t.id];
+  assert.equal(held.buy?.hash, hashOf(502), 'the purchase keeps its hash');
+  assert.equal(held.borrow, undefined, 'the loan found by way of it goes');
+  assert.equal(fig(await ask('buy'), 'buy_amount').differs, false);
+  // A figure that is not the chain's still takes it.
+  assert.equal((await api('PATCH', `/api/trades/${t.id}`, { buy_eth: '12.7' })).status, 200);
+  held = (await api('GET', '/api/stage-txs')).data[t.id];
+  assert.equal(held.buy, undefined, 'a figure other than the chain\'s drops the hash');
+
+  // Etherscan not answering: not checked, with its kind, and asked again next time.
+  await api('PUT', `/api/trades/${t.id}/tx/borrow`, { hash: hashOf(505) });
+  mock.es.error = 'Something went wrong upstream';
+  const down = await ask('borrow');
+  mock.es.error = null;
+  assert.deepEqual([down.data.checked, down.data.kind, down.data.figures], [false, 'busy', undefined]);
+  assert.match(down.data.reason, /Etherscan answered: Something went wrong upstream/);
+  assert.ok(!JSON.stringify(down.data).includes(ES_KEY));
+  mock.es.receipts[hashOf(505)] = receipt(`${day}T21:51:35Z`, [leg(EURC_C, POOL, SCAN, 3000)]);
+  const after = await ask('borrow');
+  assert.deepEqual([after.data.checked, fig(after, 'borrow_amount').chain, fig(after, 'borrow_amount').differs], [true, 3000, true]);
+  // An amount more than 1% off is still a figure to put right, not only a note.
+  assert.deepEqual(after.data.issues, []);
+  // A stage with no hash has nothing to check.
+  assert.equal((await ask('buy')).status, 404);
+  mock.es.receipts = {};
+  await api('DELETE', `/api/trades/${t.id}`);
 });
 
 // Base58, for Solana signatures and mints in the checks below.

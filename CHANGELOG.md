@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+### Added
+
+- **Onchain Data checks each stage against its transaction:** a stage card with a hash says "Matches the chain", or shows each figure the chain has otherwise ("Amount spent: chain 30,012.40 EURC, you typed 30,021.40") with a **Use** button that saves the chain's, keeping the hash. A day that differs is shown, not offered; a hash that cannot be the stage (a swap within the coin, a failed transaction) is said. Get onchain data checks every stored hash too and lists those that differ, and each wallet and trade counts them. Nothing is changed unasked; each transaction is read once.
+
 ### Fixed
 
 - **Switching a loan between Long and Short kept its figure in the other unit:** 25,000 USDC left in the field saved as 25,000 ETH, and a 5 ETH short switched to Long as a 5 DAI loan. The field now holds what was typed for that side, or nothing.

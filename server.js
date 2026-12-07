@@ -70,8 +70,20 @@ import {
 import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
 import { labelOf } from './lib/input.js';
-import { NETWORKS, NETWORK_META, parseAddress, parseTxHash, walletName, walletNameError } from './lib/address.js';
-import { anchorsOf, TX_STAGES, findStageTx, stageRecorded, swapsOf, txBasis } from './etherscan.js';
+import { NETWORKS, NETWORK_META, networkOf, parseAddress, parseTxHash, walletName, walletNameError } from './lib/address.js';
+import {
+  anchorsOf,
+  TX_STAGES,
+  FIGURE_KEYS,
+  auditStage,
+  findStageTx,
+  matchesChain,
+  readTx,
+  stageFigures,
+  stageRecorded,
+  swapsOf,
+  txBasis,
+} from './etherscan.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -900,6 +912,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
               txBasis(st, current).some((k) => k in patch && basisValue(k, patch) !== basisValue(k, current)),
             );
             for (const st of moved) {
+              if (keepsChainHash(current, { ...current, ...write }, st, patch)) continue;
               prepare("DELETE FROM stage_tx WHERE trade_id = ? AND stage = ? AND source = 'search'").run(current.id, st);
             }
             // Moved to a wallet on another chain, or to none: a pasted hash is
@@ -1602,6 +1615,24 @@ function walletSwaps(trade) {
 const heldBesides = (hash, tradeId, stage) =>
   prepare('SELECT trade_id, stage FROM stage_tx WHERE hash = ? AND NOT (trade_id = ? AND stage = ?)').get(hash, tradeId, stage);
 
+/**
+ * Whether an edit keeps a stage's searched hash after all: it wrote only that
+ * stage's own figures (`FIGURE_KEYS`), and wrote them as the transaction moved
+ * them, by the read a check already made (`matchesChain`). Onchain Data's Use
+ * button saves the chain's figure, and dropping the hash that figure came from
+ * sent the stage back to its magnifier. Any other change - a date, the wallet,
+ * the coin, the figures of the stage it was settled against - drops it, as
+ * before: those are what it was found by.
+ */
+function keepsChainHash(before, after, stage, patch) {
+  const changed = txBasis(stage, before).filter((k) => k in patch && basisValue(k, patch) !== basisValue(k, before));
+  if (!changed.length || !changed.every((k) => FIGURE_KEYS[stage].includes(k))) return false;
+  const row = selectStageTx.get(before.id, stage);
+  if (!row || row.source !== 'search' || after.wallet_id == null) return false;
+  const wallet = selectWallet.get(after.wallet_id);
+  return Boolean(wallet) && matchesChain(after, stage, wallet, row.hash, changed);
+}
+
 async function searchAndStore(trade, stage, wallet) {
   // Twice at most: a hash another trade took while this one searched is
   // searched past, as it would have been had it been taken first; and a
@@ -1677,6 +1708,65 @@ app.post('/api/trades/:id/tx/:stage/find', async (req, res, next) => {
       txSearches.set(key, run);
     }
     res.json(await run);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Check a stage against its stored transaction: what the chain says it moved
+ * (`stageFigures`) and anything else the audit's rules find (`auditStage`),
+ * worked out afresh against the trade as it is now, so an edit re-checks at
+ * once, from a transaction read once for the process (`readTx`). Answered 200
+ * whatever the outcome, as a search is: `{ checked: true, hash, verdict, at,
+ * figures, issues }`, or `{ checked: false, hash, reason, kind }` when the
+ * transaction could not be read - never as matching. `issues` are the
+ * audit's notes about anything but the figures and the date, which the page
+ * draws itself (the date on its reader's calendar).
+ */
+app.get('/api/trades/:id/tx/:stage/check', async (req, res, next) => {
+  try {
+    const target = txTarget(req, res);
+    if (!target) return;
+    const { trade, stage } = target;
+    const stored = selectStageTx.get(trade.id, stage);
+    if (!stored) return res.status(404).json({ error: 'No transaction is stored for that stage.' });
+    // A hash is deleted with its trade's wallet, so this is the other copy
+    // having just done so.
+    const wallet = trade.wallet_id == null ? null : selectWallet.get(trade.wallet_id);
+    if (!wallet) throw new BadRequest('Link a wallet on the Borrowed card first.', 'wallet_id');
+    const network = networkOf(wallet);
+    const label = NETWORK_META[network].label;
+    const { hash } = stored;
+    const tx = await readTx(network, hash, wallet.address);
+    if (tx?.reason) return res.json({ checked: false, hash, reason: tx.reason, ...(tx.kind ? { kind: tx.kind } : {}) });
+    if (tx?.missing) {
+      return res.json({
+        checked: false,
+        hash,
+        reason: `The ${label} node knows no such transaction: it may keep no history that far back. Look it up on the explorer.`,
+      });
+    }
+    // The read can take seconds: judged against the trade as it is after it.
+    const now = selectOne.get(trade.id);
+    if (!now) return res.status(404).json({ error: 'No such trade or stage.' });
+    if (now.wallet_id !== wallet.id) {
+      return res.json({ checked: false, hash, reason: "The trade's wallet was changed while this was checked. Check again." });
+    }
+    if (tx === null) {
+      return res.json({
+        checked: true, hash, verdict: 'wrong', at: null, figures: [], issues: [{ level: 'wrong', note: `no such transaction on ${label}` }],
+      });
+    }
+    const audit = auditStage(now, stage, wallet, tx, walletSwaps(now));
+    res.json({
+      checked: true,
+      hash,
+      verdict: audit.verdict,
+      at: new Date(tx.at).toISOString(),
+      figures: audit.verdict === 'unchecked' || !stageRecorded(now, stage) ? [] : stageFigures(now, stage, wallet, tx),
+      issues: audit.issues.filter((i) => i.kind === 'other').map(({ level, note }) => ({ level, note })),
+    });
   } catch (err) {
     next(err);
   }

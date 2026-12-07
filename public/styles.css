@@ -1897,6 +1897,51 @@ html {
   font-size: 12px;
 }
 
+/* The stage checked against its transaction: a line each for a match, a
+   figure the chain has otherwise (with its Use button), or a doubt. */
+.tx-check {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tx-check--ok {
+  color: var(--positive-on-soft);
+}
+
+.tx-check--differs {
+  color: var(--warn);
+}
+
+.tx-check--muted {
+  color: var(--text-muted);
+}
+
+.tx-check__use {
+  margin-left: 6px;
+  padding: 1px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tx-check__use[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* A trade's stages that differ from the chain, under its dates in Onchain
+   Data, and the count beside each wallet's trades. */
+.row__differs,
+.wallet-group__differs {
+  color: var(--warn);
+}
+
+.row__differs[hidden] {
+  display: none;
+}
+
 .link-btn {
   padding: 0;
   border: 0;

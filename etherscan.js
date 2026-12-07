@@ -27,7 +27,7 @@
  */
 import { setting } from './env.js';
 import { etherscanKey, solanaNode } from './config.js';
-import { assetOf, parseDate, isShort, ASSET_META } from './lib/calc.js';
+import { assetOf, parseDate, isShort, ASSET_META, cents, qtyAsPrinted } from './lib/calc.js';
 import { NETWORK_META, networkOf, isSolana } from './lib/address.js';
 import { NodeError, nodeFor, nodeReceipt, nodeTransfersBetween } from './chainnode.js';
 import { SolanaError, NATIVE_SOL, solanaRows, solanaTx, hideSolana } from './solana.js';
@@ -770,22 +770,27 @@ export async function txTransfers(network, hash, address = null) {
   // Solana's rows are the wallet's own changes (solana.js), so its address is
   // needed to read them.
   if (isSolana(network)) {
-    if (!solanaNode().url) return { reason: solanaNode().reason };
+    if (!solanaNode().url) return { reason: solanaNode().reason, kind: 'setup' };
     try {
       const tx = await solanaTx(hash, address);
       return tx ? { ok: tx.ok, at: tx.at, transfers: tx.rows } : { missing: true };
     } catch (err) {
-      return { reason: err instanceof SolanaError ? hideSolana(err.message) : 'It could not be fetched.' };
+      return err instanceof SolanaError
+        ? { reason: hideSolana(err.message), kind: err.kind ?? 'busy' }
+        : { reason: 'It could not be fetched.', kind: 'busy' };
     }
   }
   let receipt;
+  // Each `reason` carries the kind a search's failure does (`setup`, `busy`,
+  // `unsupported`), for the page's check to act on as Get onchain data acts
+  // on a search's; the audit script prints the reason alone.
+  const { key, reason: noKey } = nodeFor(network) ? { key: null, reason: null } : etherscanKey();
   try {
     if (nodeFor(network)) {
       receipt = await nodeReceipt(network, hash);
       if (!receipt) return { missing: true };
     } else {
-      const { key, reason } = etherscanKey();
-      if (!key) return { reason };
+      if (!key) return { reason: noKey, kind: 'setup' };
       const r = await call({ chainid: chain.chainId, module: 'proxy', action: 'eth_getTransactionReceipt', txhash: hash }, key);
       if (!r) return null;
       const block = await call(
@@ -795,8 +800,12 @@ export async function txTransfers(network, hash, address = null) {
       receipt = { ok: r.status === '0x1', at: Number(BigInt(block.timestamp)) * 1000, logs: r.logs ?? [] };
     }
   } catch (err) {
-    if (err?.kind === 'unsupported') return { reason: unsupportedReason(network, err instanceof NodeError ? `${err.message}.` : null) };
-    return { reason: err instanceof EtherscanError || err instanceof NodeError ? err.message : 'It could not be fetched.' };
+    if (err?.kind === 'unsupported') {
+      return { reason: unsupportedReason(network, err instanceof NodeError ? `${redact(err.message, key)}.` : null), kind: 'unsupported' };
+    }
+    return err instanceof EtherscanError || err instanceof NodeError
+      ? { reason: redact(err.message, key), kind: err.kind ?? 'busy' }
+      : { reason: 'It could not be fetched.', kind: 'busy' };
   }
   if (!receipt) return null;
   const transfers = receipt.logs
@@ -836,20 +845,32 @@ export function auditStage(t, stage, wallet, tx, swaps = []) {
   const fold = foldFor(network);
   const w = fold(wallet.address);
   const notes = [];
+  // Each note with its level and what it is about: `amount`, `qty` and `date`
+  // are the figures the page's check draws itself, from `stageFigures` and the
+  // transaction's time, with a way to take the chain's; `other` is said as is.
+  const issues = [];
   let verdict = 'ok';
-  const flag = (level, note) => {
+  const flag = (level, note, kind = 'other') => {
     notes.push(note);
+    issues.push({ level, kind, note });
     if (level === 'wrong' || verdict === 'ok') verdict = level;
   };
+  const done = () => ({ verdict, notes, issues });
   // A stage blanked since: the hash stands for nothing the trade records.
-  if (!stageRecorded(t, stage)) return { verdict: 'wrong', notes: [`the ${r.noun} is no longer recorded on the trade`] };
+  if (!stageRecorded(t, stage)) {
+    flag('wrong', `the ${r.noun} is no longer recorded on the trade`);
+    return done();
+  }
   // The coin, or a short's asset for its loan and repayment (`legOf`).
   const leg = legOf(t, stage, network);
   const tokens = leg.tokens;
   const unit = leg.label;
   // No contract known for it there: nothing to judge it by, which is not the
   // same as wrong - a pasted EURC hash on Arbitrum read "moves no EURC".
-  if (!tokens.length) return { verdict: 'unchecked', notes: [`${unit} has no known contract on ${chain}, so it cannot be checked`] };
+  if (!tokens.length) {
+    const note = `${unit} has no known contract on ${chain}, so it cannot be checked`;
+    return { verdict: 'unchecked', notes: [note], issues: [{ level: 'unchecked', kind: 'other', note }] };
+  }
   if (!tx.ok) flag('wrong', 'the transaction failed on chain');
   const want = Number(t[r.amount]);
   const moving = tx.transfers.filter(
@@ -869,9 +890,9 @@ export function auditStage(t, stage, wallet, tx, swaps = []) {
   } else {
     const off = Math.abs(best.amount - want);
     if (off > Math.max(leg.floor, want * TOLERANCE)) {
-      flag('wrong', `it moves ${leg.shown(best.amount)} ${unit}; the ${r.noun} is ${leg.shown(want)}`);
+      flag('wrong', `it moves ${leg.shown(best.amount)} ${unit}; the ${r.noun} is ${leg.shown(want)}`, 'amount');
     } else if (off > Math.max(leg.floor, want * NEAR)) {
-      flag('check', `it moves ${leg.shown(best.amount)} ${unit}; the ${r.noun} is ${leg.shown(want)}`);
+      flag('check', `it moves ${leg.shown(best.amount)} ${unit}; the ${r.noun} is ${leg.shown(want)}`, 'amount');
     }
   }
   const assetTokens = ASSET_TOKEN[network]?.[assetOf(t)] ?? [];
@@ -901,10 +922,114 @@ export function auditStage(t, stage, wallet, tx, swaps = []) {
     // the ETH left the wallet in an earlier transaction), moves no asset token
     // from the wallet here, so its side of the swap cannot be read.
     if (!leg) flag('check', `no asset token moves ${r.qtyDir === 'in' ? 'into' : 'out of'} the wallet in it: native ETH, or an intent order (CoW Swap) settled for it?`);
-    else if (Math.abs(leg - wantQty) / wantQty > 0.005) flag('check', `it moves ${leg} of the asset; the ${r.noun} says ${wantQty}`);
+    else if (Math.abs(leg - wantQty) / wantQty > 0.005) flag('check', `it moves ${leg} of the asset; the ${r.noun} says ${wantQty}`, 'qty');
   }
   if (!withinStageDays(t, stage, tx.at)) {
-    flag('wrong', `it is dated ${fmtDate(new Date(tx.at).toISOString().slice(0, 10))}; the ${r.noun} says ${fmtDate(t[r.date])}`);
+    flag('wrong', `it is dated ${fmtDate(new Date(tx.at).toISOString().slice(0, 10))}; the ${r.noun} says ${fmtDate(t[r.date])}`, 'date');
   }
-  return { verdict, notes };
+  return done();
 }
+
+/* ------------------------------------------------- a stage against its chain */
+
+/**
+ * A stage's figures, beside what its transaction moved: for the amount (the
+ * coin, or a short's loan and repayment in its asset) and a swap's asset
+ * quantity, `{ field, chain, typed, unit, dp, differs }`, in the card's order.
+ * `chain` is the figure as it would be stored - the coin to the cent, a
+ * quantity to its asset's places - or null when the transaction does not show
+ * it (native ETH moves no token; nothing moved the stage's way). The two
+ * agree within one of the last place printed: a transfer of 30,001.094107 is
+ * the 30,001.09 typed, and one of 30,001.095 is 30,001.09 truncated as a
+ * wallet shows it or 30,001.10 rounded. Not the search's 0.05%: 30,021.40
+ * typed for 30,012.40 is within it, and that typo is what this is for. Pure.
+ */
+export function stageFigures(t, stage, wallet, tx) {
+  const r = RULE[stage];
+  const network = networkOf(wallet);
+  const fold = foldFor(network);
+  const w = fold(wallet.address);
+  const leg = legOf(t, stage, network);
+  const { ticker, dp: assetDp } = ASSET_META[assetOf(t)];
+  const moving = (tokens, dir) =>
+    tx.transfers.filter((x) => tokens.includes(fold(x.contractAddress)) && (dir === 'in' ? fold(x.to) === w : fold(x.from) === w));
+  // In the last place printed: cents for the coin, the asset's places for a quantity.
+  const units = (v, dp) => (dp === 2 ? cents(v) : Math.round(qtyAsPrinted(v, assetOf(t)) * 10 ** dp));
+  const figure = (field, moved, dp, unit) => {
+    const typed = Number(t[field]);
+    const chain = moved === null || !(moved > 0) ? null : dp === 2 ? cents(moved) / 100 : qtyAsPrinted(moved, assetOf(t));
+    return { field, chain, typed, unit, dp, differs: chain !== null && Math.abs(units(chain, dp) - units(typed, dp)) > 1 };
+  };
+  const amountDp = leg.asset ? assetDp : 2;
+  const amount = figure(r.amount, coinMoved(moving(leg.tokens, r.dir), Number(t[r.amount])), amountDp, leg.label);
+  if (!r.qty || !(Number(t[r.qty]) > 0)) return [amount];
+  const qtyLegs = moving(ASSET_TOKEN[network]?.[assetOf(t)] ?? [], r.qtyDir);
+  const qty = figure(r.qty, qtyLegs.length ? qtyLegs.reduce((s, x) => s + amountOf(x), 0) : null, assetDp, ticker);
+  // As the cards print them: Spent then Bought, Sold then Received.
+  return stage === 'sell' ? [qty, amount] : [amount, qty];
+}
+
+// A transaction read for a check, kept for the life of the process: a mined
+// one never changes, so each costs its calls (Etherscan's receipt and block,
+// or one from a node) once, and a check after an edit, or Get onchain data run
+// again, asks nothing. Only a transaction read is kept: "no such transaction"
+// may be one not mined yet, and a failure is asked again. Oldest out first.
+const TX_CACHE = new Map();
+const TX_CACHE_MAX = 5000;
+const txReads = new Map();
+const txKey = (network, hash, address) => `${network}:${foldFor(network)(hash)}:${foldFor(network)(address ?? '')}`;
+
+/** A transaction already read by `readTx`, or null: nothing is asked. */
+export function cachedTx(network, hash, address) {
+  return TX_CACHE.get(txKey(network, hash, address)) ?? null;
+}
+
+/**
+ * `txTransfers`, read once per transaction (and wallet, on Solana, whose rows
+ * are the wallet's own changes), and one read at a time per transaction: two
+ * cards checking it together wait for the same answer.
+ */
+export function readTx(network, hash, address) {
+  const key = txKey(network, hash, address);
+  if (TX_CACHE.has(key)) return Promise.resolve(TX_CACHE.get(key));
+  let run = txReads.get(key);
+  if (!run) {
+    run = txTransfers(network, hash, address)
+      .then((tx) => {
+        if (tx?.transfers) {
+          if (TX_CACHE.size >= TX_CACHE_MAX) TX_CACHE.delete(TX_CACHE.keys().next().value);
+          TX_CACHE.set(key, tx);
+        }
+        return tx;
+      })
+      .finally(() => txReads.delete(key));
+    txReads.set(key, run);
+  }
+  return run;
+}
+
+/**
+ * Whether `fields` of a stage, as `t` holds them, are what its transaction
+ * moved, by a read already made (`cachedTx`): what lets an edit that brings a
+ * figure to the chain's keep the searched hash it came from. Only the fields
+ * the edit wrote: a native ETH sale's quantity cannot be read, and its amount
+ * put right is still the chain's. Unread, it is not known, and the edit drops
+ * the hash as any other does.
+ */
+export function matchesChain(t, stage, wallet, hash, fields) {
+  const tx = cachedTx(networkOf(wallet), hash, wallet.address);
+  if (!tx || !tx.ok || !withinStageDays(t, stage, tx.at)) return false;
+  const figures = stageFigures(t, stage, wallet, tx);
+  return fields.every((k) => {
+    const f = figures.find((x) => x.field === k);
+    return f && f.chain !== null && !f.differs;
+  });
+}
+
+/** The fields of a stage that `stageFigures` reads, which an edit may bring to the chain's. */
+export const FIGURE_KEYS = {
+  borrow: ['borrow_amount'],
+  buy: ['buy_amount', 'buy_eth'],
+  sell: ['sell_amount', 'sell_eth'],
+  repay: ['repay_amount'],
+};

@@ -564,6 +564,23 @@ ledger read-only; `--apply` forgets the WRONG *searched* hashes in a conditional
 and reports pasted ones only. A PATCH that undoes a stage deletes its hash, pasted too. It exists because hashes stored before
 a matching rule was tightened are never looked at again. `scripts/check-server.mjs` mocks Etherscan on loopback.
 
+Onchain Data checks a stored hash against its stage as the audit does, on the page:
+`GET /api/trades/:id/tx/:stage/check` reads the transaction once for the process
+(`readTx`, cached by chain, hash and wallet; nothing is cached that was not read) and
+answers `auditStage`'s notes other than the figures (`issues`), and `stageFigures`: the
+amount (the coin, or a short loan's asset) and a swap's quantity as the chain moved them,
+to the cent or the asset's places, `differs` past one of the last place - not the search's
+0.05%, inside which a typo of 30,021.40 for 30,012.40 sits. The page draws the day itself,
+on its reader's calendar, shown and never offered, and checks a card with a hash as it is
+drawn (`queueCheck`, `txCheckOf` keyed by hash and `txBasisOf`), so an edit re-checks from
+the cache. **Use** is a PATCH with `base`, as a stage editor's save; the edit would drop
+the searched hash its figure came from, so `keepsChainHash` keeps it when the edit wrote
+only that stage's own figures (`FIGURE_KEYS`) and wrote them as the cached read has them
+(`matchesChain`); the loan or repayment found by way of it goes as before, and the page
+searches it again. Get onchain data checks every stored hash (`scanCheck`), and the
+counts beside each wallet and trade (`refreshCheckCounts`) are redrawn in place, never
+the whole view.
+
 ### The Trades tab's years
 
 The Trades tab has its own year tabs (`state.tradesYear`, the current year on

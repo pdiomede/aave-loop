@@ -46,6 +46,21 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 `/home/paolo/backup/aaveloop` holds one `myaave-...db` from 03:00 every night, 11 to
 24 Nov, fourteen in all as `--keep 14` asks.
 
+## Unreleased: Onchain Data checks each stage against its transaction
+
+Not released yet. No migration, no new setting, no inline script: pull and restart.
+Each transaction is read once per run of the service (two Etherscan calls for an EVM
+hash, one Helius call for a Solana one), so the first Get onchain data after a restart
+takes about a minute for 50 hashes; after that a check asks nothing. Check after the
+deploy, in Wallets > Onchain Data:
+
+- Open a trade: each stage with a hash reads "Matches the chain", or names the figure
+  the chain has otherwise, with a Use button.
+- Get onchain data reports "N checked against the chain" and lists any that differ.
+- Expect notes, not mismatches, on the audit's CHECKs of 7 Dec: #10 and #16 Sold (native
+  ETH or CoW Swap), #29, #30, #45 and #47 Borrowed (collateral moved in the loan's
+  transaction), #46 Bought.
+
 ## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit
 
 Fixes only: no migration, no new setting, no inline script. With the deploy:
@@ -470,35 +485,11 @@ The bare IP answers `000` by design: no site serves HTTPS for it.
 
 ## To build next
 
-- **Onchain Data checks each stage against its transaction** (planned 26 Nov, a
-  minor: 2.3.0). Onchain Data finds a stage's hash but keeps only the hash; this
-  reads the transaction's figures and says where the trade disagrees with them, so a
-  typo in an amount or quantity is caught.
-  - **Server:** `GET /api/trades/:id/tx/:stage/check` runs what the hash audit
-    already does, `txTransfers` then `auditStage` (etherscan.js), and answers the
-    verdict with the chain's figures: the coin moved, the asset quantity, the time.
-    `auditStage` is extended to return those figures, not only its notes.
-  - **No database change.** A confirmed transaction never changes, so each is cached
-    in memory once read; the verdict is worked out afresh against the trade every
-    time, so an edit re-checks at once and nothing stored goes stale.
-  - **Page:** each Onchain Data stage card with a hash shows "Matches the chain"
-    (within a cent or 0.05%, the search's own rule), or in amber "Chain: 30,012.40
-    EURC, you typed 30,021.40" with a **Use 30,012.40** button. That saves as the
-    stage editor does (`base`, the 409 conflict flow); nothing is changed unasked.
-    A date that differs is shown, not offered: the typed date is local, the
-    chain's UTC.
-  - **Get onchain data** also checks the hashes already stored; its report adds "N
-    don't match the chain", and each wallet's heading counts its stages that differ.
-  - **Not in the first version: gas.** The receipt gives the gas paid, but Costs &
-    Fees is gas plus the swap fee, so it cannot be filled from it, and it needs ETH's
-    price on that day. Later, perhaps, a hint under the field: "gas on chain: $1.84".
-  - **Checks** (`check-server.mjs`, mocked Etherscan): a hash that matches; an
-    amount typo, reported with the chain's figure; the Use button's save; an edit
-    that re-checks; a chain that cannot be reached reads "not checked", never
-    "matches".
-  - **Cost:** two Etherscan calls per hash the first time (about 3 minutes for 200
-    stages on the free plan), then from the cache until a restart. Solana the same
-    way, through Helius.
+- **Onchain Data checks each stage against its transaction (built 7 Dec, unreleased).**
+  Left from the plan: gas. The receipt gives the gas paid, but Costs & Fees is gas plus
+  the swap fee and needs ETH's price on that day, so at most a hint under the field
+  ("gas on chain: $1.84"). The figures are compared to the cent or the asset's last
+  place, not the 0.05% first planned, which a typo of 30,021.40 for 30,012.40 is within.
 - **A short's loan or repayment taken as native ETH (done 30 Nov, the rest).** The
   search now finds a short's loan and repayment by the asset token; ETH borrowed or
   repaid through a lending gateway moves as native ETH, which `tokentx` does not

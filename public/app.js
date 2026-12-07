@@ -52,6 +52,7 @@ import {
   validateField,
   contextFrom,
   unitOf,
+  labelOf,
   TEXT_FIELDS,
 } from '/lib/input.js';
 import {
@@ -1092,6 +1093,12 @@ const state = {
   // A paste refused, by key, so its reason outlives the redraws a scan or a
   // price makes - written into the form alone, it was gone within a second.
   txPasteError: {},
+  // Each stored hash checked against its transaction, by key: `{ hash, basis,
+  // r }`, the server's answer for that hash and those figures (`txCheckOf`);
+  // the checks on the wire; and the chain's figures being saved (Use).
+  txCheck: {},
+  txChecking: new Set(),
+  txUsing: new Set(),
 };
 
 /* --------------------------------------------------------------- api calls */
@@ -3387,6 +3394,16 @@ function tradeRow(t, index, total, { readOnly = false, room = [] } = {}) {
                 : `<small class="row__native">${money(t.borrow_amount, t.borrow_currency)}</small>`
           }
           <small>${dates}</small>
+          ${
+            // Onchain Data: its stages a check found differing from the chain,
+            // kept up to date in place (`refreshCheckCounts`).
+            simToggle
+              ? (() => {
+                  const n = differingStages([t]);
+                  return `<small class="row__differs" data-differs-trade="${t.id}"${n ? '' : ' hidden'}>${n ? differsText(n) : ''}</small>`;
+                })()
+              : ''
+          }
         </span>
       </div>
     </td>
@@ -5252,6 +5269,7 @@ function txLine(t, stage) {
           data-tip="Forget this hash" aria-label="Forget the ${TX_NOUN[stage]} transaction">&times;</button>
       </span>
       ${others}
+      ${checkLine(t, stage)}
     </div>`;
   }
   if (state.txBusy.has(key)) return '<div class="tx-line"><span class="muted">Searching…</span></div>';
@@ -5436,6 +5454,250 @@ async function findTx(key) {
   if (stayed) card?.querySelector('.tx-line__hash, [data-tx-paste]')?.focus();
 }
 
+/* ------------------------------------------------- a stage against its chain */
+
+// A check in flight, by key, with the hash and figures it asks about: a card
+// drawn, Get onchain data and Check again share one request.
+const checkRuns = new Map();
+// Checks a card's drawing asked for, not yet started.
+const checkQueued = new Set();
+
+/**
+ * The last check of a stage's transaction, while it stands for the hash stored
+ * now and the trade's figures as they read now; otherwise null, and the card
+ * asks again. An edit is checked again at once, from the server's cache.
+ */
+function txCheckOf(t, stage) {
+  const stored = state.stageTxs?.[t.id]?.[stage];
+  const c = state.txCheck[txKey(t.id, stage)];
+  return stored && c && c.hash === stored.hash && c.basis === txBasisOf(t, stage) ? c.r : null;
+}
+
+/** The chain's day of a transaction on the reader's calendar, as the cards' dates are typed. */
+const chainDay = (at) => localDay(at);
+
+/** A day as `fmtDate` prints it, unescaped: for text escaped where it is drawn. */
+const dayText = (iso) => {
+  const [y, m, d] = String(iso ?? '').split('-');
+  return y && m && d ? `${Number(d)} ${MONTHS[Number(m) - 1]} ${y}` : '';
+};
+
+// The audit's notes are written lowercase, for its own report.
+const sentence = (note) => {
+  const s = String(note ?? '');
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.?!]$/.test(s) ? '' : '.'}`;
+};
+
+/**
+ * What a check found, for a card and the counts: `figures` the chain has
+ * otherwise, `date` the chain's day when it is not the card's, `wrong` what the
+ * audit's rules say cannot be this stage, `notes` what they only doubt (a loan
+ * taken with its collateral, a native ETH swap whose quantity moves no token);
+ * `differs` when any of the first three. Null with no check made.
+ */
+function checkFindings(t, stage, r) {
+  if (!r?.checked || r.verdict === 'unchecked') return null;
+  const figures = r.figures.filter((f) => f.differs);
+  const day = r.at ? chainDay(r.at) : null;
+  const date = day && day !== t[TX_FIELDS[stage][0]] ? day : null;
+  const wrong = r.issues.filter((i) => i.level === 'wrong');
+  const notes = r.issues.filter((i) => i.level !== 'wrong');
+  return { figures, date, wrong, notes, differs: Boolean(figures.length || date || wrong.length) };
+}
+
+/** A figure of a check as its card prints it: a coin with its ticker, a quantity to its asset's places. */
+const figureText = (v, f, t) => (f.unit === tickerOf(t) ? assetAmount(v, t) : money(v, f.unit));
+const figureNum = (v, f) => amount(v, f.dp);
+
+/** One line per way a stage differs from its transaction, as the card and the scan's report say it. */
+function findingLines(t, stage, f) {
+  return [
+    ...f.figures.map((x) => ({
+      field: x.field,
+      chain: x.chain,
+      text: `${labelOf(x.field, t)}: chain ${figureText(x.chain, x, t)}, you typed ${figureNum(x.typed, x)}`,
+    })),
+    ...(f.date ? [{ text: `Date: chain ${dayText(f.date)}, you typed ${dayText(t[TX_FIELDS[stage][0]])}` }] : []),
+    ...f.wrong.map((i) => ({ text: sentence(i.note) })),
+  ];
+}
+
+/**
+ * The check's lines under a stored hash: "Matches the chain", or each figure
+ * the chain has otherwise with a button to take it, the chain's day when it is
+ * not the card's (said, never offered: the chain keeps UTC, and a day moved
+ * moves the stage's rate and interest), and anything that cannot be this
+ * stage. Nothing is changed unasked. A stage not checked yet asks once.
+ */
+function checkLine(t, stage) {
+  const key = txKey(t.id, stage);
+  const r = txCheckOf(t, stage);
+  if (!r) {
+    if (!state.txChecking.has(key)) queueCheck(key);
+    return '<p class="tx-check tx-check--muted">Checking against the chain…</p>';
+  }
+  if (!r.checked) {
+    return `<p class="tx-check tx-check--muted">Not checked against the chain: ${esc(r.reason)}
+      <button class="link-btn" type="button" data-tx-check="${key}"${state.txChecking.has(key) ? ' aria-disabled="true"' : ''}>Check again</button></p>`;
+  }
+  if (r.verdict === 'unchecked') {
+    return `<p class="tx-check tx-check--muted">${esc(sentence(r.issues[0]?.note ?? 'It cannot be checked'))}</p>`;
+  }
+  const f = checkFindings(t, stage, r);
+  const busy = state.txUsing.has(key) ? ' aria-disabled="true"' : '';
+  const lines = findingLines(t, stage, f).map(
+    (line) => `<p class="tx-check tx-check--differs">${esc(line.text)}${
+      line.field
+        ? ` <button class="btn btn--ghost btn--sm tx-check__use" type="button" data-tx-use="${key}" data-use-field="${line.field}"${busy}
+            aria-label="Use the chain's ${esc(figureText(line.chain, r.figures.find((x) => x.field === line.field), t))} as ${esc(labelOf(line.field, t))}">Use ${esc(
+              figureNum(line.chain, r.figures.find((x) => x.field === line.field)),
+            )}</button>`
+        : ''
+    }</p>`,
+  );
+  if (!f.differs) {
+    // Said for what was compared: a native ETH sale's quantity moves no token.
+    const unread = r.figures.filter((x) => x.chain === null);
+    const what = unread.length ? `${r.figures.filter((x) => x.chain !== null).map((x) => labelOf(x.field, t)).join(' and ')} matches` : 'Matches';
+    lines.unshift(`<p class="tx-check tx-check--ok"><span aria-hidden="true">&#10003;</span> ${esc(what)} the chain</p>`);
+  }
+  for (const i of f.notes) lines.push(`<p class="tx-check tx-check--muted">${esc(sentence(i.note))}</p>`);
+  return lines.join('');
+}
+
+/** Ask for a check after the drawing that found none: a render does no fetching itself. */
+function queueCheck(key) {
+  if (checkQueued.has(key) || checkRuns.has(key)) return;
+  checkQueued.add(key);
+  setTimeout(() => {
+    checkQueued.delete(key);
+    const [id, stage] = key.split(':');
+    const t = state.trades.find((x) => String(x.id) === id);
+    if (t && !txCheckOf(t, stage)) checkStage(key);
+  }, 0);
+}
+
+/**
+ * Check one stage's stored hash against its transaction, and keep the answer
+ * for that hash and those figures. A check that stands is answered as it is;
+ * one that could not be made is asked again. Moves no focus, as `searchStage`
+ * does not. The answer: the server's, or `{ checked: false, reason, kind }`
+ * with `ledger` when the ledger's own server did not answer.
+ */
+function checkStage(key) {
+  const [id, stage] = key.split(':');
+  const t = state.trades.find((x) => String(x.id) === id);
+  const stored = state.stageTxs?.[id]?.[stage];
+  if (!t || !stored) return Promise.resolve(null);
+  const standing = txCheckOf(t, stage);
+  if (standing?.checked) return Promise.resolve(standing);
+  const basis = txBasisOf(t, stage);
+  const run = checkRuns.get(key);
+  if (run && run.hash === stored.hash && run.basis === basis) return run.promise;
+  state.txChecking.add(key);
+  renderTxCard(key);
+  const promise = (async () => {
+    let r;
+    try {
+      r = await api(`/api/trades/${id}/tx/${stage}/check`);
+    } catch (err) {
+      r =
+        err.status && err.status < 500
+          ? { checked: false, reason: err.message }
+          : { checked: false, reason: err.status ? err.message : 'Could not reach the server.', kind: 'busy', ledger: true };
+    }
+    // Answered for another hash, or refused for none stored: changed from
+    // elsewhere. Kept for the one asked about, so the card does not ask again
+    // in a loop, and the hashes read again, which asks for the new one.
+    const elsewhere = r.hash ? r.hash !== stored.hash : !r.ledger;
+    if (elsewhere) loadStageTxs().then(() => state.view === 'wallets' && renderOnchainData());
+    state.txCheck[key] = { hash: stored.hash, basis, r };
+    return r;
+  })().finally(() => {
+    state.txChecking.delete(key);
+    if (checkRuns.get(key)?.promise === promise) checkRuns.delete(key);
+    renderTxCard(key);
+    refreshCheckCounts();
+  });
+  checkRuns.set(key, { hash: stored.hash, basis, promise });
+  return promise;
+}
+
+/** The stages of `trades` whose check found them differing from their chain. */
+function differingStages(trades) {
+  let n = 0;
+  for (const t of trades) {
+    for (const stage of Object.keys(TX_FIELDS)) {
+      if (checkFindings(t, stage, txCheckOf(t, stage))?.differs) n += 1;
+    }
+  }
+  return n;
+}
+
+const differsText = (n) => (n ? `${n} ${n === 1 ? "doesn't" : "don't"} match the chain` : '');
+
+/**
+ * The counts a check changes, in place: each wallet's heading and each trade's
+ * row in Onchain Data. Not the whole view, which a check per stage would
+ * redraw dozens of times in a scan, every logo blinking (`renderTxCard`).
+ */
+function refreshCheckCounts() {
+  for (const el of document.querySelectorAll('#onchain-mount [data-differs-group]')) {
+    const id = Number(el.dataset.differsGroup);
+    const n = differingStages(state.trades.filter((t) => t.wallet_id === id));
+    el.textContent = n ? `, ${differsText(n)}` : '';
+  }
+  for (const el of document.querySelectorAll('#onchain-mount [data-differs-trade]')) {
+    const t = state.trades.find((x) => x.id === Number(el.dataset.differsTrade));
+    const n = t ? differingStages([t]) : 0;
+    el.hidden = !n;
+    el.textContent = n ? differsText(n) : '';
+  }
+}
+
+/**
+ * Use: save the chain's figure as the stage's, as its editor would - against
+ * the figure the card showed (`base`), so a change made elsewhere meanwhile is
+ * not written over. The hash it came from stays (`keepsChainHash` in
+ * server.js); a loan or repayment found by way of this stage's figures goes
+ * with the edit, as with any, and is searched again here.
+ */
+async function useChainFigure(key, field) {
+  if (state.txUsing.has(key)) return;
+  const [id, stage] = key.split(':');
+  const t = state.trades.find((x) => String(x.id) === id);
+  const fig = t && txCheckOf(t, stage)?.figures?.find((f) => f.field === field && f.differs && f.chain !== null);
+  if (!fig) return;
+  state.txUsing.add(key);
+  renderTxCard(key);
+  const had = { ...(state.stageTxs?.[id] ?? {}) };
+  let lost = [];
+  try {
+    const updated = await api(`/api/trades/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ [field]: String(fig.chain), base: { [field]: t[field] ?? null } }),
+    });
+    state.trades = state.trades.map((x) => (x.id === t.id && !(x.updated_at > updated.updated_at) ? withoutDerived(updated) : x));
+    writeSeq += 1;
+    await loadStageTxs();
+    lost = Object.keys(had).filter((st) => st !== stage && had[st].source === 'search' && !state.stageTxs?.[id]?.[st]);
+    toast(`${labelOf(field, updated)} saved as on chain: ${figureText(fig.chain, fig, updated)}.`);
+  } catch (err) {
+    if (err.status === 409 && err.current) {
+      state.trades = state.trades.map((x) => (x.id === t.id ? withoutDerived(err.current) : x));
+      writeSeq += 1;
+      toast(`${labelOf(field, err.current)} was changed elsewhere meanwhile, so nothing was saved; the card shows it as it is now.`);
+    } else {
+      toast(err.status ? err.message : 'Could not reach the server, so nothing was saved.');
+    }
+  } finally {
+    state.txUsing.delete(key);
+  }
+  // Every figure of the trade moves with it: its row, its group's totals, the header.
+  render();
+  for (const st of lost) await searchStage(txKey(id, st));
+}
+
 /* -------------------------------------------------------- get onchain data */
 
 const TX_CARD = { borrow: 'Borrowed', buy: 'Bought', sell: 'Sold', repay: 'Repaid' };
@@ -5541,6 +5803,11 @@ async function scanOnchain() {
     pasting: 0,
     skipped: 0,
     closed: 0,
+    // Hashes checked against their chain (`scanCheck`): how many, those that
+    // differ and what with, and those that could not be read and why.
+    checked: 0,
+    differs: [],
+    unchecked: [],
     uncovered: {},
     // Chains whose key or node is missing or refused (`kind: 'setup'`), or
     // still busy after the waits, by label: skipped for the rest of the scan
@@ -5563,13 +5830,17 @@ async function scanOnchain() {
   );
   scan.skipped = trades.filter((t) => t.wallet_id == null).length;
   scan.closed = trades.length - scan.skipped;
+  // A stage with a hash is checked against its chain, one without searched
+  // for (and checked once found), in the order Onchain Data lists them.
   const queue = [];
   for (const t of trades.filter((x) => x.wallet_id != null)) {
     const recorded = derive(t).stages;
     for (const stage of Object.keys(TX_CARD)) {
       if (!recorded[STAGE_DONE[stage]]) continue;
-      if (state.stageTxs?.[t.id]?.[stage]) scan.had += 1;
-      else queue.push({ id: t.id, stage });
+      if (state.stageTxs?.[t.id]?.[stage]) {
+        scan.had += 1;
+        queue.push({ id: t.id, stage, check: true });
+      } else queue.push({ id: t.id, stage });
     }
   }
   scan.total = queue.length;
@@ -5583,13 +5854,16 @@ async function scanOnchain() {
   }
   renderScanHead();
 
-  for (const { id, stage } of queue) {
+  for (const { id, stage, check } of queue) {
     if (scan.stopRequested) break;
-    // Found or pasted meanwhile, by a magnifier or the other tab.
-    if (state.stageTxs?.[id]?.[stage]) {
-      scan.had += 1;
+    // Found or pasted meanwhile, by a magnifier or the other tab: checked, as
+    // one stored before the scan is.
+    if (check || state.stageTxs?.[id]?.[stage]) {
+      if (!check) scan.had += 1;
+      const out = await scanCheck(scan, id, stage);
       scan.done += 1;
       renderScanHead();
+      if (out === 'stop') break;
       continue;
     }
     const key = txKey(id, stage);
@@ -5668,6 +5942,10 @@ async function scanOnchain() {
     if (r.found) {
       scan.found += 1;
       if (r.others) scan.flagged.push({ id, stage, others: r.others });
+      if ((await scanCheck(scan, id, stage)) === 'stop') {
+        scan.done += 1;
+        break;
+      }
     } else if (r.kind === 'unsupported') {
       // A chain the key's plan does not cover: counted per chain, and the
       // scan carries on with the other wallets.
@@ -5684,6 +5962,52 @@ async function scanOnchain() {
   state.simScan = null;
   renderScanHead();
   await scanReport(scan);
+}
+
+/**
+ * Get onchain data's check of one stored hash, counted as checked (and as
+ * differing, with what) or as not checked (with why). A chain that could not
+ * be read for want of a key, or still busy after the waits, is left for the
+ * rest of the scan, its searches with it, as a search's failure leaves it.
+ * 'stop' when the ledger's own server does not answer.
+ */
+async function scanCheck(scan, id, stage) {
+  const key = txKey(id, stage);
+  const trade = () => state.trades.find((x) => x.id === id);
+  const chain = NETWORK_META[networkOf(walletById(trade()?.wallet_id))].label;
+  if (scan.closedChains.has(chain)) {
+    scan.unchecked.push({ id, stage, reason: scan.closedChains.get(chain) });
+    return null;
+  }
+  let r = await checkStage(key);
+  for (const wait of SCAN_WAITS) {
+    if (r?.checked !== false || r.kind !== 'busy' || r.ledger || scan.stopRequested) break;
+    scan.waiting = wait;
+    renderScanHead();
+    await scanPause(wait * 1000, scan);
+    scan.waiting = null;
+    if (scan.stopRequested) break;
+    r = await checkStage(key);
+  }
+  // Its hash forgotten meanwhile: nothing to check.
+  if (!r || !trade()) return null;
+  if (!r.checked) {
+    if (r.ledger) {
+      scan.stopped = { kind: 'busy', reason: r.reason };
+      return 'stop';
+    }
+    if (r.kind === 'setup' || r.kind === 'busy') scan.closedChains.set(chain, r.reason);
+    scan.unchecked.push({ id, stage, reason: r.reason });
+    return null;
+  }
+  if (r.verdict === 'unchecked') {
+    scan.unchecked.push({ id, stage, reason: sentence(r.issues[0]?.note ?? 'It cannot be checked') });
+    return null;
+  }
+  scan.checked += 1;
+  const f = checkFindings(trade(), stage, r);
+  if (f?.differs) scan.differs.push({ id, stage, lines: findingLines(trade(), stage, f).map((l) => l.text) });
+  return null;
 }
 
 /** What a scan did, in the window it ends with. */
@@ -5711,17 +6035,31 @@ async function scanReport(scan) {
   } else if (scan.stopped?.kind === 'stop') {
     title = 'Stopped';
     lead = `Stopped with ${plural(left, 'stage')} left. Run it again to carry on.`;
-  } else if (!searched && uncovered) {
+  } else if (!searched && uncovered && !scan.checked) {
     title = 'Nothing could be searched';
     lead = `All ${plural(uncovered, 'stage')} still missing a hash are on chains that could not be searched, for the reasons below; paste their hashes, set what is missing, or try again later.`;
   } else {
     title = 'Onchain data gathered';
-    lead = `Searched ${plural(searched, 'stage')} of ${plural(scan.closed, 'trade')} with a wallet.`;
+    const did = [
+      searched ? `searched ${plural(searched, 'stage')}` : '',
+      scan.checked ? `checked ${plural(scan.checked, 'hash', 'hashes')} against the chain` : '',
+    ].filter(Boolean);
+    const said = did.length ? did.join(' and ') : 'searched nothing';
+    lead = `${said.charAt(0).toUpperCase()}${said.slice(1)}, over ${plural(scan.closed, 'trade')} with a wallet.`;
   }
+  // Reasons a hash was not checked, each once with how many it kept back.
+  const notChecked = new Map();
+  for (const u of scan.unchecked) notChecked.set(u.reason, (notChecked.get(u.reason) ?? 0) + 1);
   const totals = [
     scan.total ? `<li><strong>${scan.found}</strong> found${scan.flagged.length ? `, ${scan.flagged.length} to check` : ''}</li>` : '',
     scan.total ? `<li><strong>${scan.notFound.length}</strong> not found</li>` : '',
     scan.had ? `<li><strong>${scan.had}</strong> already had a hash</li>` : '',
+    scan.checked
+      ? `<li><strong>${scan.checked}</strong> checked against the chain, ${
+          scan.differs.length ? `${scan.differs.length} ${scan.differs.length === 1 ? "doesn't" : "don't"} match` : 'all match'
+        }</li>`
+      : '',
+    scan.unchecked.length ? `<li><strong>${scan.unchecked.length}</strong> not checked</li>` : '',
     scan.pasting ? `<li><strong>${scan.pasting}</strong> left to the hash being pasted</li>` : '',
     scan.skipped ? `<li><strong>${scan.skipped}</strong> ${scan.skipped === 1 ? 'trade' : 'trades'} skipped: no wallet</li>` : '',
     ...Object.entries(scan.uncovered).map(
@@ -5729,6 +6067,11 @@ async function scanReport(scan) {
     ),
   ].join('');
   const lists = [
+    scan.differs.length
+      ? `<h4 class="scan-report__head">Don't match the chain</h4><ul class="scan-report__list">${scan.differs
+          .map((x) => item(x, x.lines.join('; ')))
+          .join('')}</ul>`
+      : '',
     scan.flagged.length
       ? `<h4 class="scan-report__head">To check</h4><ul class="scan-report__list">${scan.flagged
           .map((x) => item(x, `${x.others + 1} transfers fit equally; check the one linked.`))
@@ -5743,6 +6086,11 @@ async function scanReport(scan) {
     scan.notFound.length
       ? `<h4 class="scan-report__head">Not found</h4><ul class="scan-report__list">${scan.notFound
           .map((x) => item(x, x.reason))
+          .join('')}</ul>`
+      : '',
+    notChecked.size
+      ? `<h4 class="scan-report__head">Not checked</h4><ul class="scan-report__list">${[...notChecked]
+          .map(([reason, n]) => `<li>${plural(n, 'hash', 'hashes')}: ${esc(reason)}</li>`)
           .join('')}</ul>`
       : '',
   ].join('');
@@ -5937,8 +6285,12 @@ function simGroup({ key, title, sub, network, trades }) {
   // parts in the same columns (`.wallet-groups`), so the chains, addresses
   // and counts stand one under another whatever each name's length.
   const chain = `<span class="wallet-group__chain">${network ? networkFace(network) : ''}</span>`;
+  // How many of its stages a check found differing from the chain, kept up
+  // to date in place as checks land (`refreshCheckCounts`).
+  const differing = differingStages(trades);
+  const differs = key === 'none' ? '' : `<span class="wallet-group__differs" data-differs-group="${esc(key.slice(1))}">${differing ? `, ${differsText(differing)}` : ''}</span>`;
   const label = `${icon}<span class="wallet-group__title">${title}</span><span class="wallet-ref__short wallet-group__addr">${sub || ''}</span>${chain}
-      <span class="wallet-group__count">${trades.length} trade${trades.length === 1 ? '' : 's'}</span>`;
+      <span class="wallet-group__count">${trades.length} trade${trades.length === 1 ? '' : 's'}${differs}</span>`;
   if (!trades.length) {
     return `<section class="wallet-group">
       <h4 class="wallet-group__head">${label}</h4>
@@ -7471,10 +7823,13 @@ function wire() {
       return;
     }
 
-    const tx = e.target.closest('[data-tx-find], [data-tx-clear], [data-tx-paste], [data-tx-paste-cancel]');
+    const tx = e.target.closest('[data-tx-find], [data-tx-clear], [data-tx-paste], [data-tx-paste-cancel], [data-tx-check], [data-tx-use]');
     if (tx) {
-      const { txFind, txClear, txPaste, txPasteCancel } = tx.dataset;
+      const { txFind, txClear, txPaste, txPasteCancel, txCheck, txUse } = tx.dataset;
       if (txFind) findTx(txFind);
+      else if (txCheck) {
+        if (!state.txChecking.has(txCheck)) checkStage(txCheck);
+      } else if (txUse) useChainFigure(txUse, tx.dataset.useField);
       else if (txClear) clearTx(txClear);
       else if (txPaste) {
         state.txPaste[txPaste] = '';
