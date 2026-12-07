@@ -1,9 +1,21 @@
 # Next
 
 What is left to do on the VPS, and what to build next. Written 20 Nov 2026, after
-the day's bug hunt was pushed to `main`; brought up to date on 25 Nov.
+the day's bug hunt was pushed to `main`; brought up to date on 7 Dec.
 
-## Where it stands (24 Nov)
+## Where it stands (7 Dec)
+
+The VPS runs 3.1.2 (`3274eb9`, the last commit that changed the app) on Node 24, so
+every release below is deployed; the sections after this one are the record of what
+each needed. Left:
+
+- **UptimeRobot's Monitor 2** (step 7): a monitor on the app itself, behind its own
+  login, as the landing page answers while the app is down.
+- **The social card** (optional): have @WebpageBot (Telegram) and LinkedIn's
+  [Post Inspector](https://www.linkedin.com/post-inspector/) fetch
+  `https://ethroundtrip.com/` again, so shared links show `og8.png`.
+
+## Done on 20 and 24 Nov
 
 Done on the VPS on 24 Nov:
 
@@ -91,14 +103,13 @@ Done on 7 Dec, with the second part:
 
 ## 3.1.0 (30 Nov): Real shorts, chip tips, stage cards four across
 
-Not deployed yet (3.0.1 never was: deploying 3.1.0 brings its chip tips and stage
-cards too). A short's `borrow_amount` and `repay_amount` now hold quantities of its
+Deployed with 3.1.2 on 7 Dec (3.0.1 and 3.1.0 never went out on their own). A short's `borrow_amount` and `repay_amount` now hold quantities of its
 asset. No migration
 and no new setting: pull and restart. **Never run an
 older version on a database holding a real short, and never restore a newer backup
 onto an older install:** an older copy reads a short as a long, so its 10 ETH loan
 is 10 USDC, its alert is judged as a long's, and a save from its page writes the
-long's figures back. Check after the deploy:
+long's figures back. What a deploy of it shows:
 
 - New trade, Short: the form asks for the asset and its quantity, "Settled in" for
   the coin, and the interest hint is in the asset.
@@ -109,17 +120,17 @@ long's figures back. Check after the deploy:
 
 Deployed on 28 Nov at 11:24 for Long/Short: every existing trade marked Long
 (`set-side.mjs --apply`, after a backup), checked from outside (footer v3.0.0,
-`og8.png` 200, `og7.png` 404). Still to do for Long/Short: ask @WebpageBot
-(Telegram) and LinkedIn's Post Inspector to fetch `https://ethroundtrip.com/` again.
+`og8.png` 200, `og7.png` 404). Still to do for Long/Short: the social card refresh
+under "Where it stands" above.
 
 **The year tabs, the folder layout and the day's fixes went into 3.0.0 later the
-same day** (one release a day, no second bump), so the footer still reads v3.0.0
-after they are deployed. Pull and restart as usual; nothing to run. The new `market_close` table is created by itself on the first
+same day** (one release a day, no second bump), and are deployed (the VPS runs 3.1.2).
+Nothing to run. The new `market_close` table is created by itself on the first
 start (no migration). The first time a past year's tab is opened, the server asks
 CoinGecko for that year's 31 Dec close once per market (five requests) and keeps
 them; a coin CoinGecko has no history for then (PSOL may not) reads "No PSOL price
 for 31 Dec" under the estimate. No new setting, no inline script, so nginx is
-untouched. Check after the deploy:
+untouched. What a deploy of it shows:
 
 - Trades opens on 2026 with 2025 and All beside it, as folder tabs; one border
   runs from the tabs round the tiles, a divider, and History down to the table.
@@ -131,7 +142,7 @@ untouched. Check after the deploy:
 
 ## 2.3.0 (27 Nov): History filters by status
 
-Not deployed yet. Nothing on the VPS beyond the usual pull and restart: no
+Deployed with the later releases (the VPS runs 3.1.2). It needed only a pull and restart: no
 migration, no new setting, no inline script, so nginx's CSP is untouched. The
 filter is kept in each browser's storage (`ethroundtrip-trade-filter`), not on
 the server.
@@ -237,26 +248,29 @@ arrived as `77`).
 
 ## On the VPS
 
-Steps 1, 3 and 4 were done on 20 Nov, step 2 on 24 Nov (see above).
+Steps 1, 3 and 4 were first done on 20 Nov, step 2 on 24 Nov, step 6's fix on 4 Dec and
+step 7 on 7 Dec (Monitor 2 left).
 
 ### 1. Deploy `main`
 
 ```bash
-cd <the checkout>          # the folder the service runs from
-git pull
-sudo systemctl restart <the service>
+cd /var/www/aave && sudo -u www-data git pull origin main && sudo systemctl restart aaveloop && sudo systemctl status aaveloop --no-pager
 ```
 
-Not sure of the service's name? `systemctl list-units --type=service | grep -i -e roundtrip -e aave -e node`
-lists the likely ones.
+git runs as `www-data`, the checkout's owner; as anyone else it stops with "dubious
+ownership". Check what is deployed with `sudo -u www-data git log -1 --oneline`: the
+footer only changes with a release, and one release a day can carry several deploys.
 
-On its first start the database updates itself:
+After a Node upgrade, rebuild the database driver before the restart, or the app exits
+at once: `cd /var/www/aave && sudo -u www-data npm rebuild better-sqlite3`.
+
+When 2.1.8 was first deployed (20 Nov), on its first start the database updated itself:
 
 - every existing trade is marked as ETH;
 - existing alerts are read as ETH goals;
 - the cached ETH price is carried over.
 
-The version shown is 2.1.8.
+The version shown was 2.1.8.
 
 Make sure no 2.1.7 copy is still running against the same database (the restart
 replaces the service's own): an older copy knows only ETH, and would judge a cbBTC
@@ -377,29 +391,29 @@ help - what this bot can do
 
 ### 5. Quick check after the deploy
 
-- `/app` loads. The header shows ETH and BTC, a row each.
-- A new trade offers Aave, Ether.fi and Morpho.
+- `/app` loads. The header shows BTC, ETH and SOL, a row each.
+- A new trade offers Aave, Ether.fi, Morpho, Jupiter and Kamino.
 - Ether.fi shows its new logo, a violet outline on a white disc (`etherfi.png`; the
   black `etherfi.jpg` is gone): in the new trade's platform picker, on an Ether.fi
   trade's Borrowed card, on Stats, and in the landing page's "Run the loop on" row.
   A broken image or the old black one means the pull did not land, or the browser
   kept the old file; `curl -sI https://ethroundtrip.com/landing/etherfi.png` should
   answer 200 without a password.
-- The Bought card offers ETH and cbBTC.
-- `/price` in Telegram answers with both prices.
+- The Bought card offers ETH, cbBTC, WBTC, SOL and PSOL.
+- `/price` in Telegram answers with BTC, ETH and SOL.
 - The new social card is served, with no password asked: it lives under `/landing/`,
   which nginx serves without basic auth.
 
   ```bash
-  curl -sI https://ethroundtrip.com/landing/og5.png | head -5      # 200, image/png
-  curl -s https://ethroundtrip.com/ | grep -o 'landing/og[0-9]*\.png' | sort -u   # og5.png only
+  curl -sI https://ethroundtrip.com/landing/og8.png | head -5      # 200, image/png
+  curl -s https://ethroundtrip.com/ | grep -o 'landing/og[0-9]*\.png' | sort -u   # og8.png only
   ```
 
   A 401 means nginx's open location does not cover it; a 404 means the pull did not
   land. Then paste `https://ethroundtrip.com/` into
   [opengraph.xyz](https://www.opengraph.xyz) or a private Telegram chat: the preview
-  should show the card with Aave, Ether.fi, Morpho, ETH and cbBTC. Sites that
-  already cached the old card (`og4.png`, gone now) refetch it on request: LinkedIn's
+  should show the card with the platforms and assets. Sites that already cached an
+  older card (`og7.png`, gone now) refetch it on request: LinkedIn's
   [Post Inspector](https://www.linkedin.com/post-inspector/), and for Telegram send
   the link to @WebpageBot. X refreshes on its own within about a week.
 - The logo shows in the app's header and on the landing page. The files were renamed
@@ -453,7 +467,7 @@ The `listen` lines were left as they are on purpose: changing `listen
 135.181.96.122:80` to `listen 80` in the shared file would change which site
 answers a request whose name matches none of them.
 
-### 7. Watch every site from outside (UptimeRobot, done 7 Dec)
+### 7. Watch every site from outside (UptimeRobot, set up 7 Dec; Monitor 2 left)
 
 The 4 Dec outage went unnoticed for 11.5 hours, and it took down all seven sites on
 the VPS, not only this one. A check from outside the VPS catches nginx down, the
@@ -576,5 +590,5 @@ Accepted for now, worth knowing:
   alerts; trades; Telegram; the database; the interface and pagination; the price
   banner; the landing page; the upgrade from 2.1.7; exchange rates; the API; the
   config and shell scripts; cbBTC end to end; keyboard, screen reader and phones.
-- **Version:** 2.2.0 went out on 24 Nov, and the rule is one release a day. Work from
+- **Version:** 3.1.2 went out on 7 Dec, and the rule is one release a day. Work from
   the next day goes under `## [Unreleased]` and gets the next number.
