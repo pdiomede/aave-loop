@@ -138,6 +138,12 @@ cron lines stay valid. The first name, myAave, survives only as fallbacks and in
   the old `myaave-*` one, and saved under the new key with the old one removed.
 - The package is `eth-roundtrip`.
 
+Under each `###` heading (Added, Changed, Fixed, Removed, Security) the bullets are
+grouped by where the reader sees the change, as `####` headings in this order, only
+those that have entries: All tabs, Trades tab, Stats tab, Alerts tab, Wallets tab
+(Onchain Data and the hash audit included), Telegram bot, Landing page, Server,
+scripts and docs.
+
 Every user-visible change gets its `CHANGELOG.md` line in the commit that makes it,
 under `## [Unreleased]`, which you rename to the new number by hand at release (the
 bump does not touch `CHANGELOG.md`). A change committed with
