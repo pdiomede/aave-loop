@@ -14,7 +14,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 #### Stats tab
 
-- **By Platform shows each app's share of every column that adds up:** Closed, Borrowed, Interest paid and Fees paid each carry it in brackets beneath the figure, $356.58 over (97.10%), on the Stats tab and in the Statement PDF. Each is the figure over the column's Total, rounded on its own, so equal figures read the same share.
+- **By Platform shows each app's share of every column that adds up:** Closed, Borrowed, Interest paid and Fees paid each carry it in brackets beneath the figure, on the Stats tab and in the Statement PDF. Each is the figure over the column's Total, rounded on its own, so equal figures read the same share.
 
 #### Telegram bot
 
@@ -30,6 +30,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 - **Stats' cards are titled By Wallet, By Asset, By Currency and By Month closed,** matching By Platform; in the Statement PDF By Currency and By Month closed too, its currency card reading By Currency and Asset.
 - **Fees paid no longer says "not recorded":** By Platform's chip and the line under Total fees paid are gone, on Stats and in the Statement PDF; a fee left blank simply adds nothing. A trade's own card still marks its blank fee.
 - **The note on dollars names the one figure that is not:** "Every figure is in US dollars, except the grey EURC total beneath its Borrowed figure.", on the Stats tab and in the Statement PDF.
+- **The Statement PDF's best and worst tiles give their second figure a line of its own:** the coin and date, then the annualized rate (now "(annualized)") under a dollar figure, or the dollars under a rate. Run together with a dot they wrapped mid-phrase.
 
 ### Fixed
 

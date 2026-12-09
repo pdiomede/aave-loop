@@ -438,14 +438,20 @@ check('By asset: a row per asset, its figures adding up to the totals', () => {
   }
 });
 
-check('a wrapped tile sub-line never ends on its separator dot', () => {
-  // 100,000 EURC at 1.1 sold for 108,320 in ten days: the best rate's line,
-  // "EURC, 20 Jan 2026 · +$9,150.00", is wider than its tile and wraps.
+check('a best or worst tile puts its date and its other figure on lines of their own', () => {
+  // 100,000 EURC at 1.1 sold for 108,320 in ten days: $119,152.00 less the
+  // $110,000.00 repaid and $2 of swap costs is +$9,150.00, and 9,150 / 110,000
+  // x 365 / 10 x 100 is 303.61% annualized. Joined by a dot, "EURC, 11 Jan
+  // 2026 \u00b7 +$9,150.00" was wider than its tile and wrapped mid-phrase.
   const rate = { borrow_fx: 1.1, buy_fx: 1.1, sell_fx: 1.1, repay_fx: 1.1 };
   const pdf = build([trade({ loan: 100000, proceeds: 108320, buyGas: 1, sellGas: 1, month: '01', currency: 'EURC', ...rate })]);
+  const count = (s) => pdf.split(`${pdfString(s)} Tj`).length - 1;
+  // One trade is the best and the worst of both kinds: four tiles.
+  assert.equal(count('EURC, 11 Jan 2026'), 4, 'the coin and date, a line of their own on each tile');
+  assert.equal(count('+303.61% (annualized)'), 2, 'the rate under each dollar tile');
+  assert.ok(count('+$9,150.00') >= 4, 'the dollars under each rate tile, as well as above the dollar ones');
   const lines = [...pdf.matchAll(/\(((?:[^()\\]|\\.)*)\) Tj/g)].map((m) => m[1]);
-  assert.ok(lines.some((l) => l.startsWith('\\267 ')), 'the dot opens the wrapped line');
-  assert.ok(!lines.some((l) => l.endsWith('\\267')), lines.filter((l) => l.endsWith('\\267')).join(' | '));
+  assert.ok(!lines.some((l) => l.includes('\\267')), lines.filter((l) => l.includes('\\267')).join(' | '));
 });
 
 if (process.exitCode) console.error(`\n${passed} passed, some failed.`);

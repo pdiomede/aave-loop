@@ -103,7 +103,7 @@ To check after the pull, behind the password:
   with no "not recorded" line or chip; the Statement's page 1 tile and page 2 card the
   same. A trade's own card still says "not recorded" beside a blank fee.
 - Stats > By Platform: Closed, Borrowed, Interest paid and Fees paid each show a small
-  `(97.10%)` line beneath the figure, the Total `(100.00%)` under each, a dash with no
+  `(xx.xx%)` line beneath the figure, the Total `(100.00%)` under each, a dash with no
   share under it, and two platforms with the same figure the same share (a column may
   add to 99.99% or 100.01%); the Statement's page 2 the same.
 - The header shows BTC, ETH, SOL and PSOL, a row each with 1h, 24h and 7d, inside the
