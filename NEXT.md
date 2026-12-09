@@ -6,7 +6,10 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 ## Where it stands (9 Dec)
 
 **The VPS runs 3.1.3 as of `c176fa2`, deployed on 9 Dec**, with the bot's `/` menu
-re-pasted in @BotFather, so it names PSOL. Nothing is waiting for it. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
+re-pasted in @BotFather, so it names PSOL. **One commit came after it, so the VPS
+needs to pull 3.1.3 once more: pull and restart** (step 1): `adfa857` (the bot's poll
+setting clamps a 0 to 1 second, as documented). No migration, no new setting, no
+inline script, no BotFather change. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
 Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees), `2783a9e` (the
 interest share; the CSV's REBOUGHT), `9e14633` (By Platform's shares under Closed,
