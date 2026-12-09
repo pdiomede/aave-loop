@@ -5,15 +5,11 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 ## Where it stands (9 Dec)
 
-**The VPS runs 3.1.3 as of `59f8e81`, its code through `b4cf927`, deployed on 9 Dec**,
-with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. **Waiting for it:
-`c42644d`** (the OPEN status reads BORROWED on the pill, the History chip and its
-tooltip, and in the CSV; the landing page's Borrow step too), page and landing text
-only, no migration, no setting, no inline script changed (nginx's CSP hashes stand): a
-pull and restart (step 1), then `sudo -u www-data git log -1 --oneline` lists
-`c42644d` or a later NEXT.md commit. To check: the chips read All, Closed, Borrowed,
-Holding with the same counts as before, a filter saved as Open still applies, and
-`https://ethroundtrip.com/` shows BORROWED under Borrow. The last pull brought `b4cf927` (the year picker keeps a picked or tabbed-to
+**The VPS runs 3.1.3 as of `6bffd2e`, its code through `c42644d`, deployed on 9 Dec**,
+with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. Nothing is waiting
+for it. The last pull brought `c42644d` (the OPEN status reads BORROWED on the pill,
+the History chip and its tooltip, and in the CSV; the landing page's Borrow step too),
+page and landing text only. The pull before it brought `b4cf927` (the year picker keeps a picked or tabbed-to
 year clear of its edge fades; the chosen year outlined in Windows' high-contrast mode;
 `_NEXT_GEN/` ignored), page-only; it shows only where the years overflow, a phone or a
 longer ledger. The pull before it brought `27470a2`, comments only in `public/app.js` (the per-year
