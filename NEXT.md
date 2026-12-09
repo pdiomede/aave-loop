@@ -6,7 +6,13 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 ## Where it stands (9 Dec)
 
 **The VPS runs 3.1.3 as of `ec7498e`, deployed on 9 Dec**, with the bot's `/` menu
-re-pasted in @BotFather, so it names PSOL. Nothing is waiting for it. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
+re-pasted in @BotFather, so it names PSOL. **A commit came after it, so the VPS needs
+to pull 3.1.3 again: pull and restart** (step 1): `2378728` (gas on chain as a hint under a
+stage's gas field, the old `eth_price` table dropped, 404 for a PATCH to a missing
+trade). No new setting, no inline script, no BotFather change. **It changes the
+database:** the first start drops `eth_price`. From then on never run a release older
+than 3.1.3 on that database, and never restore a backup taken after it onto an older
+install. Take a backup first (`./backupDatabase.sh`) if you want a way back. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
 Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees), `2783a9e` (the
 interest share; the CSV's REBOUGHT), `9e14633` (By Platform's shares under Closed,
@@ -626,25 +632,12 @@ The bare IP answers `000` by design: no site serves HTTPS for it.
 
 ## To build next
 
-Nothing is pressing: 3.1.3 closed every bug the 9 Dec hunts found (the last one, over
-that day's own changes, found none), and the gaps
-weighed on 26 Nov were all answered as not needed (no tranches, no repay-and-keep, no
-rewards, no Multiply loops, longs rather than shorts). What is left, most useful first:
-
-1. **A PATCH to a trade that does not exist answers 404** (tiny, `patch`), even when
-   its body is bad; today the body is judged first and it answers 400.
-2. **Drop the old `eth_price` table** (small, but `major`: it changes the database).
-   Unused since prices moved to `market_price`; it was kept so an older copy sharing
-   the file keeps working. Production runs one copy on 3.1.3, so it can go whenever a
-   major release is due anyway, with a NEXT.md warning not to run anything before it
-   on that database.
-3. **Gas on chain as a hint under Costs & Fees** (Onchain Data, low priority). The
-   receipt gives the gas paid; Costs & Fees is gas plus the swap fee and needs ETH's
-   price that day, so it can only be a hint ("gas on chain: $1.84"), never filled in.
-
-Done and taken off this list: the API requiring the asset (9 Dec, `cca35b2`), Onchain
-Data checking each stage against its transaction (7 Dec, 3.1.2) and the wallet
-everywhere (26 Nov).
+Nothing is on the list. Everything planned is built: on 9 Dec the 404 for a PATCH to a
+missing trade, dropping `eth_price` and gas on chain as a hint (`2378728`), and the API
+requiring the asset (`cca35b2`); before that, Onchain Data checking each stage against
+its transaction (7 Dec, 3.1.2) and the wallet everywhere (26 Nov). The gaps weighed on
+26 Nov were all answered as not needed (no tranches, no repay-and-keep, no rewards, no
+Multiply loops, longs rather than shorts). New ideas go here.
 
 ## Known limits and loose ends
 
