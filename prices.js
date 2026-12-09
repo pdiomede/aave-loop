@@ -517,22 +517,25 @@ function historyDate(iso) {
  * same offline switch as the live prices. A fixed market
  * (`ETHROUNDTRIP_<MARKET>_PRICE`) is looked up like any other: the setting
  * fixes today's price, and answering it for a past 31 Dec valued that year's
- * positions at a figure from no day at all. Never throws.
+ * positions at a figure from no day at all. Never throws. `markets` narrows it
+ * to those (the gas hint needs ETH alone), so a day it is asked for costs one
+ * call rather than one per market.
  */
-export async function closingPrices(day) {
-  if (!closeInFlight[day]) {
-    closeInFlight[day] = fetchClosing(day).finally(() => {
-      delete closeInFlight[day];
+export async function closingPrices(day, markets = MARKETS) {
+  const flight = `${day} ${markets.join(',')}`;
+  if (!closeInFlight[flight]) {
+    closeInFlight[flight] = fetchClosing(day, markets).finally(() => {
+      delete closeInFlight[flight];
     });
   }
-  return closeInFlight[day];
+  return closeInFlight[flight];
 }
 
-async function fetchClosing(day) {
+async function fetchClosing(day, markets) {
   const prices = {};
   const problems = {};
   let asked = 0;
-  for (const market of MARKETS) {
+  for (const market of markets) {
     let cached = null;
     try {
       if (db.open) cached = selectClose().get(market, day)?.price ?? null;

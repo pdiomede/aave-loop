@@ -601,7 +601,12 @@ only that stage's own figures (`FIGURE_KEYS`) and wrote them as the cached read 
 (`matchesChain`); the loan or repayment found by way of it goes as before, and the page
 searches it again. Get onchain data checks every stored hash (`scanCheck`), and the
 counts beside each wallet and trade (`refreshCheckCounts`) are redrawn in place, never
-the whole view.
+the whole view. The check also answers `gas`, what the transaction cost its sender when
+that is the wallet (`gasPaidEth`: gas used at the price paid plus a rollup's `l1Fee`;
+null when a relayer sent it), valued at ETH's close of its UTC day (`closingPrices(day,
+['ETH'])`, one history call); the stage editor shows it as a hint under its gas field
+(`gasHint`), never typed in, since a swap's Costs & Fees also hold the DEX's fee. A form
+opened before the Wallets tab reads the hashes once (`stageTxsAsked`).
 
 ### The Trades tab's years
 
@@ -771,7 +776,8 @@ price is fetched to value its trades and alerts. Sentences that list them come f
 `TICKER_WORDS` and `PLATFORM_WORDS`. `prices.js` (was `eth.js`)
 fetches every market in one CoinGecko request,
 reads each coin by its id, and caches a row per market in `market_price` (which
-replaced the single-row `eth_price`, left in place for an older copy). A partial
+replaced the single-row `eth_price`, dropped at startup since 3.1.3 once its ETH price is
+carried across). A partial
 answer caches what came back without the cooldown, so a missing BTC never holds ETH
 back; a coin left out counts as asked (`missingAt`) for as long as the caller would
 accept a cached price, so it costs one request per window, not one per caller.

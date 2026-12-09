@@ -2526,6 +2526,9 @@ function refreshHints(form, trade, stage) {
     if (el) el.innerHTML = html;
   };
 
+  // What the stored transaction cost in gas, under the field it informs.
+  if (TX_FIELDS[stage]) set(`${stage}_gas_usd`, gasHint(trade, stage));
+
   // Declared before the first branch that reads it. The borrow branch below
   // used `c` while the `const` still sat further down, so every keystroke in a
   // borrow form with both an amount and an APR threw a ReferenceError and the
@@ -5680,9 +5683,62 @@ function checkStage(key) {
     if (checkRuns.get(key)?.promise === promise) checkRuns.delete(key);
     renderTxCard(key);
     refreshCheckCounts();
+    refreshGasHint(key);
   });
   checkRuns.set(key, { hash: stored.hash, basis, promise });
   return promise;
+}
+
+/**
+ * What a stage's stored transaction cost the wallet in gas, as its check read
+ * it, for the hint under that stage's gas field: never typed in for the reader,
+ * since a swap's Costs & Fees also hold the DEX's own fee, which no receipt
+ * states. Empty with no hash, on a platform that records no gas, or when the
+ * wallet did not pay it (a relayer did); a stage with a hash not checked yet
+ * asks once (`queueCheck`), and the hint is written when the answer lands.
+ */
+function gasHint(t, stage) {
+  if (!t?.id || !TX_FIELDS[stage] || !tracksGas(t) || t.wallet_id == null) return '';
+  // The hashes are read with the Wallets tab; a stage form on Trades opened
+  // before it asks for them once, and is written again when they land.
+  if (state.stageTxs === null) {
+    if (!stageTxsAsked) {
+      stageTxsAsked = true;
+      loadStageTxs().then(() => refreshGasHint(txKey(t.id, stage)));
+    }
+    return '';
+  }
+  const stored = state.stageTxs[t.id]?.[stage];
+  if (!stored) return '';
+  const key = txKey(t.id, stage);
+  const c = state.txCheck[key];
+  // The gas is the transaction's alone, so any check of this hash will do,
+  // whatever figures it was judged against.
+  const r = c && c.hash === stored.hash ? c.r : null;
+  if (!r) {
+    if (!state.txChecking.has(key)) queueCheck(key);
+    return '';
+  }
+  const gas = r.gas;
+  if (!gas || !isNum(gas.eth)) return '';
+  const eth = `${gas.eth.toLocaleString('en-US', { maximumSignificantDigits: 2 })} ETH`;
+  const dollars = !isNum(gas.usd) ? null : printsZero(gas.usd, USD_DP) ? 'under $0.01' : usd(gas.usd);
+  const swap = stage === 'buy' || stage === 'sell';
+  return esc(`Gas on chain: ${dollars ? `${dollars} (${eth})` : eth}${swap ? ", plus the swap's own fee" : ''}`);
+}
+
+let stageTxsAsked = false;
+
+/** Write a stage form's gas hint once its check lands, if that form is open and its field not flagged. */
+function refreshGasHint(key) {
+  const [id, stage] = key.split(':');
+  const form = document.querySelector(`[data-stage-form="${CSS.escape(stage)}"][data-trade="${CSS.escape(id)}"]`);
+  if (!form) return;
+  const name = `${stage}_gas_usd`;
+  if (form.querySelector(`[data-field="${name}"]`)?.classList.contains('is-invalid')) return;
+  const el = form.querySelector(`[data-hint="${name}"]`);
+  const t = state.trades.find((x) => String(x.id) === id);
+  if (el && t) el.innerHTML = gasHint(t, stage);
 }
 
 /** The stages of `trades` whose check found them differing from their chain. */

@@ -43,19 +43,30 @@ function fail(message) {
 // there and answered "Nothing to change.".
 const dbFile = setting('DB') || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'myaave.db');
 if (!fs.existsSync(dbFile)) fail(`No database at ${dbFile}. Set ETHROUNDTRIP_DB to the ledger's path.`);
-// db.js writes on opening (its column check takes the write lock), so a user
-// who can read the ledger but not write it - anyone but the service's own -
-// was answered with SQLite's stack trace. Nothing has been written by then.
+// Asked before db.js is loaded, and never left to it: a user who can read the
+// ledger but not write it - anyone but the service's own - was answered with
+// SQLite's stack trace. db.js used to refuse such a user on opening, but only
+// by accident (a cache migration wrote every time), and since 3.1.3 opening an
+// up-to-date ledger writes nothing: a dry run went ahead and --apply died in
+// its first write. A ledger whose file or folder this user cannot write (the
+// folder holds its -wal and -shm) is refused here; db.js's own refusal below
+// stays for what this cannot see. Nothing has been written by then.
+const unwritable = () =>
+  fail(
+    `Cannot write ${dbFile} as this user. Run it as the user the service runs as, ` +
+      'for example: sudo -u <that user> node scripts/set-side.mjs. Nothing was written.',
+  );
+try {
+  fs.accessSync(dbFile, fs.constants.R_OK | fs.constants.W_OK);
+  fs.accessSync(path.dirname(dbFile), fs.constants.W_OK);
+} catch {
+  unwritable();
+}
 let db;
 try {
   ({ db } = await import('../db.js'));
 } catch (err) {
-  if (err?.code === 'SQLITE_READONLY' || err?.code === 'SQLITE_CANTOPEN') {
-    fail(
-      `Cannot write ${dbFile} as this user. Run it as the user the service runs as, ` +
-        'for example: sudo -u <that user> node scripts/set-side.mjs. Nothing was written.',
-    );
-  }
+  if (err?.code === 'SQLITE_READONLY' || err?.code === 'SQLITE_CANTOPEN') unwritable();
   throw err;
 }
 

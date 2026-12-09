@@ -797,7 +797,15 @@ export async function txTransfers(network, hash, address = null) {
         { chainid: chain.chainId, module: 'proxy', action: 'eth_getBlockByNumber', tag: r.blockNumber, boolean: 'false' },
         key,
       );
-      receipt = { ok: r.status === '0x1', at: Number(BigInt(block.timestamp)) * 1000, logs: r.logs ?? [] };
+      receipt = {
+        ok: r.status === '0x1',
+        at: Number(BigInt(block.timestamp)) * 1000,
+        logs: r.logs ?? [],
+        from: r.from,
+        gasUsed: r.gasUsed,
+        effectiveGasPrice: r.effectiveGasPrice,
+        l1Fee: r.l1Fee,
+      };
     }
   } catch (err) {
     if (err?.kind === 'unsupported') {
@@ -820,7 +828,27 @@ export async function txTransfers(network, hash, address = null) {
       tokenDecimal: String(DECIMALS[lower(l.address)] ?? 18),
     }))
     .filter((r) => DECIMALS[r.contractAddress] !== undefined);
-  return { ok: receipt.ok, at: receipt.at, transfers };
+  return { ok: receipt.ok, at: receipt.at, transfers, gasEth: gasPaidEth(receipt, address) };
+}
+
+/**
+ * What a transaction cost its sender in ETH - gas used at the price paid per
+ * unit, plus a rollup's L1 data fee where the receipt states one (Base,
+ * Optimism; Arbitrum's gas used includes it) - or null when the wallet did not
+ * send it (a relayer or a solver paid, and nothing was the wallet's to record)
+ * or the receipt does not say. Every chain here pays gas in ETH. A hint for
+ * Costs & Fees only: a swap's also includes the DEX's fee, which no receipt
+ * gives.
+ */
+export function gasPaidEth(receipt, address) {
+  if (!address || lower(receipt?.from) !== lower(address)) return null;
+  try {
+    if (receipt.gasUsed == null || receipt.effectiveGasPrice == null) return null;
+    const wei = BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice) + BigInt(receipt.l1Fee ?? 0);
+    return Number(wei) / 1e18;
+  } catch {
+    return null;
+  }
 }
 
 /**

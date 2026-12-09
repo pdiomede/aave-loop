@@ -1137,6 +1137,15 @@ await check('DELETE /api/alerts/ with a trailing slash deletes nothing', async (
   assert.equal((await api('GET', '/api/alerts/log')).data.alerts.length, 1);
 });
 
+await check('a PATCH to a trade that does not exist is 404, even with a body that would be refused', async () => {
+  const gone = (await api('POST', '/api/trades', borrow())).data.id;
+  await api('DELETE', `/api/trades/${gone}`);
+  // Judged first, the bad amount answered 400 naming a field to fix.
+  const r = await api('PATCH', `/api/trades/${gone}`, { borrow_amount: 'lots' });
+  assert.deepEqual([r.status, r.data.error], [404, 'Trade not found.']);
+  assert.equal((await api('PATCH', `/api/trades/${gone}`, { notes: 'x' })).status, 404);
+});
+
 await check('an id that is not plain digits reaches no row', async () => {
   const alertId = (await api('GET', '/api/alerts/log')).data.alerts[0].id;
   for (const id of [`0x${t2.id.toString(16)}`, `${t2.id}e0`, `${t2.id}.0`]) {
@@ -2463,16 +2472,20 @@ await check('a stage is checked against its transaction: a match, a typo with th
   const leg = (contract, from, to, amount, dec = 6) => ({
     address: contract, topics: [T, pad(from), pad(to)], data: `0x${BigInt(Math.round(amount * 10 ** dec)).toString(16)}`,
   });
-  const receipt = (iso, logs, status = '0x1') => ({ status, blockNumber: `0x${Math.floor(Date.parse(iso) / 12000).toString(16)}`, logs });
+  const receipt = (iso, logs, status = '0x1', gas = {}) => ({ status, blockNumber: `0x${Math.floor(Date.parse(iso) / 12000).toString(16)}`, logs, ...gas });
+  // Gas: 200,000 at 10 gwei is 0.002 ETH, sent by the wallet; with a rollup's
+  // L1 fee of 0.0005 ETH on top, 0.0025.
+  const paid = { from: SCAN, gasUsed: '0x30d40', effectiveGasPrice: '0x2540be400' };
   mock.es.receipts = {
     // The loan as typed, to the cent of a transfer with more places.
-    [hashOf(501)]: receipt(`${day}T21:51:35Z`, [leg(EURC_C, POOL, SCAN, 30000.004107)]),
+    [hashOf(501)]: receipt(`${day}T21:51:35Z`, [leg(EURC_C, POOL, SCAN, 30000.004107)], '0x1', paid),
     // The purchase: 30,012.40 spent and 12.659052 WETH in, typed as 30,021.40
     // and 12.6491 - within the search's 0.05% and 0.5%, so it was found.
-    [hashOf(502)]: receipt(`${day}T21:52:59Z`, [leg(EURC_C, SCAN, ROUTER, 30012.4), leg(WETH_C, ROUTER, SCAN, 12.659052369569256, 18)]),
+    [hashOf(502)]: receipt(`${day}T21:52:59Z`, [leg(EURC_C, SCAN, ROUTER, 30012.4), leg(WETH_C, ROUTER, SCAN, 12.659052369569256, 18)], '0x1',
+      { ...paid, l1Fee: '0x1c6bf52634000' }),
     // The repayment, a transfer of 30,001.095: typed 30,001.09, a wallet's
-    // truncation, it matches.
-    [hashOf(504)]: receipt(`${next}T13:10:59Z`, [leg(EURC_C, SCAN, POOL, 30001.095)]),
+    // truncation, it matches. Sent by a relayer, so its gas was not the wallet's.
+    [hashOf(504)]: receipt(`${next}T13:10:59Z`, [leg(EURC_C, SCAN, POOL, 30001.095)], '0x1', { ...paid, from: ROUTER }),
   };
   const t = (await api('POST', '/api/trades', loop(scanWallet.id, day, next, { buy_amount: '30021.4' }))).data;
   const db = new Database(path.join(tmp, 'api.db'));
@@ -2480,6 +2493,9 @@ await check('a stage is checked against its transaction: a match, a typo with th
   for (const [stage, n] of [['borrow', 501], ['buy', 502], ['sell', 503], ['repay', 504]]) put.run(t.id, stage, hashOf(n), new Date().toISOString());
   // Rates, so a difference can be valued in dollars (the rate service is offline here).
   db.prepare('UPDATE trades SET borrow_fx = 1.1, buy_fx = 1.1 WHERE id = ?').run(t.id);
+  // And ETH's close that day, for the gas: prices are offline here, and a
+  // close once fetched is read from the ledger.
+  db.prepare("INSERT OR REPLACE INTO market_close (market, day, price, fetched_at) VALUES ('ETH', ?, 3330.5, ?)").run(day, new Date().toISOString());
   db.close();
   const ask = (stage) => api('GET', `/api/trades/${t.id}/tx/${stage}/check`);
   const fig = (r, field) => r.data.figures.find((f) => f.field === field);
@@ -2491,6 +2507,8 @@ await check('a stage is checked against its transaction: a match, a typo with th
   assert.deepEqual(loan.data.issues, []);
   assert.deepEqual(fig(loan, 'borrow_amount'), { field: 'borrow_amount', chain: 30000, typed: 30000, unit: 'EURC', dp: 2, differs: false, worthUsd: null, small: false });
   assert.equal(loan.data.at, new Date(Math.floor(Date.parse(`${day}T21:51:35Z`) / 12000) * 12000).toISOString());
+  // The gas the wallet paid, at ETH's close that day ($3,330.50): 0.002 ETH is $6.66.
+  assert.deepEqual(loan.data.gas, { eth: 0.002, usd: 6.66 });
 
   const calls = mock.es.calls;
   const purchase = await ask('buy');
@@ -2506,7 +2524,12 @@ await check('a stage is checked against its transaction: a match, a typo with th
   await ask('buy');
   assert.equal(mock.es.calls, read, 'a transaction already read is not asked for again');
 
-  assert.equal(fig(await ask('repay'), 'repay_amount').differs, false);
+  // The L1 fee counts: 0.0025 ETH is $8.33 (8.32625 to the cent).
+  assert.deepEqual(purchase.data.gas, { eth: 0.0025, usd: 8.33 });
+  const repaid = await ask('repay');
+  assert.equal(fig(repaid, 'repay_amount').differs, false);
+  // A relayer's gas is no figure of the wallet's.
+  assert.equal(repaid.data.gas, null);
 
   // Etherscan knows no such sale: said, never a match.
   const sale = await ask('sell');
@@ -3957,6 +3980,35 @@ await check('set-platform refuses a ledger that does not exist, and creates none
   assert.ok(failed, 'a dry run on a missing ledger should exit non-zero');
   assert.match(String(failed.stderr), /No database at .*ledgr\.db/);
   assert.equal(fs.existsSync(path.dirname(missing)), false);
+});
+
+await check('the old eth_price table is dropped at startup, its ETH price carried to market_price first', async () => {
+  // Unread since market_price replaced it, and kept only for an older copy
+  // sharing the file; a ledger from before market_price must not lose its
+  // last ETH price, with or without the change columns it gained later.
+  const boot = (file) =>
+    execFileSync(process.execPath, ['--input-type=module', '-e', "const { closeDb } = await import('./db.js'); closeDb();"], {
+      cwd: root,
+      env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: file },
+      stdio: 'ignore',
+    });
+  for (const [name, ddl, row, change24h] of [
+    ['bare', '', "(1, 3210.5, '2026-11-01T00:00:00Z')", null],
+    ['full', ', change_1h REAL, change_24h REAL, change_7d REAL, change_30d REAL', "(1, 3100, '2026-11-01T00:00:00Z', 0.1, 1.5, -2, 4)", 1.5],
+  ]) {
+    const file = path.join(tmp, `eth-price-${name}.db`);
+    const old = new Database(file);
+    old.exec(`CREATE TABLE eth_price (id INTEGER PRIMARY KEY CHECK (id = 1), price REAL NOT NULL, fetched_at TEXT NOT NULL${ddl});
+      INSERT INTO eth_price VALUES ${row}`);
+    old.close();
+    boot(file);
+    boot(file);
+    const db = new Database(file, { readonly: true });
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'eth_price'").get(), undefined, `${name}: eth_price still there`);
+    const eth = db.prepare("SELECT price, change_24h FROM market_price WHERE market = 'ETH'").get();
+    db.close();
+    assert.deepEqual(eth, { price: name === 'bare' ? 3210.5 : 3100, change_24h: change24h }, name);
+  }
 });
 
 await check('a new ledger is private: its folder 700, its file 600', async () => {

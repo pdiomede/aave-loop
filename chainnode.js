@@ -223,7 +223,16 @@ export async function nodeReceipt(network, hash) {
   try {
     const r = await rpc(url, 'eth_getTransactionReceipt', [hash]);
     if (!r) return null;
-    return { ok: r.status === '0x1', at: await blockTime(url, num(r.blockNumber)), logs: r.logs ?? [] };
+    return {
+      ok: r.status === '0x1',
+      at: await blockTime(url, num(r.blockNumber)),
+      logs: r.logs ?? [],
+      // Who sent it and what it cost them, for the gas hint (`gasPaidEth`).
+      from: r.from,
+      gasUsed: r.gasUsed,
+      effectiveGasPrice: r.effectiveGasPrice,
+      l1Fee: r.l1Fee,
+    };
   } catch (err) {
     if (err instanceof NodeError) throw new NodeError(hide(err.message, url), err.kind === 'range' ? 'busy' : err.kind);
     throw new NodeError('The node could not be asked.');

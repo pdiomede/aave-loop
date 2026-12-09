@@ -12,6 +12,10 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 - **The header's ticker shows PSOL** on a row of its own under SOL, with its 1h, 24h and 7d moves; the header is 16px taller to hold the fourth row.
 
+#### Trades tab
+
+- **A stage with a stored hash says what its transaction cost in gas,** under its Costs & Fees or Gas fee field while you edit it: "Gas on chain: $6.00 (0.002 ETH)", at ETH's close that day, a rollup's L1 fee included. A hint only, never filled in: a swap's cost also holds the DEX's fee, which no receipt states. Nothing is said when a relayer paid the gas.
+
 #### Stats tab
 
 - **By Platform shows each app's share of every column that adds up:** Closed, Borrowed, Interest paid and Fees paid each carry it in brackets beneath the figure, on the Stats tab and in the Statement PDF. Each is the figure over the column's Total, rounded on its own, so equal figures read the same share.
@@ -60,6 +64,13 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 - **`/api/prices` served prices it marked stale** rather than ask again, when `ETHROUNDTRIP_ALERT_POLL_MS` was under 150 s; its cache window now stays inside the freshness window.
 - **The API saved a trade's asset as ETH when a request named none:** a new short, or a long's first purchase, sent without `asset` took the column's default, so a SOL purchase could pass as ETH. It is refused now ("Pick an asset."), as the page already required; later edits need not repeat it.
+- **A PATCH to a trade that does not exist answers 404,** even with a body that would be refused; it answered 400 with a field to fix.
+
+### Removed
+
+#### Server, scripts and docs
+
+- **The old `eth_price` table is dropped at startup,** unread since prices moved to `market_price`; a ledger from before that has its last ETH price carried across first. Do not run a release before 3.1.3 on a database 3.1.3 has opened.
 
 ## [3.1.2] - 2026-12-07
 

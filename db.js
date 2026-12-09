@@ -121,16 +121,6 @@ db.exec(`
     updated_at  TEXT    NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS eth_price (
-    id         INTEGER PRIMARY KEY CHECK (id = 1),
-    price      REAL    NOT NULL,
-    fetched_at TEXT    NOT NULL,
-    change_1h  REAL,
-    change_24h REAL,
-    change_7d  REAL,
-    change_30d REAL
-  );
-
   CREATE TABLE IF NOT EXISTS market_price (
     market     TEXT    PRIMARY KEY,
     price      REAL    NOT NULL,
@@ -280,7 +270,8 @@ db.exec(`
  * (MARKETS in lib/calc.js; cbBTC is valued at BTC, WBTC at its own). It is on disk rather than in a
  * module variable so a restart starts warm and a second copy of the app sees
  * the same figure, which matters because both poll. It replaced `eth_price`,
- * whose single row (`id = 1`) could not hold a second coin.
+ * whose single row (`id = 1`) could not hold a second coin; that table is
+ * dropped at startup (below), its ETH price carried across first.
  */
 
 /**
@@ -405,17 +396,6 @@ const FX_COLUMN_TYPES = [
   ['fx_source', 'TEXT'],
 ];
 
-// Both halves are needed, and a change to only one of them is the bug this
-// pairing exists to prevent: the DDL above serves a database being created now,
-// and this list serves every one that already exists, since CREATE TABLE IF NOT
-// EXISTS will not touch a table it finds.
-const ETH_MARKET_COLUMNS = [
-  ['change_1h', 'REAL'],
-  ['change_24h', 'REAL'],
-  ['change_7d', 'REAL'],
-  ['change_30d', 'REAL'],
-];
-
 // What each stage's transaction cost in gas, typed in dollars. Nullable on
 // purpose: every trade recorded before fees were asked for has none, and an
 // unrecorded fee is not a free one, so it stays NULL rather than becoming 0.
@@ -496,19 +476,27 @@ db.transaction(() => {
   // Deleting a wallet looks its trades up by it, and so does the foreign key.
   db.exec('CREATE INDEX IF NOT EXISTS idx_trades_wallet ON trades (wallet_id)');
   addMissingColumns('alerts', ALERT_MARKET_COLUMNS);
-  addMissingColumns('eth_price', ETH_MARKET_COLUMNS);
   addMissingColumns('bot_state', BOT_STATE_COLUMNS);
-  // ETH's last price, carried from the old cache into the new one so the first
-  // boot after the move starts warm, as every restart does. OR IGNORE leaves a
-  // row already there alone, so this runs on every boot and changes nothing
-  // after the first. `eth_price` itself stays: an older copy of the app pointed
-  // at this same file still reads and writes it.
-  db.exec(`
-    INSERT OR IGNORE INTO market_price
-      (market, price, fetched_at, change_1h, change_24h, change_7d, change_30d)
-    SELECT 'ETH', price, fetched_at, change_1h, change_24h, change_7d, change_30d
-      FROM eth_price WHERE id = 1
-  `);
+  // The single-row ETH cache `market_price` replaced, unread since. It was kept
+  // while an older copy of the app might share this file; dropped in 3.1.3,
+  // by the owner's call, so an install older than that must not be run on this
+  // database again (NEXT.md). A ledger from before `market_price` still has its
+  // ETH price carried across first, so its first boot starts warm; OR IGNORE
+  // leaves a row already there alone. Its 1h-30d columns came later, so only
+  // the ones it has are read.
+  const old = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'eth_price'").get();
+  if (old) {
+    const has = new Set(db.prepare('PRAGMA table_info(eth_price)').all().map((c) => c.name));
+    const changes = ['change_1h', 'change_24h', 'change_7d', 'change_30d'];
+    const pick = changes.map((c) => (has.has(c) ? c : 'NULL'));
+    db.exec(`
+      INSERT OR IGNORE INTO market_price
+        (market, price, fetched_at, ${changes.join(', ')})
+      SELECT 'ETH', price, fetched_at, ${pick.join(', ')}
+        FROM eth_price WHERE id = 1
+    `);
+    db.exec('DROP TABLE eth_price');
+  }
 }).immediate();
 
 export const FIELDS = [

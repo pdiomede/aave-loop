@@ -889,7 +889,11 @@ app.patch('/api/trades/:id', async (req, res, next) => {
     // The trade's asset only names the fields in an error ("cbBTC purchased
     // must be a number"); the checks below run on the row as read in the lock.
     const stored = selectOne.get(id);
-    const patch = normalise(req.body || {}, { requireBorrow: false, asset: stored?.asset, side: stored?.side });
+    // A trade that is not there is the answer, whatever the body says: judged
+    // first, a bad body to a deleted trade answered 400 with a field to fix,
+    // for a trade no fix could save. Deleted meanwhile, the lock below says so.
+    if (!stored) return res.status(404).json({ error: 'Trade not found.' });
+    const patch = normalise(req.body || {}, { requireBorrow: false, asset: stored.asset, side: stored.side });
 
     const row = await withTradeLock(id, async () => {
       // The lock only orders writers in this process. The other copy of the
@@ -1780,6 +1784,20 @@ app.post('/api/trades/:id/tx/:stage/find', async (req, res, next) => {
  * audit's notes about anything but the figures and the date, which the page
  * draws itself (the date on its reader's calendar).
  */
+/**
+ * What the transaction cost the wallet in gas, for the hint under its Costs &
+ * Fees field: `{ eth, usd }`, `usd` at ETH's close on the transaction's UTC day
+ * (null until that close is out, or when it cannot be had), or null when the
+ * wallet did not pay it. Never written into the trade: a swap's fee also holds
+ * the DEX's own, which no receipt states.
+ */
+async function gasPaid(tx) {
+  if (!Number.isFinite(tx?.gasEth)) return null;
+  const day = new Date(tx.at).toISOString().slice(0, 10);
+  const { prices } = await closingPrices(day, ['ETH']);
+  return { eth: tx.gasEth, usd: Number.isFinite(prices.ETH) ? asPrinted(tx.gasEth * prices.ETH) : null };
+}
+
 app.get('/api/trades/:id/tx/:stage/check', async (req, res, next) => {
   try {
     const target = txTarget(req, res);
@@ -1822,6 +1840,7 @@ app.get('/api/trades/:id/tx/:stage/check', async (req, res, next) => {
       at: new Date(tx.at).toISOString(),
       figures: audit.verdict === 'unchecked' || !stageRecorded(now, stage) ? [] : stageFigures(now, stage, wallet, tx),
       issues: audit.issues.filter((i) => i.kind === 'other').map(({ level, note }) => ({ level, note })),
+      gas: await gasPaid(tx),
     });
   } catch (err) {
     next(err);
