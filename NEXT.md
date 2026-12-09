@@ -5,10 +5,11 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 ## Where it stands (9 Dec)
 
-The VPS runs 3.1.2 as of `868835a` on Node 24. **3.1.3 is on `main` as `6f88da5` and
-is not deployed: pull and restart** (step 1), no migration, no new setting, no inline
-script, no BotFather change. Then `sudo -u www-data git log -1 --oneline` on the VPS
-shows `6f88da5` and the footer reads v3.1.3; see the 3.1.3 section below for what to
+The VPS runs 3.1.2 as of `868835a` on Node 24. **3.1.3 is on `main` and is not
+deployed: pull and restart** (step 1), no migration, no new setting, no inline script,
+no BotFather change. It went out in two commits on one day, `6f88da5` and the By
+Platform statement after it, so `sudo -u www-data git log -1 --oneline` on the VPS
+should show the By Platform commit, not `6f88da5`, and the footer reads v3.1.3; see the 3.1.3 section below for what to
 check. Everything up to 3.1.2 is deployed, the 7 Dec evening's bug-hunt round
 included. The sections after this one are the record of what each release needed. UptimeRobot watches the seven sites and, with its own
 `uptimerobot` login, the app itself (step 7), all up since 7 Dec.
@@ -59,23 +60,27 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 `/home/paolo/backup/aaveloop` holds one `myaave-...db` from 03:00 every night, 11 to
 24 Nov, fourteen in all as `--keep 14` asks.
 
-## 3.1.3 (9 Dec): Statement PDF on two pages, EURC last, Fetch rates focus
+## 3.1.3 (9 Dec): Statement PDF on two pages with By Platform, EURC last, Fetch rates focus
 
 Not deployed yet. No migration, no new setting, no inline script (the landing page's
 CSP hashes are unchanged): pull and restart, as in step 1.
 
 What changed: By currency lists EURC after the dollar coins, on Stats and in the
-Statement PDF; the PDF runs to two pages, By month closed in one column on the first
-and By currency and asset on the second, each page numbered; the dollars note now
-names the one figure not in dollars; Stats' Fetch rates keeps focus.
+Statement PDF; the PDF runs to two pages, By Month closed in one column on the first
+and By Platform (closed trades only) then By Currency and Asset on the second, each
+page numbered; By currency and By month closed are titled By Currency and By Month
+closed; the dollars note now names the one figure not in dollars; Stats' Fetch rates
+keeps focus.
 
 To check after the pull, behind the password:
 
 - The footer reads v3.1.3.
-- Stats > By currency: EURC is the last coin, after DAI.
+- Stats > By Currency: EURC is the last coin, after DAI; the card and By Month
+  closed carry their new titles.
 - Stats > Statement on the current year: two pages, every closed month listed down
-  page 1 newest first, By currency and asset and the ECB note on page 2, "Page 1 of 2"
-  and "Page 2 of 2" at the bottom right.
+  page 1 newest first; on page 2 By Platform with no Open column, its Total matching
+  the overview's closed figures, then By Currency and Asset and the ECB note; "Page 1
+  of 2" and "Page 2 of 2" at the bottom right.
 
 ## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit, the chain check
 

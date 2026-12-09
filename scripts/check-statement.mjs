@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { statsYear } from '../lib/calc.js';
 import { LOGO } from '../lib/logo.js';
 import { logoFromPng } from './make-logo.mjs';
-import { statementPdf, statementFileName, pdfString, closedTrades } from '../lib/statement.js';
+import { statementPdf, statementFileName, pdfString, closedTrades, textWidth } from '../lib/statement.js';
 
 let passed = 0;
 function check(name, fn) {
@@ -265,7 +265,7 @@ check('a closed euro trade with no rate is "no rate", not $0.00', () => {
   assert.ok(!shows(pdf, 'No trades have been closed yet.'));
 });
 
-check('a full year - twelve months, every coin, a warning - fits its two pages', () => {
+check('a full year - twelve months, every coin and platform, a warning - fits its two pages', () => {
   const coins = ['USDT', 'EURC', 'DAI', 'USDC', 'GHO'];
   const year = Array.from({ length: 12 }, (_, i) => {
     const currency = coins[i % coins.length];
@@ -282,6 +282,10 @@ check('a full year - twelve months, every coin, a warning - fits its two pages',
       // for cbBTC and WBTC, a SOL's for SOL and PSOL, each in its range.
       ...[{}, { asset: 'cbbtc', buy_eth: 1.2, sell_eth: 1.2 }, { asset: 'wbtc', buy_eth: 1.2, sell_eth: 1.2 },
         { asset: 'sol', buy_eth: 900, sell_eth: 900 }, { asset: 'psol', buy_eth: 900, sell_eth: 900 }][i % 5],
+      // Every platform in turn, and one from before the platform was asked.
+      platform: ['aave', 'etherfi', 'morpho', 'jupiter', 'kamino', null][i % 6],
+      // A fee not recorded on an app that tracks gas, so its chip is drawn.
+      ...(i === 6 ? { sell_gas_usd: null } : {}),
     });
   });
   // Closed without a rate, so the warning line and every chip are drawn.
@@ -289,17 +293,79 @@ check('a full year - twelve months, every coin, a warning - fits its two pages',
   const pdf = build(year);
   assert.equal(pdf.match(/\/Type \/Page\b(?!s)/g).length, 2);
   const [first, second] = pageStreams(pdf);
-  // By month closed on the first page, By currency and asset on the second.
-  for (const m of ['By month closed', 'Jan 2026', 'Jun 2026', 'Dec 2026']) assert.ok(shows(first, m), m);
-  assert.ok(!shows(second, 'By month closed'));
+  // By Month closed on the first page, By Platform and By Currency and Asset
+  // on the second.
+  for (const m of ['By Month closed', 'Jan 2026', 'Jun 2026', 'Dec 2026']) assert.ok(shows(first, m), m);
+  assert.ok(!shows(second, 'By Month closed'));
   for (const c of coins) assert.ok(shows(second, c), c);
-  for (const a of ['ETH', 'cbBTC', 'WBTC', 'SOL', 'PSOL', 'By currency and asset']) assert.ok(shows(second, a), a);
-  assert.ok(!shows(first, 'By currency and asset'));
+  for (const a of ['ETH', 'cbBTC', 'WBTC', 'SOL', 'PSOL', 'By Currency and Asset']) assert.ok(shows(second, a), a);
+  for (const p of ['By Platform', 'Aave', 'Ether.fi', 'Morpho', 'Jupiter', 'Kamino', 'Not recorded', 'not recorded']) {
+    assert.ok(shows(second, p), p);
+  }
+  assert.ok(!shows(first, 'By Currency and Asset') && !shows(first, 'By Platform'));
   assert.ok(shows(second, 'European Central Bank reference rate'), 'the note under the table it explains');
   // Nothing drawn below the bottom margin of either page (y counts up from the foot).
   for (const page of [first, second]) {
     const lowest = Math.min(...placed(page).map((p) => p.y));
     assert.ok(lowest >= 36, `${lowest}pt from the foot`);
+  }
+});
+
+check('By Platform opens the second page, over the closed trades alone', () => {
+  // At 0%, repaid at par. Aave: 11,000 - 10,000 - 2 - 1 = +997.00. Kamino, on
+  // Solana, records no gas: 5,300 - 5,000 = +300.00. Together +1,297.00, fees
+  // $3.00, ten days each. The open Morpho trade is in no figure.
+  const aave = trade({ loan: 10000, proceeds: 11000, buyGas: 2, sellGas: 1, month: '04', platform: 'aave' });
+  const kamino = trade({ loan: 5000, proceeds: 5300, buyGas: 0, sellGas: 0, month: '05', platform: 'kamino', asset: 'sol', buy_eth: 30, sell_eth: 30 });
+  const morpho = trade({ loan: 7777, buyGas: 1, month: '06', platform: 'morpho', open: true });
+  const pdf = build([aave, kamino, morpho]);
+  const [first, second] = pageStreams(pdf);
+  assert.ok(!shows(first, 'By Platform'));
+  const at = (s) => placed(second).find((p) => p.s === s);
+  assert.ok(at('By Platform') && at('By Currency and Asset'), 'both cards on the second page');
+  assert.ok(at('By Platform').y > at('By Currency and Asset').y, 'By Platform above By Currency');
+  assert.ok(shows(second, 'Aave') && shows(second, 'Kamino'));
+  assert.ok(!shows(pdf, 'Morpho') && !shows(pdf, '$7,777.00'), 'the open trade is left out');
+  assert.ok(!shows(pdf, 'OPEN'), 'no Open column on a closing statement');
+  const row = (label) => {
+    const y = at(label).y;
+    return placed(second).filter((p) => Math.abs(p.y - y) < 0.01).sort((a, b) => a.x - b.x).map((p) => p.s);
+  };
+  assert.deepEqual(row('Aave').slice(0, 8), ['Aave', '1', '$10,000.00', '$0.00', '$3.00', '10.0 days', '+$997.00', row('Aave')[7]]);
+  assert.deepEqual(row('Kamino').slice(0, 7), ['Kamino', '1', '$5,000.00', '$0.00', '$0.00', '10.0 days', '+$300.00']);
+  assert.deepEqual(row('Total').slice(0, 7), ['Total', '2', '$15,000.00', '$0.00', '$3.00', '10.0 days', '+$1,297.00']);
+});
+
+check('By Platform says when a fee total leaves a trade out', () => {
+  const pdf = build([trade({ loan: 10000, proceeds: 11000, buyGas: 2, sellGas: null, platform: 'aave' })]);
+  const [, second] = pageStreams(pdf);
+  // Under Aave's Fees paid and the Total's: the figure is short by that fee.
+  assert.equal(placed(second).filter((p) => p.s === 'not recorded').length, 2);
+});
+
+check('By Platform: no two figures on a row run into each other, at nine figures', () => {
+  const big = 123456789;
+  const pdf = build([
+    trade({ loan: big, proceeds: big + 12345678.9, buyGas: 12345.67, sellGas: null, platform: 'aave', borrow_apr: 5, repay_amount: big + 169118.89 }),
+    trade({ loan: big, proceeds: big - 12345678.9, buyGas: 12345.67, sellGas: 99.99, month: '04', platform: null }),
+    trade({ loan: 50000, proceeds: 52000, buyGas: 1, sellGas: 1, month: '05', currency: 'EURC', platform: 'etherfi' }),
+  ]);
+  const [, second] = pageStreams(pdf);
+  const runs = [...second.matchAll(/\/(F\d) ([\d.]+) Tf [\d. ]+ rg ([\d.]+) ([\d.]+) Td \(((?:[^()\\]|\\.)*)\) Tj/g)].map(
+    ([, font, size, x, y, s]) => ({ x: +x, y: +y, w: textWidth(s.replace(/\\(.)/g, '$1'), font, +size), s }),
+  );
+  const top = runs.find((r) => r.s === 'By Platform').y;
+  const bottom = runs.find((r) => r.s.startsWith('By Currency')).y;
+  const card = runs.filter((r) => r.y < top && r.y > bottom);
+  assert.ok(card.some((r) => r.s === '$246,913,578.00'), 'the nine-figure total is drawn');
+  const lines = new Map();
+  for (const r of card) lines.set(r.y.toFixed(1), [...(lines.get(r.y.toFixed(1)) ?? []), r]);
+  for (const line of lines.values()) {
+    line.sort((a, b) => a.x - b.x);
+    line.slice(1).forEach((r, i) => {
+      const prev = line[i];
+      assert.ok(prev.x + prev.w + 3 <= r.x, `"${prev.s}" runs into "${r.s}"`);
+    });
   }
 });
 

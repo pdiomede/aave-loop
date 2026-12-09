@@ -207,13 +207,16 @@ view calls, over the year's **closed trades only** (`closedTrades`, by `isRealiz
 it is a closing statement, so an open position is in no figure on it. It imports
 `calc.js` and `lib/logo.js`, the logo's PNG data written by `scripts/make-logo.mjs`
 (rerun it if `public/ETHRoundtrip_logo_96.png` changes; the checks fail until you do).
-It is two A4 pages by construction (`PAGES`): the overview, Performance and By month
-closed in one column, newest first as Stats lists it, on the first; By currency and
-asset and the note on rates on the second, each page under the brand and the period
-and numbered. A year has at most 12 months, `CURRENCIES` 5 coins and `ASSETS` 5, and
-the canvas throws rather than draw past a page's bottom margin, so a layout change
-that overflows fails `npm run check`; the fullest year leaves about 134pt on the
-first page and 445pt on the second. On one page the months went in two columns, Dec
+It is two A4 pages by construction (`PAGES`): the overview, Performance and By Month
+closed in one column, newest first as Stats lists it, on the first; By Platform (Stats'
+card over the closed trades, so without Open, its Total from `breakdownTotal`), then By
+Currency and Asset and the note on rates, on the second, each page under the brand and
+the period and numbered. A year has at most 12 months, `CURRENCIES` 5 coins, `ASSETS` 5
+and `PLATFORMS` 5 plus Not recorded, and the canvas throws rather than draw past a
+page's bottom margin, so a layout change that overflows fails `npm run check`; the
+fullest year leaves about 134pt on the first page and 229pt on the second. By
+Platform's columns are set so a nine-figure loan and an eight-figure gain keep clear
+of their neighbours, which a check measures. On one page the months went in two columns, Dec
 to Sep down the left, which read as a year that stopped in September. It is ASCII
 throughout - text beyond it as octal escapes, the logo (one image object, drawn on
 both pages) hex-encoded - so the xref offsets are string lengths.
@@ -779,7 +782,7 @@ bitcoin, can: locked together, a PSOL purchase left on the SOL a Solana platform
 starts on could only be deleted and entered again. `applyAsset`
 redraws the form's fields for a pick. Stats' By asset is `summaryReport().byAsset`,
 with a row for loans that bought nothing yet. The Statement PDF draws it as a second
-section of its By currency card ("By currency and asset"), which costs less than a
+section of its By Currency card ("By Currency and Asset"), which costs less than a
 card of its own; a closing statement has no nothing-bought row.
 
 ### Rules the code holds itself to

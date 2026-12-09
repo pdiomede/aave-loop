@@ -4612,8 +4612,8 @@ function renderStatsView() {
     // No wallet, would repeat the Total line beneath it.
     r.byWallet.some((b) => b.wallet !== null) && ['by-wallet', 'By wallet (All Platforms)', walletTable(r.byWallet, total)],
     ['by-asset', 'By asset (All Platforms)', assetTable(r.byAsset, total)],
-    ['by-currency', 'By currency (All Platforms)', currencyTable(r.byCurrency, total)],
-    ['by-month', 'By month closed (All Platforms)', monthTable(r.byMonth, { closed: r.closedCount, valued: r.valuedCount })],
+    ['by-currency', 'By Currency (All Platforms)', currencyTable(r.byCurrency, total)],
+    ['by-month', 'By Month closed (All Platforms)', monthTable(r.byMonth, { closed: r.closedCount, valued: r.valuedCount })],
     ['by-side', 'By Long/Short (All Platforms)', sideTable(r.bySide, { closed: r.closedCount, valued: r.valuedCount })],
   ]
     .filter(Boolean)
