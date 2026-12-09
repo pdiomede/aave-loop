@@ -1,4 +1,5 @@
 import {
+  printsZero,
   derive,
   summarize,
   summaryReport,
@@ -89,16 +90,10 @@ function amount(v, dp) {
   });
 }
 
-/**
- * Whether a figure rounds to all zeros at the precision it is printed to.
- *
- * Sign and colour are both decided on the figure as printed rather than as
- * held, because a minus or a red on digits that are all zero reads as a loss
- * that did not happen: a net gain of -0.0043 printed `-$0.00` in red, on a
- * trade that had in truth come out level. `signedPct` and `pctClass` below
- * already stated this rule for percentages; everything else now shares it.
- */
-const printsZero = (v, dp) => Number(Math.abs(v).toFixed(dp)) === 0;
+// Sign and colour are both decided on the figure as printed rather than as
+// held (`printsZero`, from lib/calc.js), because a minus or a red on digits that
+// are all zero reads as a loss that did not happen: a net gain of -0.0043
+// printed `-$0.00` in red, on a trade that had in truth come out level.
 
 function usd(v, digits = USD_DP) {
   if (!isNum(v)) return '';

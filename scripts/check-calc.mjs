@@ -45,6 +45,7 @@ import {
   isRealized,
   cents,
   sharesOf,
+  printsZero,
 } from '../lib/calc.js';
 import { tradesCsv, csvFileName } from '../lib/csv.js';
 
@@ -106,6 +107,24 @@ check('lib/calc.js imports nothing, so it still runs in the browser', () => {
   assert.doesNotMatch(src, /^\s*import[\s{*'"]/m);
   assert.doesNotMatch(src, /^\s*export\s[^;]*\sfrom\s/m);
   assert.doesNotMatch(src, /\bimport\s*\(/);
+});
+
+check('a figure prints as zero only when its digits do, and every formatter asks the one test', () => {
+  // -0.049999999999999996 stands for -0.05: its digits print 0.1 at one place,
+  // and on the raw float the test called it zero, so it showed as "0.1%",
+  // grey, with no minus. The same at two places for -0.005, "$0.01".
+  assert.equal(printsZero(-0.049999999999999996, 1), false);
+  assert.equal(printsZero(-0.0049999999999999996, 2), false);
+  // Below the half it is zero, whichever side of zero.
+  assert.equal(printsZero(-0.04, 1), true);
+  assert.equal(printsZero(0.0049, 2), true);
+  assert.equal(printsZero(0, 2), true);
+  assert.equal(printsZero(-0.01, 2), false);
+  // The page, the Statement and Telegram each kept a copy; one went wrong.
+  for (const file of ['../public/app.js', '../lib/statement.js', '../format.js']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /toFixed\([^)]*\)\) === 0/, `${file} tests for zero itself`);
+  }
 });
 
 /* ---------------------------------------------------------- held positions */

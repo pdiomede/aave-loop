@@ -12,7 +12,7 @@
  * look like two different figures.
  */
 
-import { asDecimal, assetMeta } from './lib/calc.js';
+import { asDecimal, assetMeta, printsZero } from './lib/calc.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -60,7 +60,7 @@ export function fmtDate(iso) {
  * same went for "-0.0%". Rounding first and deciding after means a figure that
  * prints as zero reads as zero.
  */
-const signOf = (v, dp) => (Number(Math.abs(v).toFixed(dp)) === 0 ? '' : v < 0 ? '-' : '');
+const signOf = (v, dp) => (printsZero(v, dp) ? '' : v < 0 ? '-' : '');
 
 export const usd = (v) => (isNum(v) ? `${signOf(v, 2)}$${n2(Math.abs(v))}` : MISSING);
 
@@ -70,7 +70,7 @@ export const usd = (v) => (isNum(v) ? `${signOf(v, 2)}$${n2(Math.abs(v))}` : MIS
  * `|| '+'` put one there too, so the chat read "+$0.00" and "24h +0.0%" where
  * the page beside it read "$0.00" and "0.0%".
  */
-const plusOf = (v, dp) => signOf(v, dp) || (Number(Math.abs(v).toFixed(dp)) === 0 ? '' : '+');
+const plusOf = (v, dp) => signOf(v, dp) || (printsZero(v, dp) ? '' : '+');
 
 export const signedUsd = (v) =>
   isNum(v) ? `${plusOf(v, 2)}$${n2(Math.abs(v))}` : MISSING;

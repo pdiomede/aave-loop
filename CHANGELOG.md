@@ -40,6 +40,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 - **An estimate never said "old price" once the page lost the server:** it kept the server's last verdict for good. The page now judges a price's age as it draws, so the chip and the hero's line appear once the price is past the freshness window.
 - **"ETH Roundtrip" wrapped to two lines in the header between 761 and about 950px:** the ticker keeps only 24h up to 960px now, and the header's gaps narrow there.
 - **The narrowest phones' tighter ticker gap did nothing:** it was set on rows that have no box; on the ticker it leaves a six-figure BTC 12px to spare, not 4.
+- **A figure just under a half at its last place lost its minus:** one standing for -0.05 printed "0.1%", grey, with no minus, on the page, the Statement PDF and in Telegram. Sign and colour now come from the digits as printed, by one shared test.
 
 #### Stats tab
 

@@ -397,6 +397,9 @@ await check("Telegram's percentages are grouped in the thousands, signed as prin
   // printed 4321.87% beside a grouped +$186.40.
   assert.equal(pct2(4321.874), '4,321.87%');
   assert.equal(signedPct2(4321.874), '+4,321.87%');
+  // The sign from the digits as printed: -0.049999999999999996 stands for
+  // -0.05 and prints 0.1, and the minus was dropped as if it printed 0.0.
+  assert.equal(pct1(-0.049999999999999996), '-0.1%');
   assert.equal(signedPct2(-1234.5), '-1,234.50%');
   assert.equal(pct1(-1234.56), '-1,234.6%');
   assert.equal(pct1(12.34), '+12.3%');
