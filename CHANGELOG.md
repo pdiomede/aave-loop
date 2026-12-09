@@ -59,6 +59,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 #### Trades tab
 
 - **A trade's dates no longer run under the Amount column:** short of room, the table squeezed the Trade date to one date's width; the range now stays whole and the table scrolls.
+- **A year picked or tabbed to stays in view,** on Trades and Stats when the years overflow (a phone, a long ledger): it is centred, where it sat half-hidden under the edge's fade; and in Windows' high-contrast mode the chosen year is outlined.
 
 #### Stats tab
 

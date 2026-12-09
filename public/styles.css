@@ -582,6 +582,16 @@ a.brand {
   }
 }
 
+/* Windows' high-contrast mode drops backgrounds and shadows, which are all
+   that mark the chosen year now that it is no taller than the others, as the
+   open folder tab was. An outline it keeps, in its own highlight colour. */
+@media (forced-colors: active) {
+  .years--folders .years__tab.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .years--folders .years__tab {
     transition: none;

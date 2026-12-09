@@ -4998,6 +4998,23 @@ function syncYearsOverflow({ reveal = false } = {}) {
 // The year each row last brought into view, by the attribute its tabs carry.
 const yearsRevealed = {};
 
+/**
+ * Scroll a year clear of the row's fades. An edge with more beyond it fades
+ * over its last 48px (styles.css, `.fade-left`/`.fade-right`), and a year
+ * brought only as far as the edge sat under it: 2021 picked on a phone was
+ * chosen but faded, and one reached by Tab was left part past the edge. So
+ * it is centred; the row's scroll stops at either end, where no fade is drawn.
+ * Measured on screen: `offsetLeft` counts from the page, not the row.
+ */
+const YEARS_FADE = 48;
+
+function keepYearClear(row, tab) {
+  const box = row.getBoundingClientRect();
+  const r = tab.getBoundingClientRect();
+  if (r.left >= box.left + YEARS_FADE && r.right <= box.right - YEARS_FADE) return;
+  row.scrollLeft += r.left + r.width / 2 - (box.left + box.width / 2);
+}
+
 function syncYearsRow(row, reveal) {
   const over = row.scrollWidth > row.clientWidth + 1;
   const open = row.querySelector('.is-active');
@@ -5008,13 +5025,7 @@ function syncYearsRow(row, reveal) {
   const kind = attr?.name ?? '';
   if (reveal !== 'force' && yearsRevealed[kind] === which) reveal = false;
   if (open) yearsRevealed[kind] = which;
-  if (over && reveal && open) {
-    // Measured on screen: `offsetLeft` counts from the page, not the row.
-    const box = row.getBoundingClientRect();
-    const tab = open.getBoundingClientRect();
-    if (tab.left < box.left) row.scrollLeft -= box.left - tab.left;
-    else if (tab.right > box.right) row.scrollLeft += tab.right - box.right;
-  }
+  if (over && reveal && open) keepYearClear(row, open);
   row.classList.toggle('is-overflowing', over);
   row.classList.toggle('fade-left', over && row.scrollLeft > 1);
   row.classList.toggle('fade-right', over && row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
@@ -8010,6 +8021,13 @@ function wire() {
     true,
   );
   window.addEventListener('resize', () => syncYearsOverflow({ reveal: 'force' }));
+  // A year reached by Tab, kept clear of the fades as a picked one is: the
+  // browser scrolls a focused button only as far as the edge, or not at all.
+  document.addEventListener('focusin', (e) => {
+    const tab = e.target.closest?.('.years__tab');
+    const row = tab?.closest('.years--folders.is-overflowing');
+    if (row) keepYearClear(row, tab);
+  });
   // A plain mouse wheel scrolls the tab row sideways while it overflows: with
   // no scrollbar, a mouse without a sideways wheel had no way to the years
   // past the edge.
