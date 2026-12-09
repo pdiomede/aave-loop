@@ -5,12 +5,12 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 ## Where it stands (9 Dec)
 
-**The VPS runs 3.1.3 as of `f7d4de6`, deployed on 9 Dec**, with the bot's `/` menu
-re-pasted in @BotFather, so it names PSOL. **Waiting for it: three later 3.1.3 commits,**
-`263850e` (a Sell date column after Sell price), `5b5a9d0` (the year picker on
-Trades and Stats as a segmented control) and `9aab676` (History's chips kept per
-year; the page 1320px wide, so a trade's dates stay off Amount): page-only, no migration, no setting, no
-inline script, so a pull and restart (the 3.1.3 section's "Waiting since 9 Dec"). Its first start
+**The VPS runs 3.1.3 as of `4f4e27c`, its code through `9aab676`, deployed on 9 Dec**,
+with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. Nothing is waiting
+for it. The evening's pull brought `263850e` (a Sell date column after Sell price),
+`5b5a9d0` (the year picker on Trades and Stats as a segmented control) and `9aab676`
+(History's chips kept per year; the page 1320px wide, so a trade's dates stay off
+Amount), page-only, by a pull and restart. Its first start
 dropped `eth_price`: never run a release older than 3.1.3 on that database, and never
 restore a backup taken since onto an older install. 3.1.3 went out in fifteen code
 commits on 9 Dec, `6f88da5`, `a9e0bb9` (By Platform on the statement), `89d51bc` (the
@@ -22,7 +22,7 @@ header's ticker and in `/price` and `/watch`), `bf8b53e` (the ticker and bot bug
 from the ledger in examples), `e2aa8b1` (a minus kept on a figure just under a half),
 `adfa857` (the bot's poll setting), `cca35b2` (the API requires the asset) and
 `2378728` (gas on chain as a hint, `eth_price` dropped, 404 for a missing trade), all
-under the one number, then `263850e`, `5b5a9d0` and `9aab676` (above, not deployed yet). See the
+under the one number, then `263850e`, `5b5a9d0` and `9aab676`. See the
 3.1.3 section below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
 evening's bug-hunt round included. The sections after this one are the record of what
 each release needed. UptimeRobot watches the seven sites and, with its own
@@ -76,7 +76,7 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 
 ## 3.1.3 (9 Dec): Statement PDF on two pages with By Platform, EURC last, PSOL in the ticker
 
-Deployed through `f7d4de6` on 9 Dec, with the bot's `/` menu re-pasted (step 4's
+Deployed through `f7d4de6` on 9 Dec, then through `9aab676` the same evening (below), with the bot's `/` menu re-pasted (step 4's
 text, which names PSOL under `price` and `watch`). No migration, no new setting, no
 inline script (the landing page's CSP hashes are unchanged).
 
@@ -133,15 +133,15 @@ To check after the pull, behind the password:
   one line, then on the next the rate as "+x% (annualized)" under a dollar figure, or
   the dollars under a rate.
 
-### Waiting since 9 Dec: `263850e`, `5b5a9d0` and `9aab676`
+### Deployed on 9 Dec, evening: `263850e`, `5b5a9d0` and `9aab676`
 
 Still v3.1.3 (one bump a day), page-only: no migration, no new setting, no inline
-script, so the landing page's CSP hashes stand and nginx is untouched. Pull and
-restart with the deploy command (step 1), then `sudo -u www-data git log -1 --oneline`
-lists `9aab676` or a later NEXT.md commit. A browser holding the old `styles.css` may
+script, so the landing page's CSP hashes stand and nginx is untouched. Deployed by a
+pull and restart (step 1); `sudo -u www-data git log -1 --oneline` lists `4f4e27c`,
+the NEXT.md commit after `9aab676`. A browser holding the old `styles.css` may
 need one hard reload.
 
-To check after the pull, behind the password:
+What to look at behind the password, if not yet done:
 
 - Trades: a Sell date column after Sell price, a dash on a trade not sold yet; its
   header sorts newest or oldest first, unsold trades last either way. On a phone each
