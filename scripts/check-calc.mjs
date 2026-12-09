@@ -1326,6 +1326,24 @@ check('open short with part of its loan unsold: only what was sold is bought bac
   near(closedAt.netGainUsd, -8, 'closed the same day');
 });
 
+check('By currency lists the euro coin after every dollar one, whatever it gained', () => {
+  // EURC gains the most here (sold for 36,000 at 1.1), DAI the least; by gain
+  // alone EURC came first. Dollar coins by gain, then EURC, then the unsold short.
+  const unsold = { ...shortOpen({ id: 54 }), sell_date: null, sell_amount: null, sell_eth: null, sell_gas_usd: null };
+  const r = summaryReport(
+    [
+      closed({ id: 51, borrow_currency: 'DAI', sell_amount: 31000 }),
+      closed({ id: 52, ...eur(1.1), sell_amount: 36000 }),
+      closed({ id: 53, borrow_currency: 'USDC' }),
+      unsold,
+    ],
+    AS_OF,
+  );
+  const gain = (c) => r.byCurrency.find((b) => b.currency === c).netGain;
+  assert.ok(gain('EURC') > gain('USDC') && gain('USDC') > gain('DAI'));
+  assert.deepEqual(r.byCurrency.map((b) => b.currency), ['USDC', 'DAI', 'EURC', null]);
+});
+
 check('Stats files a short not sold yet under no coin, and the CSV names none', () => {
   const unsold = { ...shortOpen({ id: 51 }), sell_date: null, sell_amount: null, sell_eth: null, sell_gas_usd: null };
   const r = summaryReport([closed({ id: 50 }), unsold], AS_OF);
