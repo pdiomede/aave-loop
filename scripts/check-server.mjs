@@ -389,7 +389,7 @@ const borrow = (over = {}) => ({
   side: 'long',
   ...over,
 });
-const buy = { buy_date: '2026-09-01', buy_amount: '30000', buy_eth: '10', buy_gas_usd: '3' };
+const buy = { asset: 'eth', buy_date: '2026-09-01', buy_amount: '30000', buy_eth: '10', buy_gas_usd: '3' };
 
 await check("Telegram's percentages are grouped in the thousands, signed as printed", async () => {
   const { pct1, pct2, signedPct2 } = await import('../format.js');
@@ -434,7 +434,7 @@ await check('a goal refused on a trade with no open position says so in its side
   assert.equal(long.status, 400);
   assert.equal(long.data.error, 'A price alert only applies while the ETH is held.');
   // A short never holds its asset: its position is open from its sale to its buy-back.
-  const short = (await api('POST', '/api/trades', borrow({ side: 'short', borrow_amount: '10' }))).data;
+  const short = (await api('POST', '/api/trades', borrow({ side: 'short', asset: 'eth', borrow_amount: '10' }))).data;
   const r = await api('PUT', `/api/trades/${short.id}/alert`, { goal_price: 3000 });
   assert.equal(r.status, 400);
   assert.equal(r.data.error, 'A price alert only applies while the short is open: sold, and not yet rebought.');
@@ -471,6 +471,30 @@ await check('a new trade must say where it was run, Aave, Ether.fi or Morpho, by
   await api('DELETE', `/api/trades/${morpho.data.id}`);
 });
 
+await check('the request that commits a trade to an asset must name it: a short\'s loan, a long\'s first purchase', async () => {
+  // The column's default is ETH, so a SOL purchase of 100 at $150 sent with
+  // no asset saved as ETH, inside ETH's price range.
+  const sol = { buy_date: '2026-09-01', buy_amount: '15000', buy_eth: '100', buy_gas_usd: '1' };
+  const short = await api('POST', '/api/trades', borrow({ side: 'short', borrow_amount: '10', borrow_apr: '2' }));
+  assert.deepEqual([short.status, short.data.field, short.data.error], [400, 'asset', 'Pick an asset.']);
+  const bought = await api('POST', '/api/trades', borrow(sol));
+  assert.deepEqual([bought.status, bought.data.field], [400, 'asset']);
+  const t = (await api('POST', '/api/trades', borrow())).data;
+  const first = await api('PATCH', `/api/trades/${t.id}`, sol);
+  assert.deepEqual([first.status, first.data.field], [400, 'asset']);
+  const toShort = await api('PATCH', `/api/trades/${t.id}`, { side: 'short', borrow_amount: '10' });
+  assert.deepEqual([toShort.status, toShort.data.field], [400, 'asset']);
+  // Named, it saves; once recorded, an edit need not repeat it.
+  const named = await api('PATCH', `/api/trades/${t.id}`, { ...sol, asset: 'sol', platform: 'jupiter' });
+  assert.equal(named.status, 200, JSON.stringify(named.data));
+  assert.equal(named.data.asset, 'sol');
+  const edit = await api('PATCH', `/api/trades/${t.id}`, { buy_amount: '15100' });
+  assert.equal(edit.status, 200, JSON.stringify(edit.data));
+  assert.equal(edit.data.asset, 'sol');
+  // A long's loan alone names nothing yet, and needs none.
+  assert.equal((await api('POST', '/api/trades', borrow())).status, 201);
+});
+
 await check('a new trade must say whether it was opened long or short, by id in any case', async () => {
   const { side, ...none } = borrow();
   const missing = await api('POST', '/api/trades', none);
@@ -480,7 +504,7 @@ await check('a new trade must say whether it was opened long or short, by id in 
   assert.equal(other.status, 400);
   assert.equal(other.data.field, 'side');
   assert.equal(other.data.error, 'Pick long or short.');
-  const upper = await api('POST', '/api/trades', borrow({ side: ' SHORT ' }));
+  const upper = await api('POST', '/api/trades', borrow({ side: ' SHORT ', asset: 'eth' }));
   assert.equal(upper.status, 201);
   assert.equal(upper.data.side, 'short');
   // Changed, but never cleared.
@@ -941,6 +965,7 @@ await check('an amount that prints as 0.00 is refused', async () => {
   // Saved, this was a holding trade bought at $0.00 an ETH.
   const r = await api('POST', '/api/trades', {
     ...borrow({ borrow_amount: '0.004' }),
+    asset: 'eth',
     buy_date: '2026-09-01',
     buy_amount: '0.004',
     buy_eth: '0.000002',
@@ -969,7 +994,7 @@ await check('notes are cut at 2000 characters, never inside one', async () => {
 await check('a quantity that prints as 0.0000 is refused, in its asset\'s places', async () => {
   // 0.00004 ETH for 0.12 USDC saved, and read "Bought 0.0000 ETH".
   const r = await api('POST', '/api/trades', {
-    ...borrow(), buy_date: '2026-09-01', buy_amount: '0.12', buy_eth: '0.00004', buy_gas_usd: '0',
+    ...borrow(), asset: 'eth', buy_date: '2026-09-01', buy_amount: '0.12', buy_eth: '0.00004', buy_gas_usd: '0',
   });
   assert.equal(r.status, 400);
   assert.equal(r.data.field, 'buy_eth');
@@ -1073,7 +1098,7 @@ await check('amounts typed with a decimal comma read as written', async () => {
 // 10,000 USDC borrowed today and spent on 4 ETH, $1 + $3 of fees: an open
 // position to set goals on.
 const t2 = (await api('POST', '/api/trades', borrow({ borrow_date: today, borrow_amount: '10000', borrow_gas_usd: '1' }))).data;
-await api('PATCH', `/api/trades/${t2.id}`, { buy_date: today, buy_amount: '10000', buy_eth: '4', buy_gas_usd: '3' });
+await api('PATCH', `/api/trades/${t2.id}`, { asset: 'eth', buy_date: today, buy_amount: '10000', buy_eth: '4', buy_gas_usd: '3' });
 
 await check('an alert goal under $1 is refused, and its preview is empty', async () => {
   const r = await api('PUT', `/api/trades/${t2.id}/alert`, { goal_price: '0.5' });
@@ -1145,7 +1170,7 @@ await check('Delete all deletes only up to the newest alert the page showed', as
   // Two holding trades, a goal on each; the page saw only the first.
   const held = async () => {
     const t = (await api('POST', '/api/trades', borrow({ borrow_date: today }))).data;
-    await api('PATCH', `/api/trades/${t.id}`, { buy_date: today, buy_amount: '30000', buy_eth: '10', buy_gas_usd: '3' });
+    await api('PATCH', `/api/trades/${t.id}`, { asset: 'eth', buy_date: today, buy_amount: '30000', buy_eth: '10', buy_gas_usd: '3' });
     return t;
   };
   const [a, b] = [await held(), await held()];
@@ -1556,7 +1581,7 @@ function twoLoops(w, day, next) {
 const loop = (wallet_id, day, next, over = {}) =>
   borrow({
     borrow_date: day, borrow_amount: '30000', borrow_currency: 'EURC', wallet_id,
-    buy_date: day, buy_amount: '30000', buy_eth: '12.6491', buy_gas_usd: '1',
+    asset: 'eth', buy_date: day, buy_amount: '30000', buy_eth: '12.6491', buy_gas_usd: '1',
     sell_date: next, sell_amount: '30127.92', sell_eth: '12.6491', sell_gas_usd: '1',
     repay_date: next, repay_amount: '30001.09',
     ...over,
@@ -1676,7 +1701,7 @@ await check("a short's loan is never another trade's purchase made in another co
   ];
   const long = (await api('POST', '/api/trades', borrow({
     borrow_date: day, borrow_amount: '34000', borrow_currency: 'USDC', wallet_id: scanWallet.id,
-    buy_date: day, buy_amount: '34000', buy_eth: '10', buy_gas_usd: '1',
+    asset: 'eth', buy_date: day, buy_amount: '34000', buy_eth: '10', buy_gas_usd: '1',
   }))).data;
   const short = (await api('POST', '/api/trades', borrow({
     side: 'short', asset: 'eth', borrow_date: day, borrow_amount: '10', borrow_currency: 'EURC', borrow_apr: '2', wallet_id: scanWallet.id,
@@ -1766,7 +1791,7 @@ await check('a repayment searched before its purchase, or before another loop\'s
   const first = (await api('POST', '/api/trades', loop(scanWallet.id, d2, n2, { repay_amount: '30000.5' }))).data;
   const second = (await api('POST', '/api/trades', borrow({
     borrow_date: n2, borrow_amount: '30000', borrow_currency: 'EURC', wallet_id: scanWallet.id,
-    buy_date: n2, buy_amount: '30000', buy_eth: '12.7', buy_gas_usd: '1',
+    asset: 'eth', buy_date: n2, buy_amount: '30000', buy_eth: '12.7', buy_gas_usd: '1',
   }))).data;
   const theirs = await find(first.id, 'repay');
   assert.equal(theirs.data.found, false, `another loop's purchase stored as this repayment: ${theirs.data.hash}`);
@@ -2142,7 +2167,7 @@ await check("another trade's purchase is never this one's repayment", async () =
     xfer(105, `${next}T13:20:00Z`, WETH_C, ROUTER, SCAN, 12.5, 18, 'WETH'),
     xfer(106, `${next}T14:00:00Z`, EURC_C, SCAN, POOL, 30001.09),
   ];
-  const a = (await api('POST', '/api/trades', borrow({ borrow_date: next, borrow_amount: '30000', borrow_currency: 'EURC', wallet_id: scanWallet.id, buy_date: next, buy_amount: '30000', buy_eth: '12.5', buy_gas_usd: '1' }))).data;
+  const a = (await api('POST', '/api/trades', borrow({ borrow_date: next, borrow_amount: '30000', borrow_currency: 'EURC', wallet_id: scanWallet.id, asset: 'eth', buy_date: next, buy_amount: '30000', buy_eth: '12.5', buy_gas_usd: '1' }))).data;
   const b = (await api('POST', '/api/trades', loop(scanWallet.id, day, next))).data;
   assert.equal((await find(a.id, 'buy')).data.hash, hashOf(105));
   const repay = (await find(b.id, 'repay')).data;
@@ -2177,7 +2202,7 @@ await check('a swap from USDC to USDC.e is neither the loan nor the repayment', 
   // The repayment, on a trade recorded through to it.
   const u = (await api('POST', '/api/trades', borrow({
     borrow_date: day, borrow_amount: '20000', wallet_id: arb.id,
-    buy_date: day, buy_amount: '20000', buy_eth: '6', buy_gas_usd: '1',
+    asset: 'eth', buy_date: day, buy_amount: '20000', buy_eth: '6', buy_gas_usd: '1',
     sell_date: day, sell_amount: '20500', sell_eth: '6', sell_gas_usd: '1',
     repay_date: day, repay_amount: '20001.5',
   }))).data;
@@ -2401,7 +2426,7 @@ await check('the audit keeps a shared hash on the trade it fits, and cannot chec
   }))).data;
   const f = (await api('POST', '/api/trades', borrow({
     borrow_date: n3, borrow_amount: '29500', borrow_currency: 'EURC', wallet_id: scanWallet.id,
-    buy_date: n3, buy_amount: '29500', buy_eth: '12.4', buy_gas_usd: '1',
+    asset: 'eth', buy_date: n3, buy_amount: '29500', buy_eth: '12.4', buy_gas_usd: '1',
   }))).data;
   const db2 = new Database(path.join(tmp, 'api.db'));
   const put2 = db2.prepare('INSERT INTO stage_tx (trade_id, stage, hash, source, found_at) VALUES (?, ?, ?, ?, ?)');

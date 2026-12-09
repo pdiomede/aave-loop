@@ -59,6 +59,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 #### Server, scripts and docs
 
 - **`/api/prices` served prices it marked stale** rather than ask again, when `ETHROUNDTRIP_ALERT_POLL_MS` was under 150 s; its cache window now stays inside the freshness window.
+- **The API saved a trade's asset as ETH when a request named none:** a new short, or a long's first purchase, sent without `asset` took the column's default, so a SOL purchase could pass as ETH. It is refused now ("Pick an asset."), as the page already required; later edits need not repeat it.
 
 ## [3.1.2] - 2026-12-07
 

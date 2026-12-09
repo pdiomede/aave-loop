@@ -691,6 +691,23 @@ function checkSideChange(patch, current) {
 }
 
 /**
+ * The asset is named by the request that first commits a trade to one: a
+ * short's loan (created short, or switched to short), which is a quantity of
+ * it, and a long's first purchase. The column's `DEFAULT 'eth'` is a fact for
+ * trades from before there was a choice, not a pick: left to it, a SOL
+ * purchase of 100 at $150 saved as ETH, inside ETH's price range, where the
+ * page makes its reader pick (`startingAsset`). Once a quantity is recorded
+ * the trade's own asset stands, and a later edit need not repeat it.
+ */
+function checkAssetNamed(patch, current = null) {
+  if ('asset' in patch) return;
+  const side = 'side' in patch ? patch.side : current?.side;
+  const toShort = side === 'short' && (current === null || current.side !== 'short');
+  const firstBuy = side !== 'short' && typeof patch.buy_eth === 'number' && typeof current?.buy_eth !== 'number';
+  if (toShort || firstBuy) throw new BadRequest('Pick an asset.', 'asset');
+}
+
+/**
  * A swap costs something - gas, and the DEX or aggregator's own fee - so a
  * purchase or a sale being written has to say how much. The borrow and the
  * repayment may leave their gas blank, as not recorded.
@@ -845,6 +862,7 @@ app.post('/api/trades', async (req, res, next) => {
     // coin stands in until the sale names its own. No figure reads it before
     // then - a short's loan and its interest are in its asset.
     row.borrow_currency = patch.borrow_currency ?? CURRENCIES[0];
+    checkAssetNamed(patch);
     checkChronology(row);
     checkSwapFee(patch, row);
     checkUnitPrice(patch, row);
@@ -895,6 +913,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
         if (changed) throw new Conflict(conflictMessage(changed, current), changed, current);
 
         checkSideChange(patch, current);
+        checkAssetNamed(patch, current);
         // Never between ETH and SOL or PSOL once a quantity is recorded: their
         // ranges overlap, so the price check below cannot refuse it.
         const switched = 'asset' in patch ? assetSwitchError(current, patch.asset) : null;

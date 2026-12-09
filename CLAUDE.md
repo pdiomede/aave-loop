@@ -58,7 +58,7 @@ the user's own instance, or another scratch server, is often running too.
 Every non-GET `/api` request must send `Content-Type: application/json`, or it gets a
 415. That is the cross-site guard, so a bare `curl -X POST` fails by design: add
 `-H 'Content-Type: application/json'`. A purchase or sale also needs its swap cost
-(`buy_gas_usd` / `sell_gas_usd`).
+(`buy_gas_usd` / `sell_gas_usd`), and a long's first purchase or a new short its `asset`.
 
 ### Switches that make the app testable offline
 
@@ -791,7 +791,9 @@ joins the stage form by `form=`, as the new trade's platform does. On a purchase
 recorded yet it starts on SOL on a Solana platform and empty elsewhere, and is required
 (`startingAsset`; a new short's, on Borrowed, too): the column's `DEFAULT 'eth'` is a fact
 for old rows only, and a SOL purchase left on it passed as ETH at $150, inside ETH's
-range, which overlaps SOL's and PSOL's. Until one is picked the fields name no asset and
+range, which overlaps SOL's and PSOL's. The API holds the same rule (`checkAssetNamed`
+in server.js): the request that commits a trade to an asset - a short created or
+switched to short, a long's first purchase - must send `asset`; later edits need not. Until one is picked the fields name no asset and
 no quantity is judged against a range (`validateField` skips it while the form's `asset`
 is blank). For the same overlap, ETH can never be switched to or from SOL or PSOL
 (`LOCKED_GROUPS`) once a quantity is recorded - a long's purchase, a short's sale -
