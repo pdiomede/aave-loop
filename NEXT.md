@@ -11,9 +11,9 @@ script, no BotFather change. 3.1.3 went out in five code commits on 9 Dec, `6f88
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
 Wallet and By Asset titled) and `f94ac2b` (no "not recorded" on fees), all under the one
 number; only NEXT.md commits come after them. So after the pull `sudo -u www-data git
-log --oneline -3` on the VPS lists `f94ac2b`, and the footer reads v3.1.3; see the 3.1.3 section below for what to
-check. Everything up to 3.1.2 is deployed, the 7 Dec evening's bug-hunt round
-included. The sections after this one are the record of what
+log --oneline -3` on the VPS lists `f94ac2b`, and the footer reads v3.1.3; see the
+3.1.3 section below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
+evening's bug-hunt round included. The sections after this one are the record of what
 each release needed. UptimeRobot watches the seven sites and, with its own
 `uptimerobot` login, the app itself (step 7), all up since 7 Dec.
 
@@ -89,6 +89,9 @@ To check after the pull, behind the password:
 - On a phone, a breakdown's Total line with a "no rate" chip reads "Total" and the chip
   together at the right edge, not "Total" mid-row (only while a closed trade is still
   waiting on a rate).
+- Stats > Performance and By Platform: Total fees paid and Fees paid show a figure only,
+  with no "not recorded" line or chip; the Statement's page 1 tile and page 2 card the
+  same. A trade's own card still says "not recorded" beside a blank fee.
 
 ## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit, the chain check
 
