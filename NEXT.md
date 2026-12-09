@@ -5,11 +5,8 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 ## Where it stands (9 Dec)
 
-**The VPS runs 3.1.3 as of `e0abb7d`, deployed on 9 Dec**, with the bot's `/` menu
-re-pasted in @BotFather, so it names PSOL. **A commit came after it, so the VPS needs
-to pull 3.1.3 again: pull and restart** (step 1): `cca35b2` (the API refuses a new short
-or a first purchase that names no asset). No migration, no new setting, no inline
-script, no BotFather change. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
+**The VPS runs 3.1.3 as of `ec7498e`, deployed on 9 Dec**, with the bot's `/` menu
+re-pasted in @BotFather, so it names PSOL. Nothing is waiting for it. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
 Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees), `2783a9e` (the
 interest share; the CSV's REBOUGHT), `9e14633` (By Platform's shares under Closed,
@@ -71,7 +68,7 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 
 ## 3.1.3 (9 Dec): Statement PDF on two pages with By Platform, EURC last, PSOL in the ticker
 
-Deployed through `e0abb7d` on 9 Dec, with the bot's `/` menu re-pasted (step 4's
+Deployed through `ec7498e` on 9 Dec, with the bot's `/` menu re-pasted (step 4's
 text, which names PSOL under `price` and `watch`). No migration, no new setting, no
 inline script (the landing page's CSP hashes are unchanged).
 
