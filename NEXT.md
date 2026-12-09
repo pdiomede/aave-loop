@@ -6,9 +6,10 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 ## Where it stands (9 Dec)
 
 **The VPS runs 3.1.3 as of `f7d4de6`, deployed on 9 Dec**, with the bot's `/` menu
-re-pasted in @BotFather, so it names PSOL. **Waiting for it: two later 3.1.3 commits,**
-`263850e` (a Sell date column after Sell price) and `5b5a9d0` (the year picker on
-Trades and Stats as a segmented control): page-only, no migration, no setting, no
+re-pasted in @BotFather, so it names PSOL. **Waiting for it: three later 3.1.3 commits,**
+`263850e` (a Sell date column after Sell price), `5b5a9d0` (the year picker on
+Trades and Stats as a segmented control) and `9aab676` (History's chips kept per
+year; the page 1320px wide, so a trade's dates stay off Amount): page-only, no migration, no setting, no
 inline script, so a pull and restart (the 3.1.3 section's "Waiting since 9 Dec"). Its first start
 dropped `eth_price`: never run a release older than 3.1.3 on that database, and never
 restore a backup taken since onto an older install. 3.1.3 went out in fifteen code
@@ -21,7 +22,7 @@ header's ticker and in `/price` and `/watch`), `bf8b53e` (the ticker and bot bug
 from the ledger in examples), `e2aa8b1` (a minus kept on a figure just under a half),
 `adfa857` (the bot's poll setting), `cca35b2` (the API requires the asset) and
 `2378728` (gas on chain as a hint, `eth_price` dropped, 404 for a missing trade), all
-under the one number, then `263850e` and `5b5a9d0` (above, not deployed yet). See the
+under the one number, then `263850e`, `5b5a9d0` and `9aab676` (above, not deployed yet). See the
 3.1.3 section below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
 evening's bug-hunt round included. The sections after this one are the record of what
 each release needed. UptimeRobot watches the seven sites and, with its own
@@ -132,12 +133,12 @@ To check after the pull, behind the password:
   one line, then on the next the rate as "+x% (annualized)" under a dollar figure, or
   the dollars under a rate.
 
-### Waiting since 9 Dec: `263850e` and `5b5a9d0`
+### Waiting since 9 Dec: `263850e`, `5b5a9d0` and `9aab676`
 
 Still v3.1.3 (one bump a day), page-only: no migration, no new setting, no inline
 script, so the landing page's CSP hashes stand and nginx is untouched. Pull and
 restart with the deploy command (step 1), then `sudo -u www-data git log -1 --oneline`
-lists `5b5a9d0` or a later NEXT.md commit. A browser holding the old `styles.css` may
+lists `9aab676` or a later NEXT.md commit. A browser holding the old `styles.css` may
 need one hard reload.
 
 To check after the pull, behind the password:
@@ -151,6 +152,12 @@ To check after the pull, behind the password:
   own 12px below; picking a year fades its segment in and still filters. Stats keeps
   Statement and Export CSV at the right (above the years on a phone). In the light
   theme the chosen year is white on a grey track.
+- The page is wider (the header and the panel line up at 1320px): no trade's
+  dates run under the Amount column; on a narrower window the table scrolls inside
+  its panel instead.
+- History's chips per year: pick Closed and a platform on 2026, then 2025 opens on
+  its own chips (All the first time); back on 2026 the pick is still there, and
+  after a reload too. The chips picked before the update open on the current year.
 
 ## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit, the chain check
 
