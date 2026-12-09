@@ -336,19 +336,31 @@ check('By Platform opens the second page, over the closed trades alone', () => {
   assert.deepEqual(row('Total').slice(0, 7), ['Total', '2', '$15,000.00', '$0.00', '$3.00', '10.0 days', '+$1,297.00']);
 });
 
-check("By Platform prints each app's share of the interest in brackets beside it", () => {
-  // Aave paid $3.00 of interest (10,003 repaid on 10,000), Kamino $1.00: 75%
-  // and 25% of the $4.00, and the Total its 100%.
+check("By Platform prints each app's share of Closed, Borrowed, Interest and Fees beneath them", () => {
+  // One closed trade each: 50% and 50%. Aave borrowed 10,000 and Kamino 5,000
+  // of the 15,000: 66.666...% and 33.333...%, to the nearest hundredth 66.67%
+  // and 33.33%. Aave paid $3.00 of interest (10,003 repaid) and
+  // Kamino $1.00: 75% and 25%. Aave's $2.00 of swap fees are all the fees;
+  // Kamino, on Solana, carries none, a known $0.00 and so 0%.
   const aave = trade({ loan: 10000, proceeds: 11000, buyGas: 1, sellGas: 1, month: '04', platform: 'aave', repay_amount: 10003 });
   const kamino = trade({ loan: 5000, proceeds: 5300, buyGas: 0, sellGas: 0, month: '05', platform: 'kamino', repay_amount: 5001, asset: 'sol', buy_eth: 30, sell_eth: 30 });
   const [, second] = pageStreams(build([aave, kamino]));
+  const at = (y) => placed(second).filter((p) => Math.abs(p.y - y) < 0.01).sort((a, b) => a.x - b.x);
+  // The figures on the row's line, the shares on the line beneath, each
+  // ending at its figure's right edge.
   const row = (label) => {
     const y = placed(second).find((p) => p.s === label).y;
-    return placed(second).filter((p) => Math.abs(p.y - y) < 0.01).sort((a, b) => a.x - b.x).map((p) => p.s);
+    const figures = at(y).slice(1, 5);
+    const shares = at(y - 8.5);
+    shares.forEach((p, i) => {
+      const fig = figures[i];
+      assert.ok(Math.abs(p.x + textWidth(p.s.replace(/\\/g, ''), 'F1', 6.8) - (fig.x + textWidth(fig.s, label === 'Total' ? 'F2' : 'F1', 8.5))) < 0.01, `${p.s} under ${fig.s}`);
+    });
+    return [figures.map((p) => p.s), shares.map((p) => p.s.replace(/\\/g, ''))];
   };
-  assert.deepEqual(row('Aave').slice(3, 5), ['$3.00', ' \\(75.00%\\)']);
-  assert.deepEqual(row('Kamino').slice(3, 5), ['$1.00', ' \\(25.00%\\)']);
-  assert.deepEqual(row('Total').slice(3, 5), ['$4.00', ' \\(100.00%\\)']);
+  assert.deepEqual(row('Aave'), [['1', '$10,000.00', '$3.00', '$2.00'], ['(50.00%)', '(66.67%)', '(75.00%)', '(100.00%)']]);
+  assert.deepEqual(row('Kamino'), [['1', '$5,000.00', '$1.00', '$0.00'], ['(50.00%)', '(33.33%)', '(25.00%)', '(0.00%)']]);
+  assert.deepEqual(row('Total'), [['2', '$15,000.00', '$4.00', '$2.00'], ['(100.00%)', '(100.00%)', '(100.00%)', '(100.00%)']]);
 });
 
 check('a fee left blank is not flagged, in By Platform or under Total fees paid', () => {
@@ -376,17 +388,11 @@ check('By Platform: no two figures on a row run into each other, at nine figures
   const bottom = runs.find((r) => r.s.startsWith('By Currency')).y;
   const card = runs.filter((r) => r.y < top && r.y > bottom);
   assert.ok(card.some((r) => r.s === '$246,913,578.00'), 'the nine-figure total is drawn');
+  assert.ok(card.some((r) => r.s === '\\(100.00%\\)'), 'the shares beneath are drawn, and measured too');
   const lines = new Map();
   for (const r of card) lines.set(r.y.toFixed(1), [...(lines.get(r.y.toFixed(1)) ?? []), r]);
-  for (const raw of lines.values()) {
-    raw.sort((a, b) => a.x - b.x);
-    // Interest paid's share in brackets goes with its figure, as one piece.
-    const line = raw.reduce((out, r) => {
-      const prev = out[out.length - 1];
-      if (prev && /^ \\\(\d/.test(r.s)) prev.w = r.x + r.w - prev.x;
-      else out.push({ ...r });
-      return out;
-    }, []);
+  for (const line of lines.values()) {
+    line.sort((a, b) => a.x - b.x);
     line.slice(1).forEach((r, i) => {
       const prev = line[i];
       assert.ok(prev.x + prev.w + 3 <= r.x, `"${prev.s}" runs into "${r.s}"`);

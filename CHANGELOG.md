@@ -10,7 +10,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 #### Stats tab
 
-- **By Platform shows each app's share of the interest paid,** in brackets beside its Interest paid, on the Stats tab and in the Statement PDF: $356.58 (97.10%). The shares add up to 100.00% as printed.
+- **By Platform shows each app's share of every column that adds up:** Closed, Borrowed, Interest paid and Fees paid each carry it in brackets beneath the figure, $356.58 over (97.10%), on the Stats tab and in the Statement PDF. Each is the figure over the column's Total, rounded on its own, so equal figures read the same share.
 
 ### Changed
 

@@ -313,19 +313,21 @@ const TIPS = {
   },
   platform: {
     platform: 'Where the loop was run. A trade from before this was asked for is not recorded.',
-    closed: 'Trades sold and repaid on this platform.',
+    closed: 'Trades sold and repaid on this platform. In brackets beneath, its share of the Total.',
     open: 'Trades on this platform not yet repaid.',
     borrowed:
-      'Everything borrowed on this platform, open and closed, in dollars; a short at what it sold for, one not sold yet left out.',
+      'Everything borrowed on this platform, open and closed, in dollars; a short at what it sold for, one not sold yet left out. ' +
+      'In brackets beneath, its share of the Total.',
     netGain: 'Dollar result of closed trades on this platform, after gas.',
     avgPct: 'Closed trades on this platform, blended by loan size and days held.',
     interestPaid:
       "Interest on this platform's closed loans with a dollar result, at each repay date's rate; a short's, " +
       'paid in its asset, at the price it was rebought at. Open loans and trades waiting on a rate are left out. ' +
-      "In brackets, its share of the interest the tab paid.",
+      'In brackets beneath, its share of the Total.',
     feesPaid:
       "Every fee on this platform's trades, open ones too: gas and the swaps' costs and fees. " +
-      'A fee left blank adds nothing. Solana platforms (Jupiter, Kamino) carry no fees.',
+      'A fee left blank adds nothing. Solana platforms (Jupiter, Kamino) carry no fees. ' +
+      'In brackets beneath, its share of the Total.',
     avgHold:
       "Average days from borrowing to repaying, over this platform's closed trades with a dollar result. " +
       'The Total is the average over all of them, not a sum.',
@@ -3912,8 +3914,22 @@ function platformLabel(p, extra = '') {
  * the cell is a flex row, and as two items the figure floated mid-row, apart
  * from the chip at the far edge.
  */
-const borrowedCell = (r, room = false) =>
-  `<span>${isNum(r.borrowed) ? usd(r.borrowed) : dash}${r.unsized ? notSold(r.unsized) : room ? NOT_SOLD_ROOM : ''}</span>`;
+const borrowedCell = (r, room = false, share = null) =>
+  `<span>${withShare(isNum(r.borrowed) ? usd(r.borrowed) : dash, share)}${
+    r.unsized ? notSold(r.unsized) : room ? NOT_SOLD_ROOM : ''
+  }</span>`;
+
+/**
+ * A By Platform figure with its share of the column in brackets beneath it
+ * (`closedShare`, `borrowedShare`, `interestShare`, `feesShare`, worked out in
+ * `summaryReport`, each the figure over the Total, so the Statement prints
+ * the same digits). On a second line, as By Currency's EURC total is:
+ * four shares beside their figures needed about 1,150px, wider than the card
+ * ever is. One box (`cell-stack`), so in the card layout's flex row the share
+ * stays under its figure. With no share, the figure alone.
+ */
+const withShare = (fig, share) =>
+  isNum(share) ? `<span class="cell-stack">${fig}<small class="fx-note">(${pct(share)})</small></span>` : fig;
 
 /**
  * The room a "not sold" takes, held empty in a breakdown's Borrowed cells
@@ -3933,18 +3949,6 @@ const NOT_SOLD_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="tr
  */
 const feesCell = (r) => (isNum(r.feesPaid) ? usd(r.feesPaid) : dash);
 
-/**
- * By Platform's Interest paid, with the row's share of the tab's interest in
- * brackets after it (`interestShare`, worked out in `summaryReport` so the
- * shares add to 100.00% and the Statement prints the same digits). Muted, so
- * the dollars read first. One span: below the card breakpoint the cell is a
- * flex row, and as two items the share floated away from its figure.
- */
-const interestCell = (r) =>
-  isNum(r.interestPaid)
-    ? `<span>${usd(r.interestPaid)}${isNum(r.interestShare) ? ` <span class="muted">(${pct(r.interestShare)})</span>` : ''}</span>`
-    : dash;
-
 /** Days held, to a tenth, as the Average hold tile and By Platform print them. */
 const holdText = (v) => (isNum(v) ? `${amount(v, 1)} days` : '');
 
@@ -3954,20 +3958,24 @@ const holdText = (v) => (isNum(v) ? `${amount(v, 1)} days` : '');
  * They took the place of a Performance card per platform.
  */
 const costCells = (r) => `
-        <td data-label="Interest paid" class="num">${interestCell(r)}</td>
-        <td data-label="Fees paid" class="num">${feesCell(r)}</td>
+        <td data-label="Interest paid" class="num">${withShare(isNum(r.interestPaid) ? usd(r.interestPaid) : dash, r.interestShare)}</td>
+        <td data-label="Fees paid" class="num">${withShare(feesCell(r), r.feesShare)}</td>
         <td data-label="Avg hold" class="num">${holdText(r.avgHoldDays) || dash}</td>`;
 
 // The word and its "no rate" chip in one span, as `platformLabel` has them:
 // in the card layout the cell is a flex row, and as two items beside its empty
 // label the chip pushed "Total" into the middle of the row, where without one
 // it sat at the edge.
+// `costs` is By Platform's Total, the one that also carries each column's
+// (100.00%) beneath it; every other table's Total has no shares.
 function totalRow(total, { costs = false } = {}) {
   return `<tr class="table__total">
         <td data-label=""><span>Total${total.missingFx ? ` ${RATE_MISSING}` : ''}</span></td>
-        <td data-label="Closed" class="num">${total.closed || dash}</td>
+        <td data-label="Closed" class="num">${withShare(total.closed || dash, costs ? total.closedShare : null)}</td>
         <td data-label="Open" class="num">${total.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(total)}</td>${costs ? costCells(total) : ''}
+        <td data-label="Borrowed" class="num">${borrowedCell(total, false, costs ? total.borrowedShare : null)}</td>${
+          costs ? costCells(total) : ''
+        }
         <td data-label="Net gain" class="num ${gainClass(total.netGain)}">${signedUsd(total.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(total.avgPct)}">${pct(total.avgPct) || dash}</td>
       </tr>`;
@@ -3994,9 +4002,9 @@ function platformTable(rows, total) {
         .map(
           (r) => `<tr>
         <td data-label="Platform">${platformLabel(r.platform, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
-        <td data-label="Closed" class="num">${r.closed || dash}</td>
+        <td data-label="Closed" class="num">${withShare(r.closed || dash, r.closedShare)}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>${costCells(r)}
+        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0, r.borrowedShare)}</td>${costCells(r)}
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,

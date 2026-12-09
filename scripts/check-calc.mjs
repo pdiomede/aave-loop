@@ -375,9 +375,9 @@ const flat = (gas) => ({
   repay_date: '2026-09-04', repay_amount: 10000, repay_gas_usd: 0, created_at: '2026-09-01T00:00:00Z',
 });
 
-check("By Platform's interest shares add up to 100.00% as printed", () => {
-  // Three apps paying $1.00 each: 100 / 3 is 33.33 and a third, so the
-  // hundredth left over goes to the first of the tie, and the three add to 100.
+check("By Platform's interest shares: each its figure over the Total, rounded on its own", () => {
+  // Three apps paying $1.00 each: 100 / 3 is 33.33 and a third, and the same
+  // figure reads the same share, 33.33 three times; the column adds to 99.99.
   const paid = (id, platform, interest) => ({ ...flat(0), id, platform, repay_amount: 10000 + interest });
   const r = summaryReport(
     [
@@ -391,7 +391,7 @@ check("By Platform's interest shares add up to 100.00% as printed", () => {
     AS_OF,
   );
   const share = Object.fromEntries(r.byPlatform.map((b) => [b.platform, b.interestShare]));
-  assert.deepEqual(share, { aave: 33.34, etherfi: null, morpho: 33.33, jupiter: 0, kamino: 33.33 });
+  assert.deepEqual(share, { aave: 33.33, etherfi: null, morpho: 33.33, jupiter: 0, kamino: 33.33 });
   assert.equal(breakdownTotal(r).interestShare, 100);
   // The screenshot's year: $356.58, $9.32 and $1.34 of $367.24 print
   // 97.10%, 2.54% and 0.36% - 97.097..., 2.537... and 0.364... rounded.
@@ -401,6 +401,105 @@ check("By Platform's interest shares add up to 100.00% as printed", () => {
   assert.deepEqual(none.byPlatform.map((b) => b.interestShare), [null, null]);
   assert.equal(breakdownTotal(none).interestShare, null);
   assert.deepEqual(sharesOf([500, -100]), [null, null]);
+});
+
+check("By Platform's shares of Closed, Borrowed and Fees: each its figure over the Total", () => {
+  // Aave closes three $10,000 loans with $1.00 of fees each, Morpho two with
+  // $2.00, Kamino one (Solana: no fees, a known $0.00), and Ether.fi has one
+  // $10,000 loan open with $5.00 paid to buy. No interest anywhere.
+  const t = (id, platform, gas, over = {}) => ({ ...flat(gas), id, platform, ...over });
+  const open = { sell_date: null, sell_amount: null, sell_eth: null, repay_date: null, repay_amount: null };
+  const r = summaryReport(
+    [t(1, 'aave', 1), t(2, 'aave', 1), t(3, 'aave', 1), t(4, 'morpho', 2), t(5, 'morpho', 2), t(6, 'kamino', 0), t(7, 'etherfi', 5, open)],
+    AS_OF,
+  );
+  const column = (k) => Object.fromEntries(r.byPlatform.map((b) => [b.platform, b[k]]));
+  // Closed 3, 2, 1 of 6: 50, 33.33 and a third, 16.66 and two thirds, each
+  // rounded to the nearest hundredth. Ether.fi's dash of a Closed gets no share.
+  assert.deepEqual(column('closedShare'), { aave: 50, etherfi: null, morpho: 33.33, kamino: 16.67 });
+  // Borrowed 30,000, 10,000, 20,000, 10,000 of 70,000: 42.857..., 14.285...,
+  // 28.571..., 14.285... Ether.fi's and Kamino's equal loans read the same.
+  assert.deepEqual(column('borrowedShare'), { aave: 42.86, etherfi: 14.29, morpho: 28.57, kamino: 14.29 });
+  // Fees $3, $5, $4 and $0.00 of $12: 25, 41.66 and two thirds, 33.33 and a
+  // third, 0.
+  assert.deepEqual(column('feesShare'), { aave: 25, etherfi: 41.67, morpho: 33.33, kamino: 0 });
+  assert.deepEqual(column('interestShare'), { aave: null, etherfi: null, morpho: null, kamino: null });
+  const total = breakdownTotal(r);
+  assert.deepEqual([total.closedShare, total.borrowedShare, total.interestShare, total.feesShare], [100, 100, null, 100]);
+});
+
+check('By Platform: the same figure reads the same share, even where the column then misses 100.00%', () => {
+  // Five apps that each closed 2 of 13 trades are 15.3846...% each. Rounded so
+  // the column added to exactly 100.00%, two of them read 15.39% beside three
+  // reading 15.38%; each reads 15.38% now, beside Aave's 3 of 13 at 23.08%.
+  const t = (id, platform) => ({ ...flat(0), id, platform });
+  const ledger = [t(1, 'aave'), t(2, 'aave'), t(3, 'aave')];
+  ['etherfi', 'morpho', 'jupiter', 'kamino', null].forEach((p, i) => ledger.push(t(10 + 2 * i, p), t(11 + 2 * i, p)));
+  const r = summaryReport(ledger, AS_OF);
+  assert.deepEqual(r.byPlatform.map((b) => b.closedShare), [23.08, 15.38, 15.38, 15.38, 15.38, 15.38]);
+  assert.equal(breakdownTotal(r).closedShare, 100);
+  // A share is rounded half up: 1 of 8 is exactly 12.5, 1 of 16,000 cents is
+  // 0.00625%, which prints 0.01%.
+  assert.deepEqual(sharesOf([1, 7]), [12.5, 87.5]);
+  assert.deepEqual(sharesOf([1, 15999]), [0.01, 99.99]);
+});
+
+check("By Platform's shares: on random ledgers each column adds up to its Total, each share its nearest hundredth", () => {
+  // The share's whole is the rows added up, so the rows have to add up to the
+  // Total printed under them, or the shares would be of some other figure.
+  let seed = 20261209;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const centsOf = (v) => (v === null ? null : cents(v));
+  const COLUMNS = [
+    ['closedShare', (b) => (b.closed > 0 ? b.closed : null), (tot) => tot.closed],
+    ['borrowedShare', (b) => centsOf(b.borrowed), (tot) => centsOf(tot.borrowed)],
+    ['interestShare', (b) => centsOf(b.interestPaid), (tot) => centsOf(tot.interestPaid)],
+    ['feesShare', (b) => centsOf(b.feesPaid), (tot) => centsOf(tot.feesPaid)],
+  ];
+  for (let run = 0; run < 300; run += 1) {
+    const ledger = Array.from({ length: 1 + Math.floor(rnd() * 12) }, (_, i) => {
+      const loan = Math.round(1000 + rnd() * 90000) / 100 * 100 + Math.floor(rnd() * 100) / 100;
+      const eur = rnd() < 0.3;
+      const rate = (stage) => (eur && rnd() < 0.8 ? { [`${stage}_fx`]: 1.05 + rnd() / 10, [`${stage}_fx_date`]: '2026-09-01' } : {});
+      const stage = pick(['borrowed', 'bought', 'sold', 'closed', 'closed', 'closed']);
+      const gas = () => (rnd() < 0.2 ? null : Math.round(rnd() * 2000) / 100);
+      const trade = {
+        ...flat(gas()), id: i + 1, platform: pick(['aave', 'etherfi', 'morpho', 'jupiter', 'kamino', null]),
+        borrow_currency: eur ? 'EURC' : 'USDC', borrow_amount: loan, buy_amount: loan, borrow_gas_usd: gas(),
+        sell_amount: Math.round(loan * (0.9 + rnd() / 5) * 100) / 100, sell_gas_usd: gas(), repay_gas_usd: gas(),
+        // Now and then repaid for less than borrowed: an interest below zero.
+        repay_amount: Math.round(loan * (rnd() < 0.05 ? 0.999 : 1 + rnd() / 50) * 100) / 100,
+        ...rate('borrow'), ...rate('buy'), ...rate('sell'), ...rate('repay'),
+      };
+      const blank = (...keys) => Object.fromEntries(keys.map((k) => [k, null]));
+      if (stage === 'borrowed') Object.assign(trade, blank('buy_date', 'buy_amount', 'buy_eth', 'buy_gas_usd'));
+      if (stage === 'borrowed' || stage === 'bought') Object.assign(trade, blank('sell_date', 'sell_amount', 'sell_eth', 'sell_gas_usd'));
+      if (stage !== 'closed') Object.assign(trade, blank('repay_date', 'repay_amount', 'repay_gas_usd'));
+      return trade;
+    });
+    const r = summaryReport(ledger, AS_OF);
+    const total = breakdownTotal(r);
+    for (const [share, partOf, totalOf] of COLUMNS) {
+      const parts = r.byPlatform.map(partOf);
+      const known = parts.filter((p) => p !== null);
+      const whole = known.reduce((a, b) => a + b, 0);
+      if (known.length) assert.equal(whole, totalOf(total), `run ${run}: ${share}'s rows add up to its Total`);
+      const shares = r.byPlatform.map((b) => b[share]);
+      const sharing = whole > 0 && known.every((p) => p >= 0);
+      parts.forEach((p, i) => {
+        if (p === null || !sharing) return assert.equal(shares[i], null, `run ${run}: ${share} has none`);
+        // The nearest hundredth to p / whole: never half a hundredth or more off.
+        assert.ok(Math.abs(shares[i] - (p / whole) * 100) <= 0.005 + 1e-9, `run ${run}: ${share} ${shares[i]} is ${(p / whole) * 100}`);
+        assert.equal(Math.round(shares[i] * 100) / 100, shares[i], `run ${run}: ${share} to two places`);
+        parts.forEach((q, j) => q === p && assert.equal(shares[j], shares[i], `run ${run}: equal ${share}s read alike`));
+      });
+      // Each within half a hundredth, so the column within that per row of 100.
+      const sum = Math.round(shares.reduce((a, v) => a + (v ?? 0), 0) * 100);
+      if (sharing) assert.ok(Math.abs(sum - 10000) <= known.length / 2, `run ${run}: ${share} adds to ${sum / 100}`);
+      assert.equal(total[share], sharing ? 100 : null, `run ${run}: the Total's ${share}`);
+    }
+  }
 });
 
 check('a Jupiter or Kamino trade counts no gas, and none is missing', () => {

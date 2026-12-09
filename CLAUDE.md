@@ -214,7 +214,7 @@ Currency and Asset and the note on rates, on the second, each page under the bra
 the period and numbered. A year has at most 12 months, `CURRENCIES` 5 coins, `ASSETS` 5
 and `PLATFORMS` 5 plus Not recorded, and the canvas throws rather than draw past a
 page's bottom margin, so a layout change that overflows fails `npm run check`; the
-fullest year leaves about 148pt on the first page and 253pt on the second. By
+fullest year leaves about 148pt on the first page and 204pt on the second. By
 Platform's columns are set so a nine-figure loan and an eight-figure gain keep clear
 of their neighbours, which a check measures. On one page the months went in two columns, Dec
 to Sep down the left, which read as a year that stopped in September. It is ASCII
@@ -710,11 +710,16 @@ it through `summaryReport().byPlatform`, built by the same `groupBuckets` loop a
 rows also carry each app's Interest paid, Fees paid and Avg hold (`costFigures`, the
 same function behind the Performance card's tiles, so a row and a tile cannot count
 different trades; interest and fees add up in cents to the Total, Avg hold's Total is
-the tab's average). Those columns replaced a Performance card per platform. Interest
-paid carries the row's share of the tab's interest in brackets (`interestShare`, from
-`sharesOf`: worked in hundredths of a percent from the rows' cents, by largest
-remainder, so the shares as printed add to 100.00%; none when nothing was paid or a
-row's interest is negative), on Stats and the Statement alike. Fees paid
+the tab's average). Those columns replaced a Performance card per platform. Closed,
+Borrowed, Interest paid and Fees paid each carry the row's share of the column in
+brackets on a second line beneath the figure (`closedShare`, `borrowedShare`,
+`interestShare`, `feesShare`, from `PLATFORM_SHARES` and `sharesOf`: the count or the
+cents as printed over the column's Total, each rounded on its own to a hundredth of a
+percent; none under a dash, nor in a column whose whole is not above zero or has a part
+below it), on Stats and the Statement alike; beside the figures the four did not fit,
+on the page or the PDF. Equal figures read equal shares, so a column can add to 99.99%
+or 100.01%: by the owner's choice, since rounded by largest remainder to make exactly
+100.00%, two platforms that each closed 2 of 13 trades read 15.39% and 15.38%. Fees paid
 and the Total fees paid tile, on Stats and on the Statement, are the fees recorded and
 say nothing of those left blank: the owner leaves the optional ones blank on purpose
 and had the "not recorded" chip and line taken off. `feesUnrecorded` is still worked
