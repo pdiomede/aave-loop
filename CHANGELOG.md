@@ -4,13 +4,22 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 Under each heading the entries are grouped by where they show: All tabs, Trades tab, Stats tab, Alerts tab, Wallets tab, Telegram bot, Landing page, Server, scripts and docs.
 
-## [Unreleased]
+## [3.1.3] - 2026-12-09
 
 ### Changed
 
 #### Stats tab
 
 - **By currency lists EURC last,** after the dollar coins, on the Stats tab and in the Statement PDF; ranked by net gain it sat between USDC and DAI.
+- **The Statement PDF runs to two pages:** By month closed in one column, newest first as on Stats, on the first; By currency and asset on the second, under the same header, both pages numbered. Two columns of months read as a year that stopped in September.
+- **The note on dollars names the one figure that is not:** "Every figure is in US dollars, except the grey EURC total beneath its Borrowed figure.", on the Stats tab and in the Statement PDF.
+
+### Fixed
+
+#### Stats tab
+
+- **Fetch rates lost focus when every rate came in** after the Trades tab had been drawn: it went to the hidden Trades year tab and fell to the page. It lands on Stats' own year tab now.
+- **A failed Fetch rates left focus on the page:** the busy button was disabled, which drops focus, and only a successful run put it back. It stays focusable while busy and ignores a second press.
 
 ## [3.1.2] - 2026-12-07
 

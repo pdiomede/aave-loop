@@ -4319,8 +4319,8 @@ const ECB_RATES_URL =
  * app the way the theme toggle says what it does.
  */
 const SUMMARY_FOOT = `<p class="summary__foot muted">
-    Every figure is in US dollars, apart from each coin's own total under By
-    currency's Borrowed. Amounts in a currency other than the dollar are
+    Every figure is in US dollars, except the grey EURC total beneath its
+    Borrowed figure. Amounts in a currency other than the dollar are
     converted at the
     <a href="${ECB_RATES_URL}" target="_blank" rel="noopener noreferrer">European
     Central Bank reference rate<span class="sr-only"> (opens in a new tab)</span></a>
@@ -4385,12 +4385,12 @@ function exportCsv(year) {
 }
 
 /**
- * Hand a year tab's one-page statement to the browser as a PDF.
+ * Hand a year tab's two-page statement to the browser as a PDF.
  *
  * Drawn from the same trades on the same `asOf` as the cards above the
  * button, for the reason `exportCsv` gives, less the open ones: a statement is
  * what the year closed. Never offered on All, which is not a year and has no
- * bound on its months, so could not be held to one page.
+ * bound on its months, so could not be held to its two pages.
  */
 function downloadStatement(year) {
   if (year === 'all') return;
@@ -8097,8 +8097,11 @@ function wire() {
 
     if (e.target.closest('#fetch-rates')) {
       const btn = e.target.closest('#fetch-rates');
+      // Busy, not disabled: `disabled` on the focused button dropped focus to
+      // the page, and a failed fetch, which redraws nothing, left it there.
+      if (btn.getAttribute('aria-disabled') === 'true') return;
       const hadFocus = document.activeElement === btn;
-      btn.disabled = true;
+      btn.setAttribute('aria-disabled', 'true');
       btn.textContent = 'Fetching...';
       // With `refresh` the run also asks again about a rate that stood in for
       // one the ECB had not published yet. Nothing in the interface ever sent
@@ -8110,9 +8113,11 @@ function wire() {
           render();
           // The render replaced the button, and focus fell to the body. Back
           // to the new one, or to the year tab when every rate came in and
-          // the banner went with it.
+          // the banner went with it - Stats' own tab: a bare `.years__tab` found
+          // the hidden Trades bar first, once Trades had been drawn, and focus
+          // fell to the page.
           if (hadFocus) {
-            (document.getElementById('fetch-rates') ?? document.querySelector('.years__tab.is-active'))?.focus();
+            (document.getElementById('fetch-rates') ?? document.querySelector('[data-stats-year].is-active'))?.focus();
           }
           // A run now stops at a time budget, so say when there is more to do
           // rather than letting the banner sit there looking stuck.
@@ -8129,8 +8134,8 @@ function wire() {
         })
         .catch((err) => {
           // The re-render that would have replaced this button never happened,
-          // so put it back rather than leaving it disabled for good.
-          btn.disabled = false;
+          // so put it back rather than leaving it busy for good.
+          btn.removeAttribute('aria-disabled');
           btn.textContent = 'Fetch rates';
           toast(err.message || 'Could not reach the server.');
         });

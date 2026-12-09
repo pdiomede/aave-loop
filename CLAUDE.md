@@ -29,7 +29,7 @@ and what the forms accept - typing each figure a keystroke at a time as the page
 and `lib/address.js` against Keccak's and EIP-55's published vectors; add a case there
 when you change an input rule.
 `scripts/check-statement.mjs` covers `lib/statement.js`, the Statement PDF: that the
-hand-written file is a valid one-page PDF, that the figures it sets match ones worked
+hand-written file is a valid two-page PDF, that the figures it sets match ones worked
 out by hand, and that `lib/logo.js` still matches the app's logo; add a case there
 when you change what the statement prints.
 `scripts/check-server.mjs` starts the real server as a child on a free port, against a
@@ -207,12 +207,16 @@ view calls, over the year's **closed trades only** (`closedTrades`, by `isRealiz
 it is a closing statement, so an open position is in no figure on it. It imports
 `calc.js` and `lib/logo.js`, the logo's PNG data written by `scripts/make-logo.mjs`
 (rerun it if `public/ETHRoundtrip_logo_96.png` changes; the checks fail until you do).
-It is one A4 page by construction (a year has at most 12 months, drawn in two
-columns of six, `CURRENCIES` 5 coins and `ASSETS` 5) and throws rather than draw past
-the bottom margin, so a layout change that overflows fails `npm run check`; the
-fullest year, all five assets included, leaves about 7.5pt (rows of 14pt for currencies
-and assets, 13pt for months, since SOL and PSOL ran it 15.5pt past at 17pt). It is ASCII throughout - text beyond it as octal
-escapes, the logo hex-encoded - so the xref offsets are string lengths.
+It is two A4 pages by construction (`PAGES`): the overview, Performance and By month
+closed in one column, newest first as Stats lists it, on the first; By currency and
+asset and the note on rates on the second, each page under the brand and the period
+and numbered. A year has at most 12 months, `CURRENCIES` 5 coins and `ASSETS` 5, and
+the canvas throws rather than draw past a page's bottom margin, so a layout change
+that overflows fails `npm run check`; the fullest year leaves about 134pt on the
+first page and 445pt on the second. On one page the months went in two columns, Dec
+to Sep down the left, which read as a year that stopped in September. It is ASCII
+throughout - text beyond it as octal escapes, the logo (one image object, drawn on
+both pages) hex-encoded - so the xref offsets are string lengths.
 
 `env.js`, `fx.js`, `prices.js`, `db.js`, `telegram.js`, `config.js`, `alerts.js`, `bot.js`,
 `report.js`, `etherscan.js`, `chainnode.js`, `solana.js` and `format.js` sit at the root **because they are server-only** — the

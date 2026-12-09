@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Checks for lib/statement.js: the one-page PDF behind the Statement button on
+ * Checks for lib/statement.js: the two-page PDF behind the Statement button on
  * Stats. `npm run check` runs them after the input checks.
  *
  * The file is the very one the browser runs (it is served from
  * /lib/statement.js), so a statement built here is the one a click downloads.
  * The PDF is written by hand, so the first checks are that it is one: every
- * cross-reference offset lands on its object, the stream is the length it
- * says, and there is one page. The rest read the text the page sets - every
+ * cross-reference offset lands on its object, each stream is the length it
+ * says, and the page tree holds the two pages. The rest read the text the page sets - every
  * string is a literal `(...) Tj` - against figures worked out by hand.
  */
 import assert from 'node:assert/strict';
@@ -83,8 +83,9 @@ check('lib/logo.js is the logo the app shows, not an older copy', () => {
 
 check('the logo is drawn, clipped round, from its image object', () => {
   const pdf = build([trade({ loan: 1000, proceeds: 1100, buyGas: 1, sellGas: 1 })]);
-  assert.match(pdf, /\/XObject << \/Logo 8 0 R >>/);
-  assert.match(pdf, /8 0 obj\n<< \/Type \/XObject \/Subtype \/Image \/Width 96 \/Height 96 /);
+  // One image object, which both pages draw.
+  assert.equal(pdf.match(/\/XObject << \/Logo 6 0 R >>/g).length, 2);
+  assert.match(pdf, /6 0 obj\n<< \/Type \/XObject \/Subtype \/Image \/Width 96 \/Height 96 /);
   assert.match(pdf, /\/DecodeParms \[null << \/Predictor 15 \/Colors 3 \/BitsPerComponent 8 \/Columns 96 >>\]/);
   assert.match(pdf, /q [^Q]* W n 22 0 0 22 36 [\d.]+ cm \/Logo Do Q/);
 });
@@ -101,7 +102,7 @@ const sample = [
   trade({ loan: 5000, proceeds: 4800, buyGas: 1, sellGas: 1 }),
 ];
 
-check('a well-formed PDF: offsets, stream length, trailer, one page', () => {
+check('a well-formed PDF: offsets, stream length, trailer, two pages', () => {
   const pdf = build(sample);
   assert.ok(pdf.startsWith('%PDF-1.4\n'));
   assert.ok(pdf.endsWith('%%EOF\n'));
@@ -113,20 +114,47 @@ check('a well-formed PDF: offsets, stream length, trailer, one page', () => {
   const [, count] = table[1].split(' ').map(Number);
   const links = (pdf.match(/\/Subtype \/Link /g) ?? []).length;
   assert.ok(links >= 2, 'the site and the ECB');
-  assert.equal(count, 9 + links, 'eight fixed objects and the links');
+  assert.equal(count, 7 + 2 * 2 + links, 'six fixed objects, a page and its stream twice, and the links');
+  const objects = new Map();
   for (let n = 1; n < count; n += 1) {
     const offset = Number(table[2 + n].slice(0, 10));
     assert.ok(pdf.startsWith(`${n} 0 obj\n`, offset), `object ${n} at ${offset}`);
+    objects.set(n, pdf.slice(offset, pdf.indexOf('\nendobj\n', offset)));
   }
-  assert.match(pdf, new RegExp(`/Size ${count} /Root 1 0 R`));
+  assert.match(pdf, new RegExp(`/Size ${count} /Root 1 0 R /Info 5 0 R`));
 
   for (const [, length, stream] of pdf.matchAll(/\/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/g)) {
     assert.equal(stream.length, Number(length), 'every stream is the length it says');
   }
 
-  assert.match(pdf, /\/Type \/Pages \/Kids \[3 0 R\] \/Count 1 >>/);
-  assert.equal(pdf.match(/\/Type \/Page\b(?!s)/g).length, 1);
+  // The tree names both pages, each page names its own stream and links.
+  const kids = pdf.match(/\/Type \/Pages \/Kids \[([\d R ]+)\] \/Count 2 >>/);
+  assert.ok(kids, 'a page tree of two');
+  const pages = [...kids[1].matchAll(/(\d+) 0 R/g)].map((m) => Number(m[1]));
+  assert.equal(pages.length, 2);
+  assert.equal(pdf.match(/\/Type \/Page\b(?!s)/g).length, 2);
+  let annotated = 0;
+  for (const n of pages) {
+    const page = objects.get(n);
+    assert.match(page, /\/Type \/Page\b(?!s)/, `object ${n} is a page`);
+    const stream = Number(page.match(/\/Contents (\d+) 0 R/)[1]);
+    assert.match(objects.get(stream), /\/Length \d+ >>\nstream\n/, `page ${n}'s contents`);
+    for (const [, a] of (page.match(/\/Annots \[([\d R ]+)\]/)?.[1] ?? '').matchAll(/(\d+) 0 R/g)) {
+      assert.match(objects.get(Number(a)), /\/Subtype \/Link /, `annotation ${a}`);
+      annotated += 1;
+    }
+  }
+  assert.equal(annotated, links, 'every link is on a page');
 });
+
+// Each page's content stream, in order, and the strings it sets with their place.
+const pageStreams = (pdf) =>
+  [...pdf.matchAll(/\/Contents (\d+) 0 R/g)].map(([, n]) => {
+    const at = pdf.indexOf(`\n${n} 0 obj\n`);
+    return pdf.slice(at, pdf.indexOf('\nendobj\n', at + 1));
+  });
+const placed = (stream) =>
+  [...stream.matchAll(/([\d.]+) ([\d.]+) Td \(((?:[^()\\]|\\.)*)\) Tj/g)].map(([, x, y, s]) => ({ x: +x, y: +y, s }));
 
 check('strings are escaped and set in WinAnsi', () => {
   assert.equal(pdfString('a(b)c\\'), '(a\\(b\\)c\\\\)');
@@ -237,7 +265,7 @@ check('a closed euro trade with no rate is "no rate", not $0.00', () => {
   assert.ok(!shows(pdf, 'No trades have been closed yet.'));
 });
 
-check('a full year - twelve months, every coin, a warning - still fits one page', () => {
+check('a full year - twelve months, every coin, a warning - fits its two pages', () => {
   const coins = ['USDT', 'EURC', 'DAI', 'USDC', 'GHO'];
   const year = Array.from({ length: 12 }, (_, i) => {
     const currency = coins[i % coins.length];
@@ -259,10 +287,47 @@ check('a full year - twelve months, every coin, a warning - still fits one page'
   // Closed without a rate, so the warning line and every chip are drawn.
   year.push(trade({ loan: 50000, proceeds: 52000, buyGas: 1, sellGas: 1, month: '09', currency: 'EURC' }));
   const pdf = build(year);
-  assert.equal(pdf.match(/\/Type \/Page\b(?!s)/g).length, 1);
-  for (const m of ['Jan 2026', 'Jun 2026', 'Dec 2026']) assert.ok(shows(pdf, m), m);
-  for (const c of coins) assert.ok(shows(pdf, c), c);
-  for (const a of ['ETH', 'cbBTC', 'WBTC', 'SOL', 'PSOL', 'By currency and asset']) assert.ok(shows(pdf, a), a);
+  assert.equal(pdf.match(/\/Type \/Page\b(?!s)/g).length, 2);
+  const [first, second] = pageStreams(pdf);
+  // By month closed on the first page, By currency and asset on the second.
+  for (const m of ['By month closed', 'Jan 2026', 'Jun 2026', 'Dec 2026']) assert.ok(shows(first, m), m);
+  assert.ok(!shows(second, 'By month closed'));
+  for (const c of coins) assert.ok(shows(second, c), c);
+  for (const a of ['ETH', 'cbBTC', 'WBTC', 'SOL', 'PSOL', 'By currency and asset']) assert.ok(shows(second, a), a);
+  assert.ok(!shows(first, 'By currency and asset'));
+  assert.ok(shows(second, 'European Central Bank reference rate'), 'the note under the table it explains');
+  // Nothing drawn below the bottom margin of either page (y counts up from the foot).
+  for (const page of [first, second]) {
+    const lowest = Math.min(...placed(page).map((p) => p.y));
+    assert.ok(lowest >= 36, `${lowest}pt from the foot`);
+  }
+});
+
+check('By month closed is one column, newest first, top to bottom', () => {
+  // Eight months, as on the ledger that read as cut off at September: in two
+  // columns Dec to Sep ran down the left and Aug to Jan down the right.
+  const months = ['01', '02', '03', '08', '09', '10', '11', '12'];
+  const pdf = build(months.map((month) => trade({ loan: 1000, proceeds: 1100, buyGas: 1, sellGas: 1, month })), '2026', '2026-12-20');
+  const [first] = pageStreams(pdf);
+  const rows = placed(first).filter((p) => /^[A-Z][a-z]{2} 2026$/.test(p.s));
+  assert.deepEqual(rows.map((p) => p.s), ['Dec 2026', 'Nov 2026', 'Oct 2026', 'Sep 2026', 'Aug 2026', 'Mar 2026', 'Feb 2026', 'Jan 2026']);
+  assert.equal(new Set(rows.map((p) => p.x)).size, 1, 'one column');
+  assert.ok(rows.every((p, i) => i === 0 || p.y < rows[i - 1].y), 'each below the last');
+});
+
+check('each page is numbered, and the second says whose it is', () => {
+  const [first, second] = pageStreams(build(sample));
+  assert.ok(shows(first, 'Page 1 of 2') && shows(second, 'Page 2 of 2'));
+  assert.ok(shows(second, 'ETH Roundtrip') && shows(second, ' :: ethroundtrip.com'));
+  assert.ok(shows(second, '1 Jan – 7 Oct 2026'), 'the period');
+  assert.ok(shows(first, '2026 statement') && !shows(second, '2026 statement'), 'the title once');
+});
+
+check('the note says which figure is not in dollars', () => {
+  const pdf = build(sample);
+  assert.ok(pdf.includes('Every figure is in US dollars, except the grey EURC total beneath its Borrowed figure.'));
+  const page = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(page, /Every figure is in US dollars, except the grey EURC total beneath its\s+Borrowed figure\./, 'the Stats page says the same');
 });
 
 check('By asset: a row per asset, its figures adding up to the totals', () => {
