@@ -545,6 +545,9 @@ const SORT_KEYS = {
   eth: (t) => (isNum(rowQty(t)) ? [ASSETS.indexOf(assetOf(t)), rowQty(t)] : null),
   buy: (t, d) => d.buyPriceUsd,
   sell: (t, d) => d.sellPriceUsd,
+  // The day the asset was sold, once the sale is recorded in full (`stages`),
+  // as the Trade date cell gates the repayment's day on `stages.repaid`.
+  sold: (t, d) => (d.stages.sold ? t.sell_date : null),
   days: (t, d) => d.days,
   gain: (t, d) => shownGain(t, d),
   pct: (t, d) => d.pct,
@@ -556,6 +559,7 @@ const SORT_LABELS = {
   eth: 'Amount',
   buy: 'Buy price',
   sell: 'Sell price',
+  sold: 'Sell date',
   days: 'Days',
   gain: 'Net gain',
   pct: 'Annualized',
@@ -3464,15 +3468,16 @@ function tradeRow(t, index, total, { readOnly = false, room = [] } = {}) {
     }</td>
     <td data-label="Buy price" class="num">${isNum(d.buyPriceUsd) ? usd(d.buyPriceUsd) : '<span class="muted">-</span>'}</td>
     <td data-label="Sell price" class="num">${isNum(d.sellPriceUsd) ? usd(d.sellPriceUsd) : '<span class="muted">-</span>'}</td>
+    <td data-label="Sell date">${d.stages.sold ? fmtDate(t.sell_date) : '<span class="muted">-</span>'}</td>
     <td data-label="Days" class="num">${isNum(d.days) ? d.days : ''}</td>
     <td data-label="Net gain" class="num">${gainCell}</td>
     <td data-label="Annualized" class="num">${isNum(d.pct) ? `<span class="${pctClass(d.pct)}">${pct(d.pct)}</span>` : '<span class="muted">-</span>'}</td>
     <td data-label="Status"><span class="pill pill--${d.status}">${statusLabel(d)}</span></td>
   </tr>
-  ${simOpen ? `<tr class="detail"><td colspan="8"><div class="stages stages--sim">${simStageCards(t, d)}</div></td></tr>` : ''}
+  ${simOpen ? `<tr class="detail"><td colspan="9"><div class="stages stages--sim">${simStageCards(t, d)}</div></td></tr>` : ''}
   ${
     isOpen
-      ? `<tr class="detail"><td colspan="8">
+      ? `<tr class="detail"><td colspan="9">
           <div class="stages">${stagesOf(t).map((s) => stageCard(s, t, d)).join('')}</div>
           <div class="detail__foot">
             <span class="detail__note">${
@@ -3744,7 +3749,7 @@ function renderTable() {
   <table class="table">
     <thead>
       <tr>
-        ${sortHeader('trade')}${sortHeader('eth', 'num col-qty')}${sortHeader('buy', 'num')}${sortHeader('sell', 'num')}
+        ${sortHeader('trade')}${sortHeader('eth', 'num col-qty')}${sortHeader('buy', 'num')}${sortHeader('sell', 'num')}${sortHeader('sold')}
         ${sortHeader('days', 'num')}${sortHeader('gain', 'num')}${sortHeader('pct', 'num')}${sortHeader('status')}
       </tr>
     </thead>
@@ -6352,7 +6357,7 @@ async function pasteTx(form) {
 // The Trades table's columns, as plain headings: these tables do not sort,
 // they follow the Trades tab's order.
 const SIM_HEAD = `<thead><tr>
-  <th>Trade date</th><th class="num col-qty">Amount</th><th class="num">Buy price</th><th class="num">Sell price</th>
+  <th>Trade date</th><th class="num col-qty">Amount</th><th class="num">Buy price</th><th class="num">Sell price</th><th>Sell date</th>
   <th class="num">Days</th><th class="num">Net gain</th><th class="num">Annualized</th><th>Status</th>
 </tr></thead>`;
 

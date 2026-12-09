@@ -15,6 +15,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 #### Trades tab
 
 - **A stage with a stored hash says what its transaction cost in gas,** under its Costs & Fees or Gas fee field while you edit it: "Gas on chain: $6.00 (0.002 ETH)", at ETH's close that day, a rollup's L1 fee included. A hint only, never filled in: a swap's cost also holds the DEX's fee, which no receipt states. Nothing is said when a relayer paid the gas.
+- **A Sell date column after Sell price,** sortable, so a trade's exit day reads without opening it; a dash until the sale is recorded. Wallets > Onchain Data's tables carry it too.
 
 #### Stats tab
 
