@@ -22,6 +22,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 - **Fetch rates lost focus when every rate came in** after the Trades tab had been drawn: it went to the hidden Trades year tab and fell to the page. It lands on Stats' own year tab now.
 - **A failed Fetch rates left focus on the page:** the busy button was disabled, which drops focus, and only a successful run put it back. It stays focusable while busy and ignores a second press.
+- **A breakdown's Total floated mid-row on a phone when it had a "no rate" chip:** the word and the chip were two items of the cell's row; they now sit together at its edge, as each name above them does.
 
 ## [3.1.2] - 2026-12-07
 

@@ -7,9 +7,10 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 The VPS runs 3.1.2 as of `868835a` on Node 24. **3.1.3 is on `main` and is not
 deployed: pull and restart** (step 1), no migration, no new setting, no inline script,
-no BotFather change. It went out in two commits on one day, `6f88da5` and the By
-Platform statement after it, so `sudo -u www-data git log -1 --oneline` on the VPS
-should show the By Platform commit, not `6f88da5`, and the footer reads v3.1.3; see the 3.1.3 section below for what to
+no BotFather change. It went out in several commits on one day, from `6f88da5` to the
+bug-hunt fix after the By Platform statement, so `sudo -u www-data git log -1
+--oneline` on the VPS should show the newest commit on `main`, not `6f88da5`, and the
+footer reads v3.1.3; see the 3.1.3 section below for what to
 check. Everything up to 3.1.2 is deployed, the 7 Dec evening's bug-hunt round
 included. The sections after this one are the record of what each release needed. UptimeRobot watches the seven sites and, with its own
 `uptimerobot` login, the app itself (step 7), all up since 7 Dec.

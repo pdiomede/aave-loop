@@ -3961,9 +3961,13 @@ const costCells = (r, room = false) => `
         <td data-label="Fees paid" class="num">${feesCell(r, room)}</td>
         <td data-label="Avg hold" class="num">${holdText(r.avgHoldDays) || dash}</td>`;
 
+// The word and its "no rate" chip in one span, as `platformLabel` has them:
+// in the card layout the cell is a flex row, and as two items beside its empty
+// label the chip pushed "Total" into the middle of the row, where without one
+// it sat at the edge.
 function totalRow(total, { costs = false } = {}) {
   return `<tr class="table__total">
-        <td data-label="">Total${total.missingFx ? ` ${RATE_MISSING}` : ''}</td>
+        <td data-label=""><span>Total${total.missingFx ? ` ${RATE_MISSING}` : ''}</span></td>
         <td data-label="Closed" class="num">${total.closed || dash}</td>
         <td data-label="Open" class="num">${total.open || dash}</td>
         <td data-label="Borrowed" class="num">${borrowedCell(total)}</td>${costs ? costCells(total) : ''}
