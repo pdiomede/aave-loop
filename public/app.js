@@ -611,10 +611,11 @@ function saveSort() {
 }
 
 /**
- * The History table's status filter, the chips beside its heading. Open takes
- * SOLD too: a trade sold and not repaid holds nothing but still owes its loan,
- * and its pill is Open's colour. A part-sold trade is SOLD as well, so it is
- * under Open, as its pill says, though /holding counts what it kept. Remembered
+ * The History table's status filter, the chips beside its heading. Borrowed
+ * (key `open`, status OPEN) takes SOLD too: a trade sold and not repaid holds
+ * nothing but still owes its loan, and its pill is Borrowed's colour. A
+ * part-sold trade is SOLD as well, so it is under Borrowed, as its pill's
+ * colour says, though /holding counts what it kept. Remembered
  * per Trades year across views and restarts (`saveYearFilters`); the filter
  * narrows the table only,
  * never the totals, Stats or Onchain Data, which read every trade.
@@ -633,11 +634,13 @@ const FILTER_STATUSES = {
   holding: ['HOLDING'],
 };
 
-const FILTER_LABELS = { all: 'All', closed: 'Closed', open: 'Open', holding: 'Holding' };
+// The `open` key stays as saved filters name it; only its word is Borrowed,
+// as the pill prints OPEN (`statusLabel`).
+const FILTER_LABELS = { all: 'All', closed: 'Closed', open: 'Borrowed', holding: 'Holding' };
 
-/* What each chip takes, as its tooltip. Open says what it is not most of all:
-   read beside Holding it sounds like an open leveraged position, and it is the
-   loan alone, before the purchase or after the sale. */
+/* What each chip takes, as its tooltip. Borrowed says what it is not most of
+   all: it was called Open, which read beside Holding as an open leveraged
+   position, and it is the loan alone, before the purchase or after the sale. */
 const FILTER_TIPS = {
   // On the platforms picked under it: its count takes that row, and "every
   // trade on this tab" stood over Kamino's 3 of 11.
@@ -645,8 +648,8 @@ const FILTER_TIPS = {
   // Both swaps, either side's: a short is rebought, not sold, before it is repaid.
   closed: 'Both swaps done and the loan repaid: the result is final.',
   open:
-    'Only the borrowed amount: the loan is out, but no leveraged position is open. ' +
-    'Before the first swap, or after the second and not yet repaid.',
+    'Outstanding loan with no active trading position. Funds have been borrowed but not yet swapped, ' +
+    'or the position has been exited but the loan has not yet been repaid.',
   holding: 'A leveraged position is open: a long bought and not yet sold, or a short sold and not yet rebought.',
 };
 
@@ -3498,7 +3501,7 @@ function tradeRow(t, index, total, { readOnly = false, room = [] } = {}) {
   //
   // Gated on stages.repaid rather than on repay_date being set: that flag also
   // requires a repayment amount, and it is what the rest of the app means by
-  // closed, so the range can never appear on a row the table calls OPEN.
+  // closed, so the range can never appear on a row the table does not call CLOSED.
   //
   // fmtDate escapes its own output, so nothing here is escaped a second time.
   const dates = d.stages.repaid

@@ -30,7 +30,7 @@ Opens on http://localhost:3000 (Node 18+). If the port is taken it moves to the 
 
 | Stage | You enter | Status |
 | --- | --- | --- |
-| Borrow | platform, long or short, date, coin, amount, APR, gas (optional) | `OPEN` |
+| Borrow | platform, long or short, date, coin, amount, APR, gas (optional) | `BORROWED` |
 | Buy | asset, date, amount spent and received, swap costs | `HOLDING` |
 | Sell | date, amount sold and received, swap costs | `SOLD` |
 | Repay | date, amount repaid, gas (optional) | `CLOSED` |
@@ -39,7 +39,7 @@ Fees are in dollars, and swap costs are required. A blank optional fee reads *no
 
 ## The views
 
-- **Trades:** a tab per year (every year a trade was active in, then All) above the history table, each trade's side marked by a green up (Long) or red down (Short) arrow before its coin. Expand a row to edit its stages. The chips beside History (All, Closed, Open, Holding) filter it; Open includes trades sold but not yet repaid.
+- **Trades:** a tab per year (every year a trade was active in, then All) above the history table, each trade's side marked by a green up (Long) or red down (Short) arrow before its coin. Expand a row to edit its stages. The chips beside History (All, Closed, Borrowed, Holding) filter it; Borrowed is a loan with no position, before the first swap or after the last and not yet repaid.
 - **Stats:** performance overall and per platform, split by platform, asset, wallet, currency, month and long or short, with a tab per year. By Platform shows each platform's share of the closed trades, borrowing, interest and fees in brackets beneath each figure. **Export CSV** and a two-page **Statement** PDF of the year's closed trades.
 - **Alerts:** every price alert and when it fired.
 - **Wallets:** your addresses on Ethereum, Base, Arbitrum, Optimism or Solana. **Onchain Data** groups trades by wallet, finds each stage's transaction, and checks the stage against it: a figure typed otherwise than the chain has it is shown beside the chain's, with a button to use it.

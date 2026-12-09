@@ -378,7 +378,9 @@ other callers and the checks.
 - **History's status chips** (`state.filter`, `TRADE_FILTERS`) narrow the table only: `tableTrades()` is
   `sortedTrades()` filtered, and the table, its pager, `pageOfTrade` and
   `resortByEstimate` read it; Onchain Data, the totals and Stats keep reading every
-  trade. Open takes SOLD too, matching its pill. There is deliberately no Sold
+  trade. The status OPEN is printed BORROWED, on the pill, its chip (key `open`) and
+  the CSV (`statusLabel`; the API and the saved filters keep `OPEN`/`open`), and
+  that chip takes SOLD too, matching its pill's colour. There is deliberately no Sold
   chip: the user always repays right after selling, so a trade is SOLD only for the
   moment between the two saves and such a chip would always read 0. Do not propose
   one, or any view, filter or alert built around trades resting at SOLD. Under them

@@ -1459,14 +1459,20 @@ check('the CSV writes a short\'s loan and repayment as quantities, and its side'
   assert.equal(at(rows[0], 'net_gain_usd'), '4488');
 });
 
-check('the CSV writes a status as its pill reads it: REBOUGHT for a short bought back', () => {
+check('the CSV writes a status as its pill reads it: REBOUGHT, and BORROWED for OPEN', () => {
   // A short is SOLD to `derive` once bought back; its sale was its first
   // swap, so the pill says REBOUGHT, and the file wrote SOLD beside it.
-  const trades = [shortOpen(), shortBack({ id: 43 }), shortClosed({ id: 42 }), { ...flat(0), id: 3, repay_date: null, repay_amount: null }];
+  // OPEN, the loan with no position, prints BORROWED on the pill and here.
+  const unswapped = {
+    ...flat(0), id: 5, buy_date: null, buy_amount: null, buy_eth: null,
+    sell_date: null, sell_amount: null, sell_eth: null, repay_date: null, repay_amount: null,
+  };
+  const trades = [shortOpen(), shortBack({ id: 43 }), shortClosed({ id: 42 }), { ...flat(0), id: 3, repay_date: null, repay_amount: null }, unswapped];
+  assert.equal(derive(unswapped).status, 'OPEN');
   const { rows, at } = csvRows(trades);
   const status = Object.fromEntries(rows.map((r) => [at(r, 'id'), at(r, 'status')]));
   // A long sold and not repaid stays SOLD.
-  assert.deepEqual(status, { 3: 'SOLD', 41: 'HOLDING', 42: 'CLOSED', 43: 'REBOUGHT' });
+  assert.deepEqual(status, { 3: 'SOLD', 5: 'BORROWED', 41: 'HOLDING', 42: 'CLOSED', 43: 'REBOUGHT' });
 });
 
 check('open short with part of its loan unsold: only what was sold is bought back', () => {

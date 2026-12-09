@@ -849,7 +849,7 @@ a.brand {
 }
 
 /* Coloured as the status pills are (.pill--*): faint until pressed, then the
-   pill's own soft background. Open is the accent, as OPEN and SOLD are. */
+   pill's own soft background. Borrowed is the accent, as its pill (OPEN) and SOLD are. */
 .filterbar {
   display: flex;
   flex-wrap: wrap;

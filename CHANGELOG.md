@@ -35,6 +35,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 - **Each year keeps its own History chips,** status and platform, All included: Closed and Morpho picked on 2026 stay there while 2025 opens on its own, or on All. Saved in the browser as before.
 - **The year picker on Trades and Stats is a segmented control,** a rounded track with the chosen year a lighter segment, in place of the folder tabs; it stays left above the panel, which now has a top border of its own.
+- **OPEN is now BORROWED,** on the status pill, the History chip (All, Closed, Borrowed, Holding) and in the CSV's `status`: it is a loan with no position, before the first swap or after the second and not yet repaid, and "Open" read beside Holding as an open position. The chip's tooltip says so. Same colour and filter; the API and saved filters keep `OPEN`.
 
 #### Stats tab
 
@@ -45,6 +46,10 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 - **Fees paid no longer says "not recorded":** By Platform's chip and the line under Total fees paid are gone, on Stats and in the Statement PDF; a fee left blank simply adds nothing. A trade's own card still marks its blank fee.
 - **The note on dollars names the one figure that is not:** "Every figure is in US dollars, except the grey EURC total beneath its Borrowed figure.", on the Stats tab and in the Statement PDF.
 - **The Statement PDF's best and worst tiles give their second figure a line of its own:** the coin and date, then the annualized rate (now "(annualized)") under a dollar figure, or the dollars under a rate. Run together with a dot they wrapped mid-phrase.
+
+#### Landing page
+
+- **The Borrow step's status reads BORROWED,** and the lifecycle runs "from borrowed, to holding, to sold, to closed", as the app now prints it.
 
 ### Fixed
 
