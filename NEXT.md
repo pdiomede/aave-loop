@@ -5,14 +5,10 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 ## Where it stands (9 Dec)
 
-**The VPS runs 3.1.3 as of `ec7498e`, deployed on 9 Dec**, with the bot's `/` menu
-re-pasted in @BotFather, so it names PSOL. **A commit came after it, so the VPS needs
-to pull 3.1.3 again: pull and restart** (step 1): `2378728` (gas on chain as a hint under a
-stage's gas field, the old `eth_price` table dropped, 404 for a PATCH to a missing
-trade). No new setting, no inline script, no BotFather change. **It changes the
-database:** the first start drops `eth_price`. From then on never run a release older
-than 3.1.3 on that database, and never restore a backup taken after it onto an older
-install. Take a backup first (`./backupDatabase.sh`) if you want a way back. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
+**The VPS runs 3.1.3 as of `f7d4de6`, deployed on 9 Dec**, with the bot's `/` menu
+re-pasted in @BotFather, so it names PSOL. Nothing is waiting for it. Its first start
+dropped `eth_price`: never run a release older than 3.1.3 on that database, and never
+restore a backup taken since onto an older install. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
 Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees), `2783a9e` (the
 interest share; the CSV's REBOUGHT), `9e14633` (By Platform's shares under Closed,
@@ -74,7 +70,7 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 
 ## 3.1.3 (9 Dec): Statement PDF on two pages with By Platform, EURC last, PSOL in the ticker
 
-Deployed through `ec7498e` on 9 Dec, with the bot's `/` menu re-pasted (step 4's
+Deployed through `f7d4de6` on 9 Dec, with the bot's `/` menu re-pasted (step 4's
 text, which names PSOL under `price` and `watch`). No migration, no new setting, no
 inline script (the landing page's CSP hashes are unchanged).
 
