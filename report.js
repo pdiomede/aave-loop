@@ -390,7 +390,9 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
   }
 
   const unpricedCount = [...noPrice.values()].reduce((a, b) => a + b, 0);
-  // Each absence named for what it is, in both branches below.
+  // Each absence named for what it is, in both branches below, and listed as a
+  // sentence lists them (`inWords`): joined by commas alone, three read "1
+  // without an exchange rate, 1 without a BTC price, 1 without a SOL price".
   const left = [
     ...(noRate ? [`${noRate} without an exchange rate`] : []),
     ...[...noPrice].map(([m, n]) => `${n} without ${m === 'ETH' ? 'an' : 'a'} ${m} price`),
@@ -399,7 +401,7 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
     // Never a total over a subset without saying so. A gain missing a term is
     // not a smaller gain, it is a wrong one.
     const n = noRate + unpricedCount;
-    const caveat = left.length ? ` (${left.join(', ')} ${n === 1 ? 'is' : 'are'} not counted)` : '';
+    const caveat = left.length ? ` (${inWords(left, 'and')} ${n === 1 ? 'is' : 'are'} not counted)` : '';
     // The estimate takes the fees already paid off too, and a figure has to
     // be described by what was actually taken from it: "after interest" alone
     // under a total that is also after fees named one deduction and hid one.
@@ -421,9 +423,9 @@ export function holdingText(rows, prices = {}, fxNow = {}, { ages = {} } = {}) {
     // named: the price alone was blamed for the rate's absence too.
     head.push(
       noRate && unpricedCount
-        ? `The gain is not known: ${left.join(', ')}.`
+        ? `The gain is not known: ${inWords(left, 'and')}.`
         : unpricedCount
-          ? `No ${[...noPrice.keys()].join(' or ')} price right now, so the gain is not known.`
+          ? `No ${inWords([...noPrice.keys()])} price right now, so the gain is not known.`
           : 'No exchange rate yet, so the gain is not known in dollars.',
     );
   }
@@ -525,9 +527,12 @@ function fit(lines, budget) {
 /* ----------------------------------------------------------------- summary */
 
 /**
- * The four figures the page shows above the table, from the same function the
- * page uses, so the two cannot drift apart - and under them what is held of
- * each asset, from `holdingTotals`, valued at its own market's price.
+ * The four figures the page shows above the table on its All tab, from the same
+ * function the page uses, so the two cannot drift apart - and under them what is
+ * held of each asset, from `holdingTotals`, valued at its own market's price.
+ * Over every trade, so headed "all time": the page opens on the current year,
+ * and a bare "Summary" read +$2,500 of realized gain beside the page's +$500
+ * for 2026, the other $2,000 closed in 2025, with nothing to say why.
  */
 export function summaryText(s, held = [], owed = []) {
   const rows = [
@@ -596,7 +601,7 @@ export function summaryText(s, held = [], owed = []) {
     .filter((h, i) => Number.isFinite(h.price) && worthSaying(h.ageMs) && lines.findIndex((o) => o.market === h.market) === i)
     .map((h) => `<i>At the ${markets.length > 1 ? `${h.market} price` : 'price'} last fetched ${escHtml(fetchedWhen(h.ageMs))}.</i>`);
 
-  return `<b>Summary</b>\n<pre>${escHtml(body)}</pre>${notes.length ? `\n${notes.join('\n')}` : ''}`;
+  return `<b>Summary, all time</b>\n<pre>${escHtml(body)}</pre>${notes.length ? `\n${notes.join('\n')}` : ''}`;
 }
 
 /* -------------------------------------------------------------------- help */

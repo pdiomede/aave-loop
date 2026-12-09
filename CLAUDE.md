@@ -307,6 +307,12 @@ under two refreshes old - an age that is not a finite number (`ageOf`'s Infinity
 a fetch time ahead of the clock) is not fresh - and a goal saved meanwhile takes its
 direction from the purchase price. `/api/prices` and `/api/alerts` send `stale` as
 that same test, so the alert window shows such a price with its age, never as "now".
+`/api/prices` sends the window too (`freshMs`), because `stale` is only what was true
+when the reply left: the page judges a held quote's age against it as it draws
+(`quoteStale`), so one that can no longer reach the server still says "old price".
+Its cache window (`PRICE_CACHE_MS`) is a tenth of the poll under the poll, at most
+30 s, and never past the freshness window: a window of the whole poll served every
+other poll from the cache.
 Goals are stored to the cent (`asPrinted`), the figure every view prints. Shutdown
 waits for a sweep in flight (`alertSweepDone`, up to 12 s) before closing the
 database, or a claimed alert stays `fired` though its send failed; `stopAlertPoller`
@@ -847,8 +853,9 @@ card of its own; a closing statement has no nothing-bought row.
   both are re-read in one save).
 - **A missing or old market price is said where the estimate is.** `priceNote` in
   `public/app.js` puts a "no price" or "old price" chip on a Net gain cell, and
-  `openGainLines` a line under the header's estimate, from the quote's `stale` flag
-  (`freshPrice`). WBTC needs it most: it has no ticker row to show its price.
+  `openGainLines` a line under the header's estimate, from `quoteStale`: the quote's
+  `stale` flag (`freshPrice`), or its age since past the same window. WBTC needs it
+  most: it has no ticker row to show its price.
 - **Gas fees are dollars, one per stage.** The swaps' ("Costs & Fees (swap)", gas
   plus the DEX fee) are required on a purchase or sale being written
   (`checkSwapFee` in `server.js`); the borrow's and repayment's are optional.

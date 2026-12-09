@@ -1168,6 +1168,65 @@ await check('/api/prices gives ETH, BTC and WBTC, a quote each', async () => {
   assert.equal((await api('GET', '/api/alerts')).data.prices.BTC.price, 90000);
 });
 
+// A server of its own on the mock price service, with the windows a check
+// sets: the one above has every price fixed and an hour between sweeps.
+async function pricesServer(env) {
+  const p = await freePort();
+  const child = spawn(process.execPath, ['server.js'], {
+    cwd: root,
+    env: { ...process.env, ...isolated, PORT: String(p), ETHROUNDTRIP_DB: path.join(tmp, `prices-${p}.db`), ETHROUNDTRIP_ETH_OFFLINE: '', ...env },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      if ((await fetch(`http://localhost:${p}/api/version`)).ok) break;
+    } catch {
+      /* not listening yet */
+    }
+    await wait(100);
+  }
+  return {
+    get: async () => (await fetch(`http://localhost:${p}/api/prices`)).json(),
+    stop: () => new Promise((r) => (child.once('exit', r), child.kill('SIGTERM'))),
+  };
+}
+
+await check('/api/prices asks again at each poll, not every other one', async () => {
+  // The page polls every `pollMs`. A quote fetched on one poll is the poll less
+  // the service's answer time old at the next, and was served from the cache
+  // while no older than the whole poll: the ticker moved every other poll.
+  const s = await pricesServer({ ETHROUNDTRIP_ETH_POLL_MS: '2000' });
+  try {
+    const first = await s.get();
+    assert.equal(first.pollMs, 2000);
+    const asked = mock.asked;
+    await wait(1900);
+    const next = await s.get();
+    assert.equal(mock.asked, asked + 1, 'asked again at the next poll');
+    assert.notEqual(next.prices.ETH.fetchedAt, first.prices.ETH.fetchedAt);
+  } finally {
+    await s.stop();
+  }
+});
+
+await check('/api/prices asks again rather than serve a quote it calls stale', async () => {
+  // A sweep every second makes two seconds fresh, under the ticker's five
+  // minutes: the endpoint served the quote it marked stale for the rest of
+  // them. It sends the window too, for the page to judge a quote's age by.
+  const s = await pricesServer({ ETHROUNDTRIP_ALERT_POLL_MS: '1000' });
+  try {
+    const first = await s.get();
+    assert.equal(first.freshMs, 2000);
+    assert.equal(first.prices.ETH.stale, false);
+    await wait(2100);
+    const next = await s.get();
+    assert.equal(next.prices.ETH.stale, false, 'a fresh quote, not the cached one marked stale');
+    assert.ok(next.prices.ETH.ageMs < 2000);
+  } finally {
+    await s.stop();
+  }
+});
+
 await check('an alert window drawn for ETH cannot save its goal once the trade is cbBTC', async () => {
   // Opened while the trade held ETH, saved after its asset changed elsewhere:
   // the $3,500 typed as an ETH goal was stored as a BTC one and fired at once.
@@ -3336,6 +3395,13 @@ await check('/holding values each asset at its own market and totals them apart'
   // No BTC price: the cbBTC row is left out for that, not for a rate.
   assert.match(holdingText(rows, { ETH: 3000 }, {}), /Unrealised \+\$1,998\.00 after interest and fees \(1 without a BTC price is not counted\)/);
   assert.match(holdingText([row(2, 'cbbtc', 0.1)], { ETH: 3000 }, {}), /No BTC price right now, so the gain is not known\./);
+  // Listed as a sentence lists them: joined by "or" alone, three read "No ETH
+  // or BTC or SOL price", and by commas alone the caveat ran three together.
+  const three = [row(1, 'eth', 4), row(2, 'cbbtc', 0.1), row(3, 'sol', 50)];
+  assert.match(holdingText(three, {}, {}), /No ETH, BTC or SOL price right now, so the gain is not known\./);
+  const eur = { ...row(4, 'eth', 1), borrow_currency: 'EURC' };
+  assert.match(holdingText([...three, eur], { ETH: 3000 }, {}),
+    /\(1 without an exchange rate, 1 without a BTC price and 1 without a SOL price are not counted\)/);
 });
 
 await check('/holding lists an open short by what it owes, never added to what is held', async () => {
@@ -3387,7 +3453,7 @@ await check('/holding names both absences when neither row has a gain', async ()
     borrow_apr: 4, borrow_date: today, buy_date: today, buy_amount: 10000, buy_eth: qty, buy_gas_usd: 2, ...over });
   // A euro ETH row with no rate yet, and a cbBTC row with no BTC price.
   const text = holdingText([row(1, 'eth', 4, { borrow_currency: 'EURC' }), row(2, 'cbbtc', 0.1)], { ETH: 3000 }, {});
-  assert.match(text, /\nThe gain is not known: 1 without an exchange rate, 1 without a BTC price\.\n/);
+  assert.match(text, /\nThe gain is not known: 1 without an exchange rate and 1 without a BTC price\.\n/);
 });
 
 await check('/summary says what is held of each asset, valued at its own market', async () => {
@@ -3400,6 +3466,8 @@ await check('/summary says what is held of each asset, valued at its own market'
   assert.match(text, /\nETH held: +4\.0000 ETH \(\$12,000\.00\)\n/);
   assert.match(text, /\ncbBTC held: +0\.10000000 cbBTC<\/pre>$/);
   assert.doesNotMatch(summaryText(summarize([])), /held:/, 'nothing held, no line');
+  // Over every trade, as the page's All tab: the page opens on this year.
+  assert.match(summaryText(summarize([])), /^<b>Summary, all time<\/b>\n/);
 });
 
 await check('/summary lists what open shorts have to buy back, apart from what is held, and counts the unsold ones', async () => {
@@ -4141,6 +4209,44 @@ await check('/unwatch past the ten-command limit of a batch still stops the repo
   await bot.runBotTick();
   assert.equal(prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch, 0);
   assert.match(mock.sent.at(-1) ?? '', /^Stopped\./);
+});
+
+await check('an /unwatch that a later /watch replaced does not stop the reports', async () => {
+  const bot = await import('../bot.js');
+  const now = Math.floor(Date.now() / 1000);
+  const say = (id, text, ageS = 0) =>
+    mock.updates.push({ update_id: id, message: { chat: { id: -1 }, text, date: now - ageS } });
+  const watching = () => prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch;
+  const stopped = () => mock.sent.some((m) => /^Stopped\./.test(m));
+  say(5100, '/watch');
+  await bot.runBotTick();
+  assert.equal(watching(), 1);
+
+  // Both typed while the app was down: the stop, then /watch again. The old
+  // stop was applied and the /watch skipped as stale.
+  say(5101, '/unwatch', 3000);
+  say(5102, '/watch', 2400);
+  mock.sent.length = 0;
+  await bot.runBotTick();
+  assert.equal(watching(), 1, 'the last word was /watch');
+  assert.ok(!stopped());
+
+  // Past the cap: ten commands, the stop, then /watch again.
+  for (let i = 1; i <= 10; i += 1) say(5102 + i, '/price');
+  say(5113, '/unwatch');
+  say(5114, '/watch');
+  mock.sent.length = 0;
+  await bot.runBotTick();
+  assert.equal(watching(), 1, 'the last word was /watch');
+  assert.ok(!stopped());
+
+  // A stop that is the last word still stops, however old.
+  say(5115, '/watch', 3000);
+  say(5116, '/unwatch', 2400);
+  mock.sent.length = 0;
+  await bot.runBotTick();
+  assert.equal(watching(), 0);
+  assert.ok(stopped());
 });
 
 /* ------------------------------------------------------------------ the end */

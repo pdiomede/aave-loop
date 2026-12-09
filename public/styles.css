@@ -4025,10 +4025,14 @@ th[aria-sort="ascending"] .th-sort__caret {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   /* The header is still one row here and cannot hold all three windows beside
-     the brand and the nav. 24h is the one read first, so it is the one kept;
-     below 760 the row wraps and they all come back. */
+     the brand and the nav: with a six-figure BTC the brand (147px), the nav
+     (260), the whole ticker (373), the theme button (34) and three 28px gaps
+     come to 898px, which needs a 946px screen. Cut at 900, the brand - the one
+     item left that could give - wrapped to two lines from 901 to about 950.
+     24h is the one read first, so it is the one kept; below 760 the row wraps
+     and they all come back. */
   .ticker__chip[data-window="1h"],
   .ticker__chip[data-window="7d"] {
     display: none;
@@ -4047,6 +4051,14 @@ th[aria-sort="ascending"] .th-sort__caret {
     font-size: 12.5px;
   }
 
+  /* At 761px even the 24h ticker left the row 16px short at 28px gaps, and
+     the brand wrapped there too. The phone layout below sets its own. */
+  .header__inner {
+    gap: 20px;
+  }
+}
+
+@media (max-width: 900px) {
   /* The band between the card layout taking over and a table having room for
      its own padding. Seven columns at 14px a side is 196px of air, which on a
      768px screen is what put the Delete button past the right edge and gave
@@ -4387,10 +4399,13 @@ th[aria-sort="ascending"] .th-sort__caret {
 /* The narrowest phones. A six-figure BTC with two-digit moves - "$123,456.78",
    "24h -11.4%", "7d -13.6%" - came to 290px against the 288 a 320px screen
    leaves, so its 7d badge took a line of its own and the header grew from 168
-   to 195px. Tighter badges and gaps make 276 of it; the row still wraps past
-   that rather than overflow, and the scroll offset follows the header. */
+   to 195px. Tighter badges and gaps bring it inside. The gap is the grid's:
+   each row is `display: contents` and has no box, so a gap set on the row, as
+   it was, applied to nothing and left 4px spare instead of 12. Three
+   max-content columns cannot wrap, so a row wider still would run off the edge
+   rather than take a line. */
 @media (max-width: 360px) {
-  .ticker__row {
+  .ticker {
     column-gap: 4px;
   }
 

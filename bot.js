@@ -490,7 +490,19 @@ async function handle(updates) {
   let handled = 0;
   let dropped = 0;
 
-  for (const update of updates) {
+  // The batch's last /watch or /unwatch from a chat answered here: what is
+  // wanted now. An /unwatch is exempt from the age limit and the cap below only
+  // while it is that last word. Exempt whatever followed it, an old /unwatch
+  // with a /watch typed after it - both waiting out a restart, or past the cap -
+  // stopped the reports the user had asked for last, while the /watch was
+  // skipped as stale or dropped.
+  let lastWord = -1;
+  updates.forEach((u, i) => {
+    const c = allowed.has(String(u.message?.chat?.id)) ? commandOf(u.message.text, me) : null;
+    if (c === 'watch' || c === 'unwatch') lastWord = i;
+  });
+
+  for (const [i, update] of updates.entries()) {
     const msg = update.message;
     if (!msg) continue;
 
@@ -512,12 +524,14 @@ async function handle(updates) {
 
     const command = commandOf(msg.text, me);
     if (!command) continue;
+    const stop = command === 'unwatch' && i === lastWord;
 
-    // Except /unwatch. An old request for a report is not one for a report
-    // now, but an old request to stop is still one to stop: skipped as stale
-    // after the app was down ten minutes, it was confirmed to Telegram and
-    // dropped, and the reports went on coming every twenty minutes.
-    if (command !== 'unwatch' && Number.isFinite(msg.date) && Date.now() / 1000 - msg.date > MAX_AGE_S) {
+    // Except /unwatch, while it is the last word (`stop`). An old request for a
+    // report is not one for a report now, but an old request to stop is still
+    // one to stop: skipped as stale after the app was down ten minutes, it was
+    // confirmed to Telegram and dropped, and the reports went on coming every
+    // twenty minutes.
+    if (!stop && Number.isFinite(msg.date) && Date.now() / 1000 - msg.date > MAX_AGE_S) {
       stale += 1;
       continue;
     }
@@ -526,10 +540,10 @@ async function handle(updates) {
     // been written, so they are gone rather than deferred. Rare enough to be
     // worth a line in the log rather than a second queue.
     //
-    // Except /unwatch, for the reason it is exempt from the age limit above:
-    // dropped as the eleventh command of a batch, it was confirmed to Telegram
-    // and lost, and the reports kept coming.
-    if (handled >= MAX_PER_BATCH && command !== 'unwatch') {
+    // Except /unwatch, while it is the last word, for the reason it is exempt
+    // from the age limit above: dropped as the eleventh command of a batch, it
+    // was confirmed to Telegram and lost, and the reports kept coming.
+    if (handled >= MAX_PER_BATCH && !stop) {
       dropped += 1;
       continue;
     }

@@ -495,7 +495,7 @@ function priceNote(t, d) {
   const market = marketOf(t);
   const q = state.prices[market];
   if (!isNum(q?.price)) return warnChip('no price', `No ${market} price right now, so this position is not estimated.`);
-  if (q.stale) {
+  if (quoteStale(q)) {
     return warnChip('old price', `Estimated at the ${market} price fetched ${fetchedAgo(q.fetchedAt)}; no newer one could be had.`);
   }
   return '';
@@ -1304,6 +1304,26 @@ let priceTimer = null;
 /** The cadence the server asks for; replaced by the figure it serves. */
 let pricePollMs = 300_000;
 
+/**
+ * How old a price may be and still count as fresh (`freshPrice` in alerts.js),
+ * as /api/prices serves it; null until it has.
+ */
+let priceFreshMs = null;
+
+/**
+ * Whether a quote is too old to estimate on without saying so: the server's
+ * `stale` when it answered, or its age since - counted on this page's clock from
+ * when it arrived (`heldSince`), so a clock set apart from the server's moves
+ * nothing - past the same window. `stale` alone held its answer for good: a page
+ * whose polls stopped getting through estimated on an hours-old price with no
+ * "old price" chip, while only the ticker's title said how old it was.
+ */
+function quoteStale(q) {
+  if (q.stale) return true;
+  const age = q.ageMs + (Date.now() - q.heldSince);
+  return isNum(priceFreshMs) && Number.isFinite(age) && age > priceFreshMs;
+}
+
 /** When the figures on screen were fetched, for deciding whether to ask again. */
 let quotesAt = 0;
 
@@ -1349,16 +1369,23 @@ function adoptQuotes(quotes) {
     const serverNow = Number.isFinite(at) && Number.isFinite(quote.ageMs) ? at + quote.ageMs : null;
     const heldAhead = serverNow !== null && Number.isFinite(held) && held > serverNow + 60_000;
     if (Number.isFinite(at) && Number.isFinite(held) && at < held && !heldAhead) continue;
-    state.prices[market] = quote;
+    state.prices[market] = { ...quote, heldSince: Date.now() };
     changed = true;
   }
   if (!changed) return;
   quotesAt = Date.now();
   renderTicker();
-  // The Open positions tile values what is held at these prices, so a new
-  // quote moves its estimate, and the first one is what fills it in at all.
-  // Only once the tiles are up: a quote landing before the trades would
-  // otherwise draw a ledger of zeros that the trades then replace.
+  redrawEstimates();
+}
+
+/**
+ * Every figure estimated at the ticker's prices, and its "old price" note.
+ * The Open positions tile values what is held at these prices, so a new quote
+ * moves its estimate, and the first one is what fills it in at all. Only once
+ * the tiles are up: a quote landing before the trades would otherwise draw a
+ * ledger of zeros that the trades then replace.
+ */
+function redrawEstimates() {
   if (document.getElementById('hero-stats')?.childElementCount) renderHeroStats();
   refreshStatsOverview();
   refreshEstimateCells();
@@ -1464,6 +1491,7 @@ async function loadPrices() {
     const body = await api('/api/prices');
     if (seq !== priceSeq) return;
     if (Number.isFinite(body?.pollMs) && body.pollMs >= 30_000) pricePollMs = body.pollMs;
+    if (Number.isFinite(body?.freshMs) && body.freshMs > 0) priceFreshMs = body.freshMs;
     adoptQuotes(body?.prices);
     // Rides the same poll, so a tab left open past the ECB's publication
     // picks today's rate up. It throttles itself to every half hour.
@@ -1480,8 +1508,14 @@ async function loadPrices() {
      * Re-rendered all the same, which rewrites nothing but the tooltip: that
      * is where the age is stated, and a service that has stopped answering is
      * precisely when the age stops being what it was and starts mattering.
+     * The estimates too, so one on a price aged past the freshness window
+     * says "old price" (`quoteStale`): nothing else redraws them while no
+     * quote gets through.
      */
-    if (seq === priceSeq) renderTicker();
+    if (seq === priceSeq) {
+      renderTicker();
+      redrawEstimates();
+    }
   }
 }
 
@@ -4748,7 +4782,7 @@ function openGainLines(v = tradesView(), year = state.tradesYear) {
     if (!estimateNeedsPrice(derived(t))) continue;
     const market = marketOf(t);
     const q = state.prices[market];
-    const kind = v.past ? (priceOf(t) === null ? 'none' : null) : !isNum(q?.price) ? 'none' : q.stale ? 'old' : null;
+    const kind = v.past ? (priceOf(t) === null ? 'none' : null) : !isNum(q?.price) ? 'none' : quoteStale(q) ? 'old' : null;
     if (!kind) continue;
     const entry = byMarket.get(market) ?? { kind, n: 0, fetchedAt: q?.fetchedAt };
     entry.n += 1;

@@ -69,6 +69,7 @@ import {
   closeUnwatched,
   closeForAssetChange,
   freshPrice,
+  priceFreshMs,
 } from './alerts.js';
 import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
@@ -1043,8 +1044,8 @@ app.post('/api/fx/backfill', async (req, res, next) => {
 /* ------------------------------------------------------------ price alerts */
 
 /**
- * How fresh the header ticker asks for its price to be, and how often the page
- * polls for it. One number so the two cannot drift: asking more often than the
+ * How often the page polls for the header ticker's prices, and what the cache
+ * window below is cut from, so the two cannot drift: asking more often than the
  * cache allows would return the same figure and spend a request doing it.
  *
  * Overridable for the same reason `ETHROUNDTRIP_ALERT_POLL_MS` is - five minutes is
@@ -1052,6 +1053,18 @@ app.post('/api/fx/backfill', async (req, res, next) => {
  * refuses anything under thirty seconds whatever this says.
  */
 const PRICE_TICKER_MS = intervalMs(setting('ETH_POLL_MS'), 300_000);
+
+/**
+ * How old a cached quote `/api/prices` serves rather than asking again: a tenth
+ * of the poll under it (at most 30 s), and never past what `freshPrice` calls
+ * fresh. At the poll itself, a quote fetched on the last poll is the poll less
+ * the service's answer time old - inside a window of the whole poll - so every
+ * other poll got the cached figure and the ticker moved every ten minutes, not
+ * five. And with `ETHROUNDTRIP_ALERT_POLL_MS` under 150 s the window outlasted
+ * the freshness one, and the endpoint served quotes it marked stale itself
+ * rather than fetch a fresh one.
+ */
+const PRICE_CACHE_MS = Math.min(PRICE_TICKER_MS - Math.min(30_000, PRICE_TICKER_MS / 10), priceFreshMs);
 
 /**
  * One quote as the page reads it: the header ticker and the alert window take
@@ -1146,10 +1159,13 @@ app.get('/api/alerts', async (req, res, next) => {
  */
 app.get('/api/prices', async (_req, res, next) => {
   try {
-    const quotes = await marketPrices({ maxAgeMs: PRICE_TICKER_MS });
+    const quotes = await marketPrices({ maxAgeMs: PRICE_CACHE_MS });
     // `pollMs` is served rather than written into the page, so the cadence the
-    // browser polls at and the freshness this endpoint enforces are one number.
-    res.json({ pollMs: PRICE_TICKER_MS, prices: pricesView(quotes) });
+    // browser polls at and the window this endpoint caches for come from one
+    // number. `freshMs` is `freshPrice`'s window, so the page can tell a quote
+    // has aged past it while this endpoint cannot be reached: `stale` is only
+    // what was true when the reply left.
+    res.json({ pollMs: PRICE_TICKER_MS, freshMs: priceFreshMs, prices: pricesView(quotes) });
   } catch (err) {
     next(err);
   }

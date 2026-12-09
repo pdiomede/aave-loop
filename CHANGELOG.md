@@ -33,6 +33,13 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 ### Fixed
 
+#### All tabs
+
+- **The price ticker refreshed on every other poll only:** a price fetched on one poll was still inside the cache window at the next, so the header and every estimate moved every ten minutes, not five. Each poll gets a fresh price now.
+- **An estimate never said "old price" once the page lost the server:** it kept the server's last verdict for good. The page now judges a price's age as it draws, so the chip and the hero's line appear once the price is past the freshness window.
+- **"ETH Roundtrip" wrapped to two lines in the header between 761 and about 950px:** the ticker keeps only 24h up to 960px now, and the header's gaps narrow there.
+- **The narrowest phones' tighter ticker gap did nothing:** it was set on rows that have no box; on the ticker it leaves a six-figure BTC 12px to spare, not 4.
+
 #### Stats tab
 
 - **Fetch rates lost focus when every rate came in** after the Trades tab had been drawn: it went to the hidden Trades year tab and fell to the page. It lands on Stats' own year tab now.
@@ -42,7 +49,13 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 #### Telegram bot
 
-- **`/price` listed three missing prices as "BTC or SOL or PSOL":** it reads "BTC, SOL or PSOL" now, as a sentence lists them.
+- **`/price` and `/holding` listed three markets as "BTC or SOL or PSOL",** and `/holding`'s "not counted" note ran its reasons together with commas; they read as sentences now ("BTC, SOL or PSOL", "... and 1 without a SOL price").
+- **An old `/unwatch` stopped the reports even after a later `/watch`** in the same batch, typed while the app was down or past the ten-command limit; the later one now wins.
+- **`/summary` is headed "Summary, all time":** its figures cover every trade, as the page's All tab, while the page opens on the current year; under a bare "Summary" they differed with nothing to say why.
+
+#### Server, scripts and docs
+
+- **`/api/prices` served prices it marked stale** rather than ask again, when `ETHROUNDTRIP_ALERT_POLL_MS` was under 150 s; its cache window now stays inside the freshness window.
 
 ## [3.1.2] - 2026-12-07
 
