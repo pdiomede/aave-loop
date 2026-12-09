@@ -135,7 +135,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 #### All tabs
 
-- **A percentage in the thousands was not grouped:** Stats' Biggest gain in % read `+5055.74%` beside `+$207.77`; every percentage is grouped like money now (`+5,055.74%`), on the page, in Telegram and on the Statement PDF.
+- **A percentage in the thousands was not grouped:** Stats' Biggest gain in % read `+4321.87%` beside `+$186.40`; every percentage is grouped like money now (`+4,321.87%`), on the page, in Telegram and on the Statement PDF.
 - **Rates and holds on a half-way figure rounded two ways:** a 5.475% rate read 5.48% on the page but 5,47 in the CSV, and an Average hold of 1.15 days 1.2 on Stats but 1.1 on the Statement; all round as the page does now.
 
 #### Trades tab
@@ -1021,7 +1021,7 @@ Gas fees: every stage is an on-chain transaction, and the ledger treated them as
 
 #### All tabs
 
-- **A gas fee on every stage, in dollars,** and **net gain after fees everywhere:** the table, the annualized rate, the header, Stats and Telegram. A USDT trade at +$2,531.00 reads +$2,519.00 with $12 of gas.
+- **A gas fee on every stage, in dollars,** and **net gain after fees everywhere:** the table, the annualized rate, the header, Stats and Telegram. A USDT trade at +$1,000.00 reads +$988.00 with $12 of gas.
 
 #### Stats tab
 

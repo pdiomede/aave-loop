@@ -393,9 +393,9 @@ check("By Platform's interest shares: each its figure over the Total, rounded on
   const share = Object.fromEntries(r.byPlatform.map((b) => [b.platform, b.interestShare]));
   assert.deepEqual(share, { aave: 33.33, etherfi: null, morpho: 33.33, jupiter: 0, kamino: 33.33 });
   assert.equal(breakdownTotal(r).interestShare, 100);
-  // The screenshot's year: $356.58, $9.32 and $1.34 of $367.24 print
-  // 97.10%, 2.54% and 0.36% - 97.097..., 2.537... and 0.364... rounded.
-  assert.deepEqual(sharesOf([35658, null, 932, 134]), [97.1, null, 2.54, 0.36]);
+  // $412.37, $7.85 and $1.66 of $421.88 print 97.75%, 1.86% and 0.39% -
+  // 97.7458..., 1.8607... and 0.3935... rounded.
+  assert.deepEqual(sharesOf([41237, null, 785, 166]), [97.75, null, 1.86, 0.39]);
   // Nothing paid, or a negative part, leaves nothing to share out.
   const none = summaryReport([paid(1, 'aave', 0), paid(2, 'morpho', 0)], AS_OF);
   assert.deepEqual(none.byPlatform.map((b) => b.interestShare), [null, null]);

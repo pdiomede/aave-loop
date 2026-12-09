@@ -148,7 +148,7 @@ function assetAmount(v, t) {
 const tickerOf = (t) => ASSET_META[assetOf(t)].ticker;
 
 // Grouped like money (`amount`): a short trade's annualized return runs into
-// the thousands, and Stats printed +5055.74% beside +$207.77.
+// the thousands, and Stats printed +4321.87% beside +$186.40.
 function pct(v, digits = 2) {
   if (!isNum(v)) return '';
   return `${v < 0 && !printsZero(v, digits) ? '-' : ''}${amount(v, digits)}%`;
@@ -157,7 +157,7 @@ function pct(v, digits = 2) {
 /**
  * The same figure carrying its sign, for a place where the direction is the
  * point: a price movement, or a return set beside a dollar one that already
- * reads `+$2,531.00`.
+ * reads `+$1,250.00`.
  *
  * The sign comes from the figure as printed, not as held, so -0.04 at one
  * decimal is `0.0%` rather than `-0.0%` - a minus on a figure whose digits are
