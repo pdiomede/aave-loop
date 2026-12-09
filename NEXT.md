@@ -6,8 +6,15 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 ## Where it stands (9 Dec)
 
 **The VPS runs 3.1.3 as of `8f2ec24`, its code through `27470a2`, deployed on 9 Dec**,
-with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. Nothing is waiting
-for it. The last pull brought `27470a2`, comments only in `public/app.js` (the per-year
+with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. **Waiting for it:
+`b4cf927`** (the year picker keeps a picked or tabbed-to year clear of its edge fades;
+the chosen year outlined in Windows' high-contrast mode; `_NEXT_GEN/` ignored),
+page-only, no migration, no setting, no inline script: a pull and restart (step 1),
+then `sudo -u www-data git log -1 --oneline` lists `b4cf927` or a later NEXT.md commit.
+To check behind the password, on a phone (or a window narrow enough that the years
+scroll): pick a year past the right edge, and it is centred, fully visible, not faded at
+the edge; the same for a year reached with Tab. With only 2025, 2026 and All the years
+fit and there is nothing to see. The last pull brought `27470a2`, comments only in `public/app.js` (the per-year
 chips' comments corrected), nothing a reader sees. The evening's pull before it brought `263850e` (a Sell date column after Sell price),
 `5b5a9d0` (the year picker on Trades and Stats as a segmented control) and `9aab676`
 (History's chips kept per year; the page 1320px wide, so a trade's dates stay off
