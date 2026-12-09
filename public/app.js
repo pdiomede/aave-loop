@@ -615,7 +615,8 @@ function saveSort() {
  * SOLD too: a trade sold and not repaid holds nothing but still owes its loan,
  * and its pill is Open's colour. A part-sold trade is SOLD as well, so it is
  * under Open, as its pill says, though /holding counts what it kept. Remembered
- * like the sort, across views and restarts; the filter narrows the table only,
+ * per Trades year across views and restarts (`saveYearFilters`); the filter
+ * narrows the table only,
  * never the totals, Stats or Onchain Data, which read every trade.
  *
  * The status chips combine: state.filter is the list of those pressed, in
@@ -656,6 +657,8 @@ function pickFilter(keys) {
   return picked.length === Object.keys(FILTER_STATUSES).length ? [] : picked;
 }
 
+/** The status chips as saved before they were kept per year; read only to
+ *  seed the year shown when no per-year map exists yet (`loadYearFilters`). */
 function loadFilter() {
   try {
     // Saved as the keys joined by commas, or 'all'; a single key saved before
@@ -676,7 +679,7 @@ function saveFilter() {
 /**
  * History's second row of chips, under the status chips: where a trade was
  * run. It works as the status row does - its chips combine, All clears them,
- * every one pressed is All, remembered on its own key - and the two rows
+ * every one pressed is All, remembered with it per year - and the two rows
  * narrow together: a trade shows if the status row takes it AND the platform
  * row does ("Closed" with "Aave" and "Kamino" is closed trades on either).
  *
@@ -723,6 +726,7 @@ function platformChips() {
 const settlePlatforms = (list, chips = platformChips()) =>
   list.length > 0 && list.length === chips.length - 1 ? [] : list;
 
+/** As `loadFilter`, for the platform row's old key. */
 function loadPlatformFilter() {
   try {
     const saved = stored('platform-filter');
@@ -745,9 +749,10 @@ function savePlatformFilter() {
  * them is unchanged; `setTradesYear` swaps them in as the year changes.
  * Saved as one map, `ethroundtrip-year-filters`:
  * `{ "2026": { status: [...], platforms: [...] }, "all": ... }`.
+ *
+ * `readYearFilters` is that map as it stands, each entry read as the chips
+ * read it: null when there is none yet, {} when what is there is nonsense.
  */
-/** The saved map as it stands, each entry read as the chips read it; null
- *  when there is none yet, {} when what is there is nonsense. */
 function readYearFilters() {
   const raw = stored('year-filters');
   if (typeof raw !== 'string') return null;
