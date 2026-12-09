@@ -6,8 +6,10 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 ## Where it stands (9 Dec)
 
 **The VPS runs 3.1.3 as of `4f4e27c`, its code through `9aab676`, deployed on 9 Dec**,
-with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. Nothing is waiting
-for it. The evening's pull brought `263850e` (a Sell date column after Sell price),
+with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. **Optional, when
+convenient: `27470a2`**, comments only in `public/app.js` (the per-year chips' comments
+corrected), nothing a reader sees: the usual pull and restart (step 1), with nothing to
+check after, and `git log -1` then lists it or a later NEXT.md commit. The evening's pull brought `263850e` (a Sell date column after Sell price),
 `5b5a9d0` (the year picker on Trades and Stats as a segmented control) and `9aab676`
 (History's chips kept per year; the page 1320px wide, so a trade's dates stay off
 Amount), page-only, by a pull and restart. Its first start
