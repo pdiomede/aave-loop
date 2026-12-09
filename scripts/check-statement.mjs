@@ -336,6 +336,21 @@ check('By Platform opens the second page, over the closed trades alone', () => {
   assert.deepEqual(row('Total').slice(0, 7), ['Total', '2', '$15,000.00', '$0.00', '$3.00', '10.0 days', '+$1,297.00']);
 });
 
+check("By Platform prints each app's share of the interest in brackets beside it", () => {
+  // Aave paid $3.00 of interest (10,003 repaid on 10,000), Kamino $1.00: 75%
+  // and 25% of the $4.00, and the Total its 100%.
+  const aave = trade({ loan: 10000, proceeds: 11000, buyGas: 1, sellGas: 1, month: '04', platform: 'aave', repay_amount: 10003 });
+  const kamino = trade({ loan: 5000, proceeds: 5300, buyGas: 0, sellGas: 0, month: '05', platform: 'kamino', repay_amount: 5001, asset: 'sol', buy_eth: 30, sell_eth: 30 });
+  const [, second] = pageStreams(build([aave, kamino]));
+  const row = (label) => {
+    const y = placed(second).find((p) => p.s === label).y;
+    return placed(second).filter((p) => Math.abs(p.y - y) < 0.01).sort((a, b) => a.x - b.x).map((p) => p.s);
+  };
+  assert.deepEqual(row('Aave').slice(3, 5), ['$3.00', ' \\(75.00%\\)']);
+  assert.deepEqual(row('Kamino').slice(3, 5), ['$1.00', ' \\(25.00%\\)']);
+  assert.deepEqual(row('Total').slice(3, 5), ['$4.00', ' \\(100.00%\\)']);
+});
+
 check('a fee left blank is not flagged, in By Platform or under Total fees paid', () => {
   // The owner leaves the optional fees blank on purpose: the totals are the
   // fees recorded, $2.00 here, with no chip or line saying one is missing.
@@ -363,8 +378,15 @@ check('By Platform: no two figures on a row run into each other, at nine figures
   assert.ok(card.some((r) => r.s === '$246,913,578.00'), 'the nine-figure total is drawn');
   const lines = new Map();
   for (const r of card) lines.set(r.y.toFixed(1), [...(lines.get(r.y.toFixed(1)) ?? []), r]);
-  for (const line of lines.values()) {
-    line.sort((a, b) => a.x - b.x);
+  for (const raw of lines.values()) {
+    raw.sort((a, b) => a.x - b.x);
+    // Interest paid's share in brackets goes with its figure, as one piece.
+    const line = raw.reduce((out, r) => {
+      const prev = out[out.length - 1];
+      if (prev && /^ \\\(\d/.test(r.s)) prev.w = r.x + r.w - prev.x;
+      else out.push({ ...r });
+      return out;
+    }, []);
     line.slice(1).forEach((r, i) => {
       const prev = line[i];
       assert.ok(prev.x + prev.w + 3 <= r.x, `"${prev.s}" runs into "${r.s}"`);

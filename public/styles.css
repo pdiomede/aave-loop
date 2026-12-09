@@ -4395,7 +4395,8 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 /* Stats' By Platform between the phone and 1,081px: even narrowed it needs
-   about 880px, which its card has only from about 1,060px, so it is cards here
+   about 940px with a seven-figure Borrowed and Interest paid's share in
+   brackets, which its card has only from about 1,045px, so it is cards here
    as on a phone (the phone's own rules, under max-width 760px, for this table
    alone). A scroll box would have clipped the tooltips of the chips in its
    last rows, the one place those chips explain themselves. */

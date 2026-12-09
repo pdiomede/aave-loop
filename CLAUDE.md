@@ -214,7 +214,7 @@ Currency and Asset and the note on rates, on the second, each page under the bra
 the period and numbered. A year has at most 12 months, `CURRENCIES` 5 coins, `ASSETS` 5
 and `PLATFORMS` 5 plus Not recorded, and the canvas throws rather than draw past a
 page's bottom margin, so a layout change that overflows fails `npm run check`; the
-fullest year leaves about 134pt on the first page and 251pt on the second. By
+fullest year leaves about 148pt on the first page and 253pt on the second. By
 Platform's columns are set so a nine-figure loan and an eight-figure gain keep clear
 of their neighbours, which a check measures. On one page the months went in two columns, Dec
 to Sep down the left, which read as a year that stopped in September. It is ASCII
@@ -656,8 +656,8 @@ was sold, `coverCost`), then the interest at the buy-back's price (`interestPaid
 the rest of the buy-back), then fees. Its loan has no dollar size until the sale
 (`borrowUsd` is the asset at the sale's price; `unsizedShort` counts the unsold
 ones apart from missing rates, the page's "not sold" chip). Status is OPEN, HOLDING
-from the sale (the position is open), SOLD once bought back (its pill reads
-REBOUGHT, `statusLabel`), CLOSED once repaid. Its estimate is the sale (at today's rate)
+from the sale (the position is open), SOLD once bought back (its pill and the CSV's
+`status` read REBOUGHT, `statusLabel` in `lib/calc.js`), CLOSED once repaid. Its estimate is the sale (at today's rate)
 less buying back what is owed now less any of the loan never sold (`toBuyBack`) at the
 price, less fees (`shortMarkedUsd`). An unsold short has no coin yet: Stats' By
 currency files it under `currency: null` ("Not sold yet") and the CSV leaves it blank.
@@ -710,7 +710,11 @@ it through `summaryReport().byPlatform`, built by the same `groupBuckets` loop a
 rows also carry each app's Interest paid, Fees paid and Avg hold (`costFigures`, the
 same function behind the Performance card's tiles, so a row and a tile cannot count
 different trades; interest and fees add up in cents to the Total, Avg hold's Total is
-the tab's average). Those columns replaced a Performance card per platform. Fees paid
+the tab's average). Those columns replaced a Performance card per platform. Interest
+paid carries the row's share of the tab's interest in brackets (`interestShare`, from
+`sharesOf`: worked in hundredths of a percent from the rows' cents, by largest
+remainder, so the shares as printed add to 100.00%; none when nothing was paid or a
+row's interest is negative), on Stats and the Statement alike. Fees paid
 and the Total fees paid tile, on Stats and on the Statement, are the fees recorded and
 say nothing of those left blank: the owner leaves the optional ones blank on purpose
 and had the "not recorded" chip and line taken off. `feesUnrecorded` is still worked

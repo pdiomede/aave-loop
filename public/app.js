@@ -42,7 +42,7 @@ import {
   qtyAsPrinted,
   asDecimal,
   unsizedShort,
-  STATUS,
+  statusLabel,
 } from '/lib/calc.js';
 import { tradesCsv, csvFileName } from '/lib/csv.js';
 import { statementPdf, statementFileName, closedTrades } from '/lib/statement.js';
@@ -321,7 +321,8 @@ const TIPS = {
     avgPct: 'Closed trades on this platform, blended by loan size and days held.',
     interestPaid:
       "Interest on this platform's closed loans with a dollar result, at each repay date's rate; a short's, " +
-      'paid in its asset, at the price it was rebought at. Open loans and trades waiting on a rate are left out.',
+      'paid in its asset, at the price it was rebought at. Open loans and trades waiting on a rate are left out. ' +
+      "In brackets, its share of the interest the tab paid.",
     feesPaid:
       "Every fee on this platform's trades, open ones too: gas and the swaps' costs and fees. " +
       'A fee left blank adds nothing. Solana platforms (Jupiter, Kamino) carry no fees.',
@@ -3348,12 +3349,6 @@ function underUsersHands() {
 /** The quantity the Amount column shows: what a long bought, what a short borrowed. */
 const rowQty = (t) => (isShort(t) ? t.borrow_amount : t.buy_eth);
 
-/**
- * A status as its pill reads it. A short bought back and not repaid is SOLD to
- * `derive`, the second swap done, and says what it did.
- */
-const statusLabel = (d) => (d.side === 'short' && d.status === STATUS.SOLD ? 'REBOUGHT' : d.status);
-
 function tradeRow(t, index, total, { readOnly = false, room = [] } = {}) {
   const d = t.derived || derive(t);
   // A read-only row (the Wallets tab's Onchain Data) never opens the stage
@@ -3938,6 +3933,18 @@ const NOT_SOLD_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="tr
  */
 const feesCell = (r) => (isNum(r.feesPaid) ? usd(r.feesPaid) : dash);
 
+/**
+ * By Platform's Interest paid, with the row's share of the tab's interest in
+ * brackets after it (`interestShare`, worked out in `summaryReport` so the
+ * shares add to 100.00% and the Statement prints the same digits). Muted, so
+ * the dollars read first. One span: below the card breakpoint the cell is a
+ * flex row, and as two items the share floated away from its figure.
+ */
+const interestCell = (r) =>
+  isNum(r.interestPaid)
+    ? `<span>${usd(r.interestPaid)}${isNum(r.interestShare) ? ` <span class="muted">(${pct(r.interestShare)})</span>` : ''}</span>`
+    : dash;
+
 /** Days held, to a tenth, as the Average hold tile and By Platform print them. */
 const holdText = (v) => (isNum(v) ? `${amount(v, 1)} days` : '');
 
@@ -3947,7 +3954,7 @@ const holdText = (v) => (isNum(v) ? `${amount(v, 1)} days` : '');
  * They took the place of a Performance card per platform.
  */
 const costCells = (r) => `
-        <td data-label="Interest paid" class="num">${isNum(r.interestPaid) ? usd(r.interestPaid) : dash}</td>
+        <td data-label="Interest paid" class="num">${interestCell(r)}</td>
         <td data-label="Fees paid" class="num">${feesCell(r)}</td>
         <td data-label="Avg hold" class="num">${holdText(r.avgHoldDays) || dash}</td>`;
 

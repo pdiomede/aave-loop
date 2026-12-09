@@ -6,6 +6,12 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 ## [3.1.3] - 2026-12-09
 
+### Added
+
+#### Stats tab
+
+- **By Platform shows each app's share of the interest paid,** in brackets beside its Interest paid, on the Stats tab and in the Statement PDF: $356.58 (97.10%). The shares add up to 100.00% as printed.
+
 ### Changed
 
 #### Stats tab
@@ -24,6 +30,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 - **Fetch rates lost focus when every rate came in** after the Trades tab had been drawn: it went to the hidden Trades year tab and fell to the page. It lands on Stats' own year tab now.
 - **A failed Fetch rates left focus on the page:** the busy button was disabled, which drops focus, and only a successful run put it back. It stays focusable while busy and ignores a second press.
 - **A breakdown's Total floated mid-row on a phone when it had a "no rate" chip:** the word and the chip were two items of the cell's row; they now sit together at its edge, as each name above them does.
+- **The CSV wrote SOLD for a short bought back and not yet repaid,** where its pill reads REBOUGHT; a short's sale is its first swap, so SOLD read as the position just opened. It writes REBOUGHT now.
 
 ## [3.1.2] - 2026-12-07
 

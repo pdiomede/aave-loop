@@ -44,6 +44,7 @@ import {
   unsizedShort,
   isRealized,
   cents,
+  sharesOf,
 } from '../lib/calc.js';
 import { tradesCsv, csvFileName } from '../lib/csv.js';
 
@@ -372,6 +373,34 @@ const flat = (gas) => ({
   borrow_gas_usd: 0, buy_date: '2026-09-02', buy_amount: 10000, buy_eth: 3, buy_gas_usd: gas,
   sell_date: '2026-09-03', sell_amount: 10000, sell_eth: 3, sell_gas_usd: 0,
   repay_date: '2026-09-04', repay_amount: 10000, repay_gas_usd: 0, created_at: '2026-09-01T00:00:00Z',
+});
+
+check("By Platform's interest shares add up to 100.00% as printed", () => {
+  // Three apps paying $1.00 each: 100 / 3 is 33.33 and a third, so the
+  // hundredth left over goes to the first of the tie, and the three add to 100.
+  const paid = (id, platform, interest) => ({ ...flat(0), id, platform, repay_amount: 10000 + interest });
+  const r = summaryReport(
+    [
+      paid(1, 'aave', 1),
+      paid(2, 'morpho', 1),
+      paid(3, 'kamino', 1),
+      paid(4, 'jupiter', 0),
+      // Ether.fi's only trade is open: no interest measured, so no share.
+      { ...flat(0), id: 5, platform: 'etherfi', sell_date: null, sell_amount: null, sell_eth: null, repay_date: null, repay_amount: null },
+    ],
+    AS_OF,
+  );
+  const share = Object.fromEntries(r.byPlatform.map((b) => [b.platform, b.interestShare]));
+  assert.deepEqual(share, { aave: 33.34, etherfi: null, morpho: 33.33, jupiter: 0, kamino: 33.33 });
+  assert.equal(breakdownTotal(r).interestShare, 100);
+  // The screenshot's year: $356.58, $9.32 and $1.34 of $367.24 print
+  // 97.10%, 2.54% and 0.36% - 97.097..., 2.537... and 0.364... rounded.
+  assert.deepEqual(sharesOf([35658, null, 932, 134]), [97.1, null, 2.54, 0.36]);
+  // Nothing paid, or a negative part, leaves nothing to share out.
+  const none = summaryReport([paid(1, 'aave', 0), paid(2, 'morpho', 0)], AS_OF);
+  assert.deepEqual(none.byPlatform.map((b) => b.interestShare), [null, null]);
+  assert.equal(breakdownTotal(none).interestShare, null);
+  assert.deepEqual(sharesOf([500, -100]), [null, null]);
 });
 
 check('a Jupiter or Kamino trade counts no gas, and none is missing', () => {
@@ -1310,6 +1339,16 @@ check('the CSV writes a short\'s loan and repayment as quantities, and its side'
   assert.equal(at(rows[0], 'repay_amount'), '10,0164');
   assert.equal(at(rows[0], 'borrow_fx'), '');
   assert.equal(at(rows[0], 'net_gain_usd'), '4488');
+});
+
+check('the CSV writes a status as its pill reads it: REBOUGHT for a short bought back', () => {
+  // A short is SOLD to `derive` once bought back; its sale was its first
+  // swap, so the pill says REBOUGHT, and the file wrote SOLD beside it.
+  const trades = [shortOpen(), shortBack({ id: 43 }), shortClosed({ id: 42 }), { ...flat(0), id: 3, repay_date: null, repay_amount: null }];
+  const { rows, at } = csvRows(trades);
+  const status = Object.fromEntries(rows.map((r) => [at(r, 'id'), at(r, 'status')]));
+  // A long sold and not repaid stays SOLD.
+  assert.deepEqual(status, { 3: 'SOLD', 41: 'HOLDING', 42: 'CLOSED', 43: 'REBOUGHT' });
 });
 
 check('open short with part of its loan unsold: only what was sold is bought back', () => {
