@@ -626,7 +626,8 @@ The bare IP answers `000` by design: no site serves HTTPS for it.
 
 ## To build next
 
-Nothing is pressing: 3.1.3 closed every bug the 9 Dec hunts found, and the gaps
+Nothing is pressing: 3.1.3 closed every bug the 9 Dec hunts found (the last one, over
+that day's own changes, found none), and the gaps
 weighed on 26 Nov were all answered as not needed (no tranches, no repay-and-keep, no
 rewards, no Multiply loops, longs rather than shorts). What is left, most useful first:
 
