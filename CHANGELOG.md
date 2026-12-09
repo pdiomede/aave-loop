@@ -13,7 +13,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 - **By currency lists EURC last,** after the dollar coins, on the Stats tab and in the Statement PDF; ranked by net gain it sat between USDC and DAI.
 - **The Statement PDF runs to two pages:** By month closed in one column, newest first as on Stats, on the first; By currency and asset on the second, under the same header, both pages numbered. Two columns of months read as a year that stopped in September.
 - **The Statement PDF's second page opens with By Platform,** as on Stats but over the year's closed trades only, so without Open: closed trades, borrowed, interest, fees (with "not recorded" when one is missing), average hold, net gain and annualized return per app, and a Total its rows add up to.
-- **Two cards are titled By Currency and By Month closed,** on Stats and in the Statement PDF, whose currency card reads By Currency and Asset.
+- **Stats' cards are titled By Wallet, By Asset, By Currency and By Month closed,** matching By Platform; in the Statement PDF By Currency and By Month closed too, its currency card reading By Currency and Asset.
 - **The note on dollars names the one figure that is not:** "Every figure is in US dollars, except the grey EURC total beneath its Borrowed figure.", on the Stats tab and in the Statement PDF.
 
 ### Fixed
