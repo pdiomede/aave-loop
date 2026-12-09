@@ -626,13 +626,28 @@ The bare IP answers `000` by design: no site serves HTTPS for it.
 
 ## To build next
 
-- **Onchain Data checks each stage against its transaction (done 7 Dec, in 3.1.2).**
-  Left from the plan: gas. The receipt gives the gas paid, but Costs & Fees is gas plus
-  the swap fee and needs ETH's price on that day, so at most a hint under the field
-  ("gas on chain: $1.84"). The figures are compared to the cent or the asset's last
-  place, not the 0.05% first planned, which a typo of 30,021.40 for 30,012.40 is within.
-- **The wallet everywhere (done 26 Nov).** Stats has By wallet, the CSV the wallet's
-  name, address and chain, and `/holding` a wallet column and a line per wallet.
+Nothing is pressing: 3.1.3 closed every bug the 9 Dec hunts found, and the gaps
+weighed on 26 Nov were all answered as not needed (no tranches, no repay-and-keep, no
+rewards, no Multiply loops, longs rather than shorts). What is left, most useful first:
+
+1. **Require the asset in the API** (small, `patch`). A new short, or a long's first
+   purchase, sent without `asset` is saved as ETH by the column's default, where the
+   page always makes you pick one. Only a caller of the API can hit it, but it is the
+   one place a SOL or PSOL trade can still pass as ETH. Most of the work is adding
+   `asset` to the ~60 purchases in `scripts/check-server.mjs` that send none.
+2. **A PATCH to a trade that does not exist answers 404** (tiny, `patch`), even when
+   its body is bad; today the body is judged first and it answers 400.
+3. **Drop the old `eth_price` table** (small, but `major`: it changes the database).
+   Unused since prices moved to `market_price`; it was kept so an older copy sharing
+   the file keeps working. Production runs one copy on 3.1.3, so it can go whenever a
+   major release is due anyway, with a NEXT.md warning not to run anything before it
+   on that database.
+4. **Gas on chain as a hint under Costs & Fees** (Onchain Data, low priority). The
+   receipt gives the gas paid; Costs & Fees is gas plus the swap fee and needs ETH's
+   price that day, so it can only be a hint ("gas on chain: $1.84"), never filled in.
+
+Done and taken off this list: Onchain Data checking each stage against its
+transaction (7 Dec, 3.1.2) and the wallet everywhere (26 Nov).
 
 ## Known limits and loose ends
 
@@ -643,25 +658,15 @@ Accepted for now, worth knowing:
   can get its answer twice.
 - **Saving a goal on an old price:** with no recent price, the alert's direction
   (rise or fall) comes from the purchase price. The alert window now says so.
-- **The old `eth_price` table stays in the database,** unused since prices moved to
-  `market_price`, so an older copy of the app sharing the file keeps working. It can
-  be dropped once no older copy runs anywhere.
 - **Not demonstrated, so not fixed:**
   - On the very first visit to Alerts, a stage save landing during the list's first
     request might leave it on "Loading alerts" until the next visit.
   - Two copies of the app refreshing rates at once: one could write an older
     stand-in over a real rate the other had just written. The next refresh corrects
     it, so at worst it lasts an hour.
-- **Small thing seen and left:** a PATCH with a bad body to a trade that does not
-  exist answers 400, not 404.
-- **The API takes a missing asset as ETH** (seen 7 Dec): a new short, or a long's
-  first purchase, sent without `asset` gets the column's `DEFAULT 'eth'`, where the
-  page requires a pick (`startingAsset`). The page always sends it, so only a caller
-  of the API could hit this. Requiring it means adding `asset` to about 60 requests in
-  `scripts/check-server.mjs`, which send purchases without one.
 - **Bug hunt coverage:** on 20 Nov every area was hunted: Stats, CSV and PDF;
   alerts; trades; Telegram; the database; the interface and pagination; the price
   banner; the landing page; the upgrade from 2.1.7; exchange rates; the API; the
   config and shell scripts; cbBTC end to end; keyboard, screen reader and phones.
-- **Version:** 3.1.2 went out on 7 Dec, and the rule is one release a day. Work from
+- **Version:** 3.1.3 went out on 9 Dec, and the rule is one release a day. Work from
   the next day goes under `## [Unreleased]` and gets the next number.
