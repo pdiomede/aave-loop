@@ -214,7 +214,7 @@ Currency and Asset and the note on rates, on the second, each page under the bra
 the period and numbered. A year has at most 12 months, `CURRENCIES` 5 coins, `ASSETS` 5
 and `PLATFORMS` 5 plus Not recorded, and the canvas throws rather than draw past a
 page's bottom margin, so a layout change that overflows fails `npm run check`; the
-fullest year leaves about 134pt on the first page and 229pt on the second. By
+fullest year leaves about 134pt on the first page and 251pt on the second. By
 Platform's columns are set so a nine-figure loan and an eight-figure gain keep clear
 of their neighbours, which a check measures. On one page the months went in two columns, Dec
 to Sep down the left, which read as a year that stopped in September. It is ASCII
@@ -710,7 +710,11 @@ it through `summaryReport().byPlatform`, built by the same `groupBuckets` loop a
 rows also carry each app's Interest paid, Fees paid and Avg hold (`costFigures`, the
 same function behind the Performance card's tiles, so a row and a tile cannot count
 different trades; interest and fees add up in cents to the Total, Avg hold's Total is
-the tab's average). Those columns replaced a Performance card per platform. A
+the tab's average). Those columns replaced a Performance card per platform. Fees paid
+and the Total fees paid tile, on Stats and on the Statement, are the fees recorded and
+say nothing of those left blank: the owner leaves the optional ones blank on purpose
+and had the "not recorded" chip and line taken off. `feesUnrecorded` is still worked
+out; a trade's own card still says "not recorded" for its stage. A
 new platform needs only its `PLATFORM_META` entry, a logo in `public/` and its id in
 `PLATFORMS`. `/holding` adds a line per platform under its totals (`holdingText`),
 each gain summed in cents as printed so the lines add up to Unrealised, and only when

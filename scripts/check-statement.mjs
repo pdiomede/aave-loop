@@ -284,7 +284,7 @@ check('a full year - twelve months, every coin and platform, a warning - fits it
         { asset: 'sol', buy_eth: 900, sell_eth: 900 }, { asset: 'psol', buy_eth: 900, sell_eth: 900 }][i % 5],
       // Every platform in turn, and one from before the platform was asked.
       platform: ['aave', 'etherfi', 'morpho', 'jupiter', 'kamino', null][i % 6],
-      // A fee not recorded on an app that tracks gas, so its chip is drawn.
+      // A fee left blank on an app that tracks gas: it adds nothing, and says nothing.
       ...(i === 6 ? { sell_gas_usd: null } : {}),
     });
   });
@@ -299,7 +299,7 @@ check('a full year - twelve months, every coin and platform, a warning - fits it
   assert.ok(!shows(second, 'By Month closed'));
   for (const c of coins) assert.ok(shows(second, c), c);
   for (const a of ['ETH', 'cbBTC', 'WBTC', 'SOL', 'PSOL', 'By Currency and Asset']) assert.ok(shows(second, a), a);
-  for (const p of ['By Platform', 'Aave', 'Ether.fi', 'Morpho', 'Jupiter', 'Kamino', 'Not recorded', 'not recorded']) {
+  for (const p of ['By Platform', 'Aave', 'Ether.fi', 'Morpho', 'Jupiter', 'Kamino', 'Not recorded']) {
     assert.ok(shows(second, p), p);
   }
   assert.ok(!shows(first, 'By Currency and Asset') && !shows(first, 'By Platform'));
@@ -336,11 +336,14 @@ check('By Platform opens the second page, over the closed trades alone', () => {
   assert.deepEqual(row('Total').slice(0, 7), ['Total', '2', '$15,000.00', '$0.00', '$3.00', '10.0 days', '+$1,297.00']);
 });
 
-check('By Platform says when a fee total leaves a trade out', () => {
+check('a fee left blank is not flagged, in By Platform or under Total fees paid', () => {
+  // The owner leaves the optional fees blank on purpose: the totals are the
+  // fees recorded, $2.00 here, with no chip or line saying one is missing.
   const pdf = build([trade({ loan: 10000, proceeds: 11000, buyGas: 2, sellGas: null, platform: 'aave' })]);
+  assert.ok(!pdf.includes('not recorded'), 'no "not recorded" anywhere');
+  assert.ok(!pdf.includes('with fees not'), 'no line under Total fees paid');
   const [, second] = pageStreams(pdf);
-  // Under Aave's Fees paid and the Total's: the figure is short by that fee.
-  assert.equal(placed(second).filter((p) => p.s === 'not recorded').length, 2);
+  assert.equal(placed(second).filter((p) => p.s === '$2.00').length, 2, "Aave's Fees paid and the Total's");
 });
 
 check('By Platform: no two figures on a row run into each other, at nine figures', () => {

@@ -287,7 +287,7 @@ const TIPS = {
   avgHold: 'Average days from borrowing to repaying, over closed trades with a dollar result.',
   feesPaid:
     "Every fee on this tab's trades, open ones too: the borrow and repay gas, the swaps' costs and fees, " +
-    `and the gas to lend and unstake the ${ASSET_WORDS}. Unrecorded ones are counted below. ` +
+    `and the gas to lend and unstake the ${ASSET_WORDS}. A fee left blank adds nothing. ` +
     'Trades on Solana platforms (Jupiter, Kamino) carry no fees.',
   best:
     "The largest dollar result among closed trades that have one. The rate under it is that trade's own. " +
@@ -324,7 +324,7 @@ const TIPS = {
       'paid in its asset, at the price it was rebought at. Open loans and trades waiting on a rate are left out.',
     feesPaid:
       "Every fee on this platform's trades, open ones too: gas and the swaps' costs and fees. " +
-      'Trades with a fee not recorded are flagged. Solana platforms (Jupiter, Kamino) carry no fees.',
+      'A fee left blank adds nothing. Solana platforms (Jupiter, Kamino) carry no fees.',
     avgHold:
       "Average days from borrowing to repaying, over this platform's closed trades with a dollar result. " +
       'The Total is the average over all of them, not a sum.',
@@ -3930,23 +3930,13 @@ const borrowedCell = (r, room = false) =>
 const NOT_SOLD_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="true">not sold</span>';
 
 /**
- * By Platform's Fees paid, with a chip when some of the row's trades have a fee
- * not recorded, as the Total fees paid tile says it: the figure leaves them
- * out, and unsaid it read as all a platform paid. The chip names no count, so
- * the room held for it (`FEES_ROOM`, as `NOT_SOLD_ROOM` is for Borrowed) is one
- * width and the column's figures end on one line; the count is in its tip.
+ * By Platform's Fees paid: the fees recorded, and nothing more. It once
+ * carried a "not recorded" chip when some of the row's trades had a fee left
+ * blank, as the Total fees paid tile had a line for them; the owner leaves
+ * the optional fees blank on purpose and had both taken off, on Stats and on
+ * the Statement. A trade's own card still says "not recorded" for its stage.
  */
-const feesCell = (r, room = false) => {
-  const n = r.feesUnrecorded;
-  const chip =
-    n > 0
-      ? ` ${warnChip('not recorded', `${n} trade${n === 1 ? ' has' : 's have'} a fee not recorded, left out of this figure.`)}`
-      : room
-        ? FEES_ROOM
-        : '';
-  return `<span>${isNum(r.feesPaid) ? usd(r.feesPaid) : dash}${chip}</span>`;
-};
-const FEES_ROOM = ' <span class="chip chip--warn chip--room" aria-hidden="true">not recorded</span>';
+const feesCell = (r) => (isNum(r.feesPaid) ? usd(r.feesPaid) : dash);
 
 /** Days held, to a tenth, as the Average hold tile and By Platform print them. */
 const holdText = (v) => (isNum(v) ? `${amount(v, 1)} days` : '');
@@ -3956,9 +3946,9 @@ const holdText = (v) => (isNum(v) ? `${amount(v, 1)} days` : '');
  * Borrowed and Net gain, the order the Performance card reads a loop's cost in.
  * They took the place of a Performance card per platform.
  */
-const costCells = (r, room = false) => `
+const costCells = (r) => `
         <td data-label="Interest paid" class="num">${isNum(r.interestPaid) ? usd(r.interestPaid) : dash}</td>
-        <td data-label="Fees paid" class="num">${feesCell(r, room)}</td>
+        <td data-label="Fees paid" class="num">${feesCell(r)}</td>
         <td data-label="Avg hold" class="num">${holdText(r.avgHoldDays) || dash}</td>`;
 
 // The word and its "no rate" chip in one span, as `platformLabel` has them:
@@ -3999,7 +3989,7 @@ function platformTable(rows, total) {
         <td data-label="Platform">${platformLabel(r.platform, r.missingFx ? ` ${RATE_MISSING}` : '')}</td>
         <td data-label="Closed" class="num">${r.closed || dash}</td>
         <td data-label="Open" class="num">${r.open || dash}</td>
-        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>${costCells(r, total.feesUnrecorded > 0)}
+        <td data-label="Borrowed" class="num">${borrowedCell(r, total.unsized > 0)}</td>${costCells(r)}
         <td data-label="Net gain" class="num ${gainClass(r.netGain)}">${signedUsd(r.netGain) || dash}</td>
         <td data-label="Avg annualized" class="num ${pctClass(r.avgPct)}">${pct(r.avgPct) || dash}</td>
       </tr>`,
@@ -4476,15 +4466,7 @@ function perfGrid(r) {
       )
     }
     ${perfTile('Interest paid', valuedAny ? usd(r.interestPaid) : '', '', TIPS.interestPaid)}
-    ${perfTile(
-      'Total fees paid',
-      isNum(r.feesPaid) ? usd(r.feesPaid) : '',
-      '',
-      TIPS.feesPaid,
-      r.feesUnrecorded > 0
-        ? `${r.feesUnrecorded} trade${r.feesUnrecorded === 1 ? '' : 's'} with fees not recorded`
-        : '',
-    )}
+    ${perfTile('Total fees paid', isNum(r.feesPaid) ? usd(r.feesPaid) : '', '', TIPS.feesPaid)}
     ${perfTile(
       'Average hold',
       holdText(r.avgHoldDays),
