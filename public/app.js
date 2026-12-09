@@ -668,12 +668,9 @@ function loadFilter() {
   return [];
 }
 
+/** The status row is saved with the platform row, under the year shown. */
 function saveFilter() {
-  try {
-    store('trade-filter', state.filter.join(',') || 'all');
-  } catch (e) {
-    /* the filter simply will not persist */
-  }
+  saveYearFilters();
 }
 
 /**
@@ -737,11 +734,93 @@ function loadPlatformFilter() {
 }
 
 function savePlatformFilter() {
+  saveYearFilters();
+}
+
+/**
+ * History's two rows of chips are kept per year of the Trades tab, 'all'
+ * included: Closed and Morpho picked on 2026 stay with 2026, and 2025 opens
+ * on its own chips, or All and All for a year never filtered. `state.filter`
+ * and `state.platformFilter` are the shown year's, so everything that reads
+ * them is unchanged; `setTradesYear` swaps them in as the year changes.
+ * Saved as one map, `ethroundtrip-year-filters`:
+ * `{ "2026": { status: [...], platforms: [...] }, "all": ... }`.
+ */
+/** The saved map as it stands, each entry read as the chips read it; null
+ *  when there is none yet, {} when what is there is nonsense. */
+function readYearFilters() {
+  const raw = stored('year-filters');
+  if (typeof raw !== 'string') return null;
+  let saved;
   try {
-    store('platform-filter', state.platformFilter.join(',') || 'all');
+    saved = JSON.parse(raw);
   } catch (e) {
-    /* the filter simply will not persist */
+    return {};
   }
+  const out = {};
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    for (const [y, v] of Object.entries(saved)) {
+      if (!/^(\d{4}|all)$/.test(y) || !v || typeof v !== 'object') continue;
+      out[y] = {
+        status: Array.isArray(v.status) ? pickFilter(v.status.map(String)) : [],
+        platforms: Array.isArray(v.platforms) ? pickPlatforms(v.platforms.map(String)) : [],
+      };
+    }
+  }
+  return out;
+}
+
+function loadYearFilters(year) {
+  try {
+    const saved = readYearFilters();
+    if (saved) return saved;
+  } catch (e) {
+    /* private browsing: every year on All */
+    return {};
+  }
+  // No map yet: the chips saved before they were kept per year become the
+  // year shown at load, once. The map exists from then on, so those two old
+  // keys are never read again - not even for a new year next January.
+  const out = { [year]: { status: loadFilter(), platforms: loadPlatformFilter() } };
+  try {
+    store('year-filters', JSON.stringify(out));
+  } catch (e) {
+    /* read again next load, which is harmless */
+  }
+  return out;
+}
+
+function saveYearFilters() {
+  const pair = { status: state.filter, platforms: state.platformFilter };
+  try {
+    // Over the map as saved now, not as this page read it at load: another
+    // tab of the ledger may have set another year's chips since, and writing
+    // this page's copy whole put that year back as it was.
+    state.yearFilters = { ...state.yearFilters, ...readYearFilters(), [state.tradesYear]: pair };
+    store('year-filters', JSON.stringify(state.yearFilters));
+  } catch (e) {
+    /* the filter simply will not persist; this page keeps it */
+    state.yearFilters = { ...state.yearFilters, [state.tradesYear]: pair };
+  }
+}
+
+/**
+ * The one way the Trades tab's year changes: a tab, `showTrade` following a
+ * trade, or `tradesView` falling back from a year with no trades left. The
+ * chips go with it, so each year opens on its own.
+ */
+function setTradesYear(year) {
+  if (year === state.tradesYear) return;
+  state.tradesYear = year;
+  try {
+    // As saved now: another tab may have set this year's chips since load.
+    state.yearFilters = { ...state.yearFilters, ...readYearFilters() };
+  } catch (e) {
+    /* this page's own copy stands */
+  }
+  const kept = state.yearFilters[year];
+  state.filter = kept?.status ?? [];
+  state.platformFilter = kept?.platforms ?? [];
 }
 
 /** Whether a trade's status is in a list of status chips ([] is All). */
@@ -767,6 +846,18 @@ function inFilter(t, status = state.filter, platforms = state.platformFilter) {
  */
 function showTrade(id) {
   const t = state.trades.find((x) => x.id === id);
+  // First to a year it was active in, when the one shown would hide it: a new
+  // trade dated in a past year and repaid then, or a repayment moved back. The
+  // latest such year - this one while it is open, else the one it was repaid in.
+  // Before the chips: a year brings its own (`setTradesYear`), so chips
+  // widened first were swapped for ones that could hide the trade again.
+  const today = todayISO();
+  if (t && state.tradesYear !== 'all' && !activeInYear(t, state.tradesYear, today)) {
+    const current = today.slice(0, 4);
+    setTradesYear(
+      activeInYear(t, current, today) || !stages(t).repaid ? current : String(t.repay_date).slice(0, 4),
+    );
+  }
   // Each row widened only if it is the one hiding the trade: a new Kamino
   // trade under Kamino and Closed lets Closed go and keeps Kamino.
   if (t && !statusIn(t, state.filter)) {
@@ -776,15 +867,6 @@ function showTrade(id) {
   if (t && !platformIn(t, state.platformFilter)) {
     state.platformFilter = [];
     savePlatformFilter();
-  }
-  // And to a year it was active in, when the one shown would hide it: a new
-  // trade dated in a past year and repaid then, or a repayment moved back. The
-  // latest such year - this one while it is open, else the one it was repaid in.
-  const today = todayISO();
-  if (t && state.tradesYear !== 'all' && !activeInYear(t, state.tradesYear, today)) {
-    const current = today.slice(0, 4);
-    state.tradesYear =
-      activeInYear(t, current, today) || !stages(t).repaid ? current : String(t.repay_date).slice(0, 4);
   }
 }
 
@@ -799,7 +881,7 @@ function showTrade(id) {
 function tradesView() {
   const today = todayISO();
   if (state.tradesYear !== 'all' && !tradeYears(state.trades, today).includes(state.tradesYear)) {
-    state.tradesYear = today.slice(0, 4);
+    setTradesYear(today.slice(0, 4));
   }
   return yearView(state.trades, state.tradesYear, today);
 }
@@ -1004,6 +1086,11 @@ function applySort(key) {
 
 /* ------------------------------------------------------------------ state */
 
+// The year the Trades tab opens on, and every year's chips, read before the
+// state they seed.
+const BOOT_YEAR = todayISO().slice(0, 4);
+const BOOT_FILTERS = loadYearFilters(BOOT_YEAR);
+
 const state = {
   view: 'trades',
   // Set when the first load of the ledger failed, so nothing draws it as empty.
@@ -1024,10 +1111,11 @@ const state = {
   // coming back to a ledger you have not looked at today and landing on page 4
   // of it is disorienting.
   sort: loadSort(),
-  // The History table's status chip, remembered like the sort (`loadFilter`).
-  filter: loadFilter(),
-  // Its platform row, under it, remembered the same way (`loadPlatformFilter`).
-  platformFilter: loadPlatformFilter(),
+  // History's two rows of chips, per year of the Trades tab (`loadYearFilters`):
+  // the status row, its platform row under it, both the year shown's.
+  yearFilters: BOOT_FILTERS,
+  filter: BOOT_FILTERS[BOOT_YEAR]?.status ?? [],
+  platformFilter: BOOT_FILTERS[BOOT_YEAR]?.platforms ?? [],
   // Which of the folding Stats cards are open (`FOLDING_CARDS`), remembered
   // in this browser. They start collapsed.
   statsOpen: loadStatsOpen(),
@@ -1062,7 +1150,7 @@ const state = {
   statsYear: null,
   // The Trades tab's year: '2026', or 'all'. The current year on every load,
   // as the brief asks, and the hero's tiles follow it on every view.
-  tradesYear: todayISO().slice(0, 4),
+  tradesYear: BOOT_YEAR,
   // Each past year's close, from /api/year-end: `{ prices, fx, problems }`,
   // `{ loading }` while asked for, or `{ failed, at }`. The tiles value that
   // year's open positions at these, never at today's prices.
@@ -8047,8 +8135,10 @@ function wire() {
     const tradesYearTab = e.target.closest('[data-trades-year]');
     if (tradesYearTab) {
       const hadFocus = document.activeElement === tradesYearTab;
+      // Asked of the year, not the button: the empty year's Show all years is
+      // not a tab, and is never the year shown.
       const fresh = state.tradesYear !== tradesYearTab.dataset.tradesYear;
-      state.tradesYear = tradesYearTab.dataset.tradesYear;
+      setTradesYear(tradesYearTab.dataset.tradesYear);
       toFirstPage();
       render();
       if (fresh) markChosen(`#trades-years [data-trades-year="${state.tradesYear}"]`);
@@ -8065,7 +8155,9 @@ function wire() {
       // the page. Put it on the new copy - only if the old one had it, so a
       // browser that does not focus a clicked button is left as it was.
       const hadFocus = document.activeElement === yearTab;
-      const fresh = state.statsYear !== yearTab.dataset.statsYear;
+      // Asked of the button: until a year is picked `statsYear` is null, the
+      // current year, and pressing that year again replayed its fade-in.
+      const fresh = !yearTab.classList.contains('is-active');
       state.statsYear = yearTab.dataset.statsYear;
       render();
       if (fresh) markChosen(`[data-stats-year="${state.statsYear}"]`);

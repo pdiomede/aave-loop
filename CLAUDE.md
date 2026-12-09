@@ -375,8 +375,7 @@ other callers and the checks.
   open form's row is off the page drawn (a save followed another trade to its
   page), `keptDraft` holds its figures until that page is drawn again, and a page
   turn closes a form only when leaving its page.
-- **History's status chips** (`state.filter`, `TRADE_FILTERS`, saved as
-  `ethroundtrip-trade-filter`) narrow the table only: `tableTrades()` is
+- **History's status chips** (`state.filter`, `TRADE_FILTERS`) narrow the table only: `tableTrades()` is
   `sortedTrades()` filtered, and the table, its pager, `pageOfTrade` and
   `resortByEstimate` read it; Onchain Data, the totals and Stats keep reading every
   trade. Open takes SOLD too, matching its pill. There is deliberately no Sold
@@ -385,13 +384,23 @@ other callers and the checks.
   one, or any view, filter or alert built around trades resting at SOLD. Under them
   sits the platform row (`state.platformFilter`, `PLATFORM_FILTERS`: the apps by
   label, then Not recorded, drawn only while a trade has no known platform or it is
-  pressed; saved as `ethroundtrip-platform-filter`). Within a row chips combine as
+  pressed). Within a row chips combine as
   OR, the two rows as AND (`inFilter`), and every chip drawn pressed is All. Each
   count takes the other row as it stands. A chip that changes the rows goes to page
   1 and keeps an open stage form only if its row is on it (`toFirstPage`, which a
   sort and a year tab use too); one
   that changes no row leaves page and form alone. A save or a new trade the table
-  follows (`showTrade`) widens to All only the row that would hide that row.
+  follows (`showTrade`) widens to All only the row that would hide that row,
+  after moving to the trade's year, since a year brings its own chips.
+  **Both rows are kept per Trades year**, `all` included (`state.yearFilters`,
+  saved as one map, `ethroundtrip-year-filters`): `state.filter` and
+  `state.platformFilter` are the shown year's, and `setTradesYear` is the one
+  way the year changes (a tab, `showTrade`, `tradesView`'s fallback), swapping
+  them in; a year never filtered opens on All. Every save merges into the map as
+  stored (`readYearFilters`), so another tab's choice for another year is not
+  written back over. The page is not kept per year: a year tab goes to page 1.
+  The chips saved before (`ethroundtrip-trade-filter`, `-platform-filter`) seed
+  the current year once, while no map exists, and are never read after.
 - **Submit locks are per form**, keyed by what the form saves (`submitKey`), so a
   re-render mid-request cannot reopen one and one form saving never blocks another.
 - **A stage save says what it saw.** Opening a stage form snapshots the trade

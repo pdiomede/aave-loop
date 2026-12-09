@@ -27,8 +27,13 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 ### Changed
 
+#### All tabs
+
+- **The page is wider,** 1320px from 1180px, so the Trades table's nine columns fit; where a table still does not, it scrolls inside its panel up to 1380px wide.
+
 #### Trades tab
 
+- **Each year keeps its own History chips,** status and platform, All included: Closed and Morpho picked on 2026 stay there while 2025 opens on its own, or on All. Saved in the browser as before.
 - **The year picker on Trades and Stats is a segmented control,** a rounded track with the chosen year a lighter segment, in place of the folder tabs; it stays left above the panel, which now has a top border of its own.
 
 #### Stats tab
@@ -50,6 +55,10 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 - **"ETH Roundtrip" wrapped to two lines in the header between 761 and about 950px:** the ticker keeps only 24h up to 960px now, and the header's gaps narrow there.
 - **The narrowest phones' tighter ticker gap did nothing:** it was set on rows that have no box; on the ticker it leaves a six-figure BTC 12px to spare, not 4.
 - **A figure just under a half at its last place lost its minus:** one standing for -0.05 printed "0.1%", grey, with no minus, on the page, the Statement PDF and in Telegram. Sign and colour now come from the digits as printed, by one shared test.
+
+#### Trades tab
+
+- **A trade's dates no longer run under the Amount column:** short of room, the table squeezed the Trade date to one date's width; the range now stays whole and the table scrolls.
 
 #### Stats tab
 

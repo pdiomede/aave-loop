@@ -56,7 +56,9 @@
 
   --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
 
-  --shell: 1180px;
+  /* 1320, from 1180 once the trades table had nine columns: at 1180 it no
+     longer fitted, and the Trade date's range ran under Amount. */
+  --shell: 1320px;
 }
 
 [data-theme="dark"] {
@@ -1466,7 +1468,7 @@ html {
 
 .side-mark[data-tip]::after {
   /* Above the arrow, not below: where the table scrolls sideways (761px to
-     1240px in the Trades folder) its box clips what hangs out of it, and the
+     1380px) its box clips what hangs out of it, and the
      last row's "Long" was cut off at the bottom. Above, even the first row's
      has the header row's height to open into. */
   top: auto;
@@ -2990,8 +2992,8 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 /* Each column at least 240px at a 12px gap: two need 492px, four 996px. Inside
-   the Stats folder and its card the grid has 1034px at full width, four
-   columns of about 250px. */
+   the Stats folder and its card the grid has about 1174px at full width (the
+   1320px shell), four columns of about 284px. */
 @container (min-width: 492px) {
   .perf-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -3196,9 +3198,10 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 /* The four stage cards in one row at full width. Four need 4 x floor + 3 x 12px.
    Inside the Trades folder (28px padding and a 1px border a side) the cell's
-   20px padding leaves 1180 - 48 - 58 - 40 = 1034px, so a 250px floor (1036px)
-   missed by 2px and Repaid wrapped under Borrowed; 240px fits, at about 249px
-   a card, and still steps to three, two and one on narrower screens. */
+   20px padding left 1180 - 48 - 58 - 40 = 1034px, so a 250px floor (1036px)
+   missed by 2px and Repaid wrapped under Borrowed; 240px fits, and still steps
+   to three, two and one on narrower screens. The 1320px shell leaves 1174px,
+   about 284px a card. */
 .stages {
   display: grid;
   gap: 12px;
@@ -4024,8 +4027,9 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 /* ------------------------------------------------------------ responsive */
 
-/* The eight columns need about 980px before they start compressing, and the
-   card layout that replaces the table does not arrive until 760. Between those
+/* The nine columns need about 1150px before they start compressing (eight
+   needed about 980), and the card layout that replaces the table does not
+   arrive until 760. Between those
    two the table was simply wider than the page: 982px of table in a 705px card
    at 768px, which is an iPad held upright, and the 252px it could not fit
    pushed the header, the hero and the footer sideways with it. Padding does not
@@ -4033,11 +4037,14 @@ th[aria-sort="ascending"] .th-sort__caret {
    the table 800px wide - so the table scrolls within its own card instead, and
    the page stops moving.
 
-   Bounded above as well as below. Past about 1045px the card is wider than the
-   table needs and there is nothing to scroll, and an `overflow` that is never
-   used is not free: it clips, so a tooltip hanging below a cell would be cut
-   off by a container that had no other reason to exist. */
-@media (min-width: 761px) and (max-width: 1080px) {
+   Bounded above as well as below: up to where the page stops growing, the
+   shell's 1320px plus its gutters, past which every one of these tables fits
+   (the Trades panel, the narrowest, holds about 1210px). An `overflow` that is
+   never used is not free: it clips, so a tooltip hanging below a cell would be
+   cut off by a container that had no other reason to exist. It once stopped
+   at 1080px, with a second rule for the Trades panel to 1240px; the ninth
+   column outgrew both. */
+@media (min-width: 761px) and (max-width: 1380px) {
   .table-scroll {
     overflow-x: auto;
     /* The table rounds its own bottom corners, and a scroll container with a
@@ -4046,14 +4053,14 @@ th[aria-sort="ascending"] .th-sort__caret {
   }
 }
 
-/* Inside the Trades folder the table has its padding less room than it had
-   on the page, and from 1081px to about 1135px it ran past the folder's
-   border, the Status column outside it. The same scroll, up to where the
-   page stops growing (the shell's 1180px plus its gutters). */
-@media (min-width: 1081px) and (max-width: 1240px) {
-  .trades-folder .table-scroll {
-    overflow-x: auto;
-    border-radius: 0 0 var(--radius-card) var(--radius-card);
+/* The Trade date's lines never narrower than themselves. Short of room, the
+   table took the range as breakable at its <wbr> and squeezed the column to
+   one date: Chrome then broke it onto two lines, and the owner's browser kept
+   it whole and ran it under Amount. Whole, and the table scrolls instead. Not
+   in the card layout, which breaks the range at its arrow on purpose. */
+@media (min-width: 761px) {
+  .row__stack {
+    min-width: max-content;
   }
 }
 
