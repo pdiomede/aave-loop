@@ -8,16 +8,18 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 **The VPS runs 3.1.3 as of `f7d4de6`, deployed on 9 Dec**, with the bot's `/` menu
 re-pasted in @BotFather, so it names PSOL. Nothing is waiting for it. Its first start
 dropped `eth_price`: never run a release older than 3.1.3 on that database, and never
-restore a backup taken since onto an older install. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
-`a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
-Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees), `2783a9e` (the
-interest share; the CSV's REBOUGHT), `9e14633` (By Platform's shares under Closed,
-Borrowed, Interest paid and Fees paid), `c41f339` (PSOL in the header's ticker and
-in `/price` and `/watch`), `bf8b53e` (the ticker and bot bug hunt), `3b335ce` (the
-Statement's best and worst tiles on two lines), `5955b46` and `e2aa8b1`, all under the
-one number; only NEXT.md commits come after them. So after the pull `sudo -u www-data
-git log --oneline -3` on the VPS lists `e2aa8b1`, and the footer reads v3.1.3; see the
-3.1.3 section below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
+restore a backup taken since onto an older install. 3.1.3 went out in fifteen code
+commits on 9 Dec, `6f88da5`, `a9e0bb9` (By Platform on the statement), `89d51bc` (the
+bug-hunt fix), `3677b17` (By Wallet and By Asset titled), `f94ac2b` (no "not recorded"
+on fees), `2783a9e` (the interest share; the CSV's REBOUGHT), `9e14633` (By Platform's
+shares under Closed, Borrowed, Interest paid and Fees paid), `c41f339` (PSOL in the
+header's ticker and in `/price` and `/watch`), `bf8b53e` (the ticker and bot bug hunt),
+`3b335ce` (the Statement's best and worst tiles on two lines), `5955b46` (no figures
+from the ledger in examples), `e2aa8b1` (a minus kept on a figure just under a half),
+`adfa857` (the bot's poll setting), `cca35b2` (the API requires the asset) and
+`2378728` (gas on chain as a hint, `eth_price` dropped, 404 for a missing trade), all
+under the one number; only NEXT.md commits come after them. See the 3.1.3 section
+below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
 evening's bug-hunt round included. The sections after this one are the record of what
 each release needed. UptimeRobot watches the seven sites and, with its own
 `uptimerobot` login, the app itself (step 7), all up since 7 Dec.
@@ -642,6 +644,11 @@ Accepted for now, worth knowing:
 - **A command may be answered twice after a restart.** When the app stops in the
   middle of a reply, the bot rewinds to that command so nothing is lost. That command
   can get its answer twice.
+- **The gas hint says nothing in three cases:** a transaction sent by a smart-contract
+  wallet (a Safe) or a relayer, since its sender is not the wallet; one whose check
+  could not be made (Etherscan busy) until the card's Check again; and its dollars
+  wait for ETH's close, out at 00:00 UTC the next day, so a stage from today shows
+  the ETH alone.
 - **Saving a goal on an old price:** with no recent price, the alert's direction
   (rise or fall) comes from the purchase price. The alert window now says so.
 - **Not demonstrated, so not fixed:**
