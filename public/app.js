@@ -4479,8 +4479,19 @@ function downloadBlob(blob, name) {
  * promises arrow-key navigation between tabs, and a row of toggle buttons
  * promises only what a button does, which is all this is.
  */
-// `variant` names a look of its own: 'folders' is the Trades tab's file-folder
-// tabs, where Stats keeps its pills. The same buttons and attributes either way.
+// `variant` names a look of its own: 'folders' is the segmented control Trades
+// and Stats both draw over their panel (styles.css, `.years--folders`, named
+// for the file-folder tabs it was first). The same buttons and attributes either way.
+/**
+ * The year just picked fades into its segment (styles.css, `.is-chosen`). The
+ * click's render draws the control anew, so the new segment is a fresh element
+ * with nothing for a transition to start from. Only a click sets it, never a
+ * redraw: Trades' bar is redrawn on every price, and would flash each time.
+ */
+function markChosen(selector) {
+  document.querySelector(selector)?.classList.add('is-chosen');
+}
+
 function yearTabs(years, selected, attr = 'stats-year', variant = '') {
   const tab = (value, label) => `<button class="years__tab${
     value === selected ? ' is-active' : ''
@@ -4660,8 +4671,8 @@ function renderStatsView() {
 
   // Through `setKeepingFocus`: a redraw from new rates lands while a year tab
   // or a fold button has focus.
-  // The year as a folder, as on Trades: its tabs on the divider, Statement and
-  // Export CSV at the right of it, and every card for the year inside.
+  // The year as on Trades: its control over the panel, Statement and Export
+  // CSV at the right of it, and every card for the year inside the panel.
   const scrolled = mount.querySelector('.years--folders')?.scrollLeft ?? 0;
   setKeepingFocus(mount, `
     ${fxBanner(whole.missingFx, year === 'all' ? null : { year, count: r.missingFx })}
@@ -4879,8 +4890,8 @@ function renderTradesYears() {
 }
 
 /**
- * The folder tabs scroll sideways when the years outgrow the width, with no
- * scrollbar: it would sit under the tabs, off the divider they stand on. So the
+ * The year control scrolls sideways when the years outgrow the width, with no
+ * scrollbar: it would sit inside the track, under the segments. So the
  * row fades out at an edge that has more beyond it (`fade-left`,
  * `fade-right`), a mouse wheel scrolls it, and the open year is kept in view.
  */
@@ -7897,7 +7908,7 @@ function wire() {
     else coinOpen = null;
   };
   document.addEventListener('scroll', dropCoinList, true);
-  // The folder tabs' fades follow their own scroll, and the window's width.
+  // The year control's fades follow its own scroll, and the window's width.
   document.addEventListener(
     'scroll',
     (e) => {
@@ -8036,9 +8047,11 @@ function wire() {
     const tradesYearTab = e.target.closest('[data-trades-year]');
     if (tradesYearTab) {
       const hadFocus = document.activeElement === tradesYearTab;
+      const fresh = state.tradesYear !== tradesYearTab.dataset.tradesYear;
       state.tradesYear = tradesYearTab.dataset.tradesYear;
       toFirstPage();
       render();
+      if (fresh) markChosen(`#trades-years [data-trades-year="${state.tradesYear}"]`);
       if (hadFocus || !tradesYearTab.isConnected) {
         document.querySelector(`#trades-years [data-trades-year="${state.tradesYear}"]`)?.focus();
       }
@@ -8052,8 +8065,10 @@ function wire() {
       // the page. Put it on the new copy - only if the old one had it, so a
       // browser that does not focus a clicked button is left as it was.
       const hadFocus = document.activeElement === yearTab;
+      const fresh = state.statsYear !== yearTab.dataset.statsYear;
       state.statsYear = yearTab.dataset.statsYear;
       render();
+      if (fresh) markChosen(`[data-stats-year="${state.statsYear}"]`);
       if (hadFocus) {
         document.querySelector(`[data-stats-year="${state.statsYear}"]`)?.focus();
       }

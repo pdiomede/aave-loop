@@ -623,12 +623,15 @@ counts once, in its repayment's year, and a Dec->Jan loan is open on 31 Dec;
 the hero shows on Trades only (`render` sets `.hero[hidden]` elsewhere; the
 page's sr-only `h1` sits outside it so every view keeps it). Stats' own
 overview, on its own year, carries the Open positions estimate instead (`openGainLines(view)` over the tab's trades,
-`statsOverview`), redrawn alone on each quote and rate by `refreshStatsOverview`. The year is drawn as a folder (`yearTabs(..., 'folders')`,
-`.folder`): on Trades one border runs from the tabs to under the table in two
-flush halves, the hero's `.hero__inner` and `#view-trades`, both keyed on
-`body.trades-folder` (set by `renderTradesYears`), so nothing moves between
-`<main>` and the hero; Stats wraps its cards in one `.folder` under its own
-folder tabs. A past year's open positions are valued at the close
+`statsOverview`), redrawn alone on each quote and rate by `refreshStatsOverview`. The year is picked on a segmented control (`yearTabs(..., 'folders')`;
+the class keeps the name of the file-folder tabs it replaced, since
+`syncYearsOverflow` and the scroll restore read it) left above a bordered
+panel: on Trades the panel is two flush halves, the hero's `.hero__inner` and
+`#view-trades`, both keyed on `body.trades-folder` (set by `renderTradesYears`),
+so nothing moves between `<main>` and the hero; Stats wraps its cards in one
+`.folder` under its own control. The control is drawn anew on every price, so
+a picked year's fade-in is a class only the click handlers set (`markChosen`),
+never a transition. A past year's open positions are valued at the close
 of 31 Dec: `GET /api/year-end` (prices from CoinGecko's history of 1 Jan 00:00
 UTC, kept for good in `market_close`; rates through `resolveRate`), fetched once
 per year by `loadYearEnd`. A missing price is said ("No ETH price for 31 Dec

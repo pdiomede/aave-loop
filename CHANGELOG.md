@@ -27,6 +27,10 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 ### Changed
 
+#### Trades tab
+
+- **The year picker on Trades and Stats is a segmented control,** a rounded track with the chosen year a lighter segment, in place of the folder tabs; it stays left above the panel, which now has a top border of its own.
+
 #### Stats tab
 
 - **By currency lists EURC last,** after the dollar coins, on the Stats tab and in the Statement PDF; ranked by net gain it sat between USDC and DAI.
