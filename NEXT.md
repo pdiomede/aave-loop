@@ -1,15 +1,16 @@
 # Next
 
 What is left to do on the VPS, and what to build next. Written 20 Nov 2026, after
-the day's bug hunt was pushed to `main`; brought up to date on 7 Dec.
+the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
-## Where it stands (7 Dec)
+## Where it stands (9 Dec)
 
-The VPS runs 3.1.2 as of `868835a` on Node 24, so every release below is deployed,
-the evening's bug-hunt round (half-cent rounding, the server's 409 and field wording,
-focus, Stats' layout) included: it was folded into 3.1.2 and needed only a pull and
-restart. Nothing is left on the VPS. The sections after this one are the record of
-what each release needed. UptimeRobot watches the seven sites and, with its own
+The VPS runs 3.1.2 as of `868835a` on Node 24. **3.1.3 is on `main` as `6f88da5` and
+is not deployed: pull and restart** (step 1), no migration, no new setting, no inline
+script, no BotFather change. Then `sudo -u www-data git log -1 --oneline` on the VPS
+shows `6f88da5` and the footer reads v3.1.3; see the 3.1.3 section below for what to
+check. Everything up to 3.1.2 is deployed, the 7 Dec evening's bug-hunt round
+included. The sections after this one are the record of what each release needed. UptimeRobot watches the seven sites and, with its own
 `uptimerobot` login, the app itself (step 7), all up since 7 Dec.
 
 The social card: Telegram shows `og8.png` since 7 Dec (@WebpageBot); LinkedIn's
@@ -57,6 +58,24 @@ Done on the VPS on 20 Nov:
 Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 `/home/paolo/backup/aaveloop` holds one `myaave-...db` from 03:00 every night, 11 to
 24 Nov, fourteen in all as `--keep 14` asks.
+
+## 3.1.3 (9 Dec): Statement PDF on two pages, EURC last, Fetch rates focus
+
+Not deployed yet. No migration, no new setting, no inline script (the landing page's
+CSP hashes are unchanged): pull and restart, as in step 1.
+
+What changed: By currency lists EURC after the dollar coins, on Stats and in the
+Statement PDF; the PDF runs to two pages, By month closed in one column on the first
+and By currency and asset on the second, each page numbered; the dollars note now
+names the one figure not in dollars; Stats' Fetch rates keeps focus.
+
+To check after the pull, behind the password:
+
+- The footer reads v3.1.3.
+- Stats > By currency: EURC is the last coin, after DAI.
+- Stats > Statement on the current year: two pages, every closed month listed down
+  page 1 newest first, By currency and asset and the ECB note on page 2, "Page 1 of 2"
+  and "Page 2 of 2" at the bottom right.
 
 ## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit, the chain check
 
