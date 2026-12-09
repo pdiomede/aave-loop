@@ -5,18 +5,20 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 ## Where it stands (9 Dec)
 
-The VPS runs 3.1.2 as of `868835a` on Node 24. **3.1.3 is on `main` and the VPS needs
-to pull it: pull and restart** (step 1), then re-paste the bot's `/` menu (step 4:
-`/price` and `/watch` now name PSOL); no migration, no new setting, no inline
-script. 3.1.3 went out in ten code commits on 9 Dec, `6f88da5`,
+The VPS runs 3.1.3 as of `2ea23ec` (pulled on 9 Dec, and the bot's `/` menu re-pasted
+in @BotFather, so it names PSOL). **Two commits came after that pull, so the VPS
+needs to pull 3.1.3 again: pull and restart** (step 1); no migration, no new setting,
+no inline script, no BotFather change. They are `5955b46` (examples and checks no
+longer quote figures from the ledger) and `e2aa8b1` (a figure just under a half at its
+last place keeps its minus). 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
 Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees), `2783a9e` (the
 interest share; the CSV's REBOUGHT), `9e14633` (By Platform's shares under Closed,
 Borrowed, Interest paid and Fees paid), `c41f339` (PSOL in the header's ticker and
-in `/price` and `/watch`), `bf8b53e` (the ticker and bot bug hunt) and `3b335ce` (the
-Statement's best and worst tiles on two lines), all under the one number; only NEXT.md
-commits come after them. So after the pull `sudo -u www-data git log --oneline -3` on
-the VPS lists `3b335ce`, and the footer reads v3.1.3; see the
+in `/price` and `/watch`), `bf8b53e` (the ticker and bot bug hunt), `3b335ce` (the
+Statement's best and worst tiles on two lines), `5955b46` and `e2aa8b1`, all under the
+one number; only NEXT.md commits come after them. So after the pull `sudo -u www-data
+git log --oneline -3` on the VPS lists `e2aa8b1`, and the footer reads v3.1.3; see the
 3.1.3 section below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
 evening's bug-hunt round included. The sections after this one are the record of what
 each release needed. UptimeRobot watches the seven sites and, with its own
@@ -70,10 +72,10 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 
 ## 3.1.3 (9 Dec): Statement PDF on two pages with By Platform, EURC last, PSOL in the ticker
 
-Not deployed yet: the VPS needs to pull `main` (through `3b335ce`) and restart, as in
-step 1, then re-paste the bot's `/` menu into @BotFather (step 4's text, which now
-names PSOL under `price` and `watch`). No migration, no new setting, no inline script
-(the landing page's CSP hashes are unchanged).
+Deployed through `2ea23ec` on 9 Dec, with the bot's `/` menu re-pasted (step 4's
+text, which names PSOL under `price` and `watch`). Still to do: pull `main` again
+(through `e2aa8b1`) and restart, as in step 1. No migration, no new setting, no inline
+script (the landing page's CSP hashes are unchanged), no BotFather change.
 
 What changed: By currency lists EURC after the dollar coins, on Stats and in the
 Statement PDF; the PDF runs to two pages, By Month closed in one column on the first
