@@ -6,7 +6,10 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 ## Where it stands (9 Dec)
 
 **The VPS runs 3.1.3 as of `e0abb7d`, deployed on 9 Dec**, with the bot's `/` menu
-re-pasted in @BotFather, so it names PSOL. Nothing is waiting for it. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
+re-pasted in @BotFather, so it names PSOL. **A commit came after it, so the VPS needs
+to pull 3.1.3 again: pull and restart** (step 1): `cca35b2` (the API refuses a new short
+or a first purchase that names no asset). No migration, no new setting, no inline
+script, no BotFather change. 3.1.3 went out in twelve code commits on 9 Dec, `6f88da5`,
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
 Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees), `2783a9e` (the
 interest share; the CSV's REBOUGHT), `9e14633` (By Platform's shares under Closed,
@@ -630,24 +633,20 @@ Nothing is pressing: 3.1.3 closed every bug the 9 Dec hunts found, and the gaps
 weighed on 26 Nov were all answered as not needed (no tranches, no repay-and-keep, no
 rewards, no Multiply loops, longs rather than shorts). What is left, most useful first:
 
-1. **Require the asset in the API** (small, `patch`). A new short, or a long's first
-   purchase, sent without `asset` is saved as ETH by the column's default, where the
-   page always makes you pick one. Only a caller of the API can hit it, but it is the
-   one place a SOL or PSOL trade can still pass as ETH. Most of the work is adding
-   `asset` to the ~60 purchases in `scripts/check-server.mjs` that send none.
-2. **A PATCH to a trade that does not exist answers 404** (tiny, `patch`), even when
+1. **A PATCH to a trade that does not exist answers 404** (tiny, `patch`), even when
    its body is bad; today the body is judged first and it answers 400.
-3. **Drop the old `eth_price` table** (small, but `major`: it changes the database).
+2. **Drop the old `eth_price` table** (small, but `major`: it changes the database).
    Unused since prices moved to `market_price`; it was kept so an older copy sharing
    the file keeps working. Production runs one copy on 3.1.3, so it can go whenever a
    major release is due anyway, with a NEXT.md warning not to run anything before it
    on that database.
-4. **Gas on chain as a hint under Costs & Fees** (Onchain Data, low priority). The
+3. **Gas on chain as a hint under Costs & Fees** (Onchain Data, low priority). The
    receipt gives the gas paid; Costs & Fees is gas plus the swap fee and needs ETH's
    price that day, so it can only be a hint ("gas on chain: $1.84"), never filled in.
 
-Done and taken off this list: Onchain Data checking each stage against its
-transaction (7 Dec, 3.1.2) and the wallet everywhere (26 Nov).
+Done and taken off this list: the API requiring the asset (9 Dec, `cca35b2`), Onchain
+Data checking each stage against its transaction (7 Dec, 3.1.2) and the wallet
+everywhere (26 Nov).
 
 ## Known limits and loose ends
 
