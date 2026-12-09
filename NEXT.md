@@ -7,11 +7,12 @@ the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
 The VPS runs 3.1.2 as of `868835a` on Node 24. **3.1.3 is on `main` and the VPS needs
 to pull it: pull and restart** (step 1), no migration, no new setting, no inline
-script, no BotFather change. 3.1.3 went out in five code commits on 9 Dec, `6f88da5`,
+script, no BotFather change. 3.1.3 went out in six code commits on 9 Dec, `6f88da5`,
 `a9e0bb9` (By Platform on the statement), `89d51bc` (the bug-hunt fix), `3677b17` (By
-Wallet and By Asset titled) and `f94ac2b` (no "not recorded" on fees), all under the one
-number; only NEXT.md commits come after them. So after the pull `sudo -u www-data git
-log --oneline -3` on the VPS lists `f94ac2b`, and the footer reads v3.1.3; see the
+Wallet and By Asset titled), `f94ac2b` (no "not recorded" on fees) and `2783a9e` (each
+platform's share of the interest; the CSV's REBOUGHT), all under the one number; only
+NEXT.md commits come after them. So after the pull `sudo -u www-data git log
+--oneline -3` on the VPS lists `2783a9e`, and the footer reads v3.1.3; see the
 3.1.3 section below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
 evening's bug-hunt round included. The sections after this one are the record of what
 each release needed. UptimeRobot watches the seven sites and, with its own
@@ -65,7 +66,7 @@ Left from 20 Nov: nothing. The backup check was confirmed on 24 Nov:
 
 ## 3.1.3 (9 Dec): Statement PDF on two pages with By Platform, EURC last, Fetch rates focus
 
-Not deployed yet: the VPS needs to pull `main` (through `f94ac2b`) and restart, as in
+Not deployed yet: the VPS needs to pull `main` (through `2783a9e`) and restart, as in
 step 1. No migration, no new setting, no inline script (the landing page's CSP hashes
 are unchanged).
 
@@ -75,7 +76,9 @@ and By Platform (closed trades only) then By Currency and Asset on the second, e
 page numbered; Stats' cards are titled By Wallet, By Asset, By Currency and By Month
 closed; the dollars note now names the one figure not in dollars; Stats' Fetch rates
 keeps focus; a breakdown's Total stays beside its "no rate" chip on a phone; Fees paid
-and Total fees paid no longer say "not recorded", on Stats or in the PDF.
+and Total fees paid no longer say "not recorded", on Stats or in the PDF; By Platform
+shows each app's share of the interest paid in brackets, on Stats and in the PDF; the
+CSV writes REBOUGHT, as the pill does, for a short bought back and not repaid.
 
 To check after the pull, behind the password:
 
@@ -92,6 +95,9 @@ To check after the pull, behind the password:
 - Stats > Performance and By Platform: Total fees paid and Fees paid show a figure only,
   with no "not recorded" line or chip; the Statement's page 1 tile and page 2 card the
   same. A trade's own card still says "not recorded" beside a blank fee.
+- Stats > By Platform: each Interest paid with a share reads like `$356.58 (97.10%)`,
+  the shares add up to 100.00%, the Total reads `(100.00%)`, and a platform with no
+  closed trade keeps its dash; the Statement's page 2 the same.
 
 ## 3.1.2 (7 Dec): Solana search, native ETH swaps, the hash audit, the chain check
 
