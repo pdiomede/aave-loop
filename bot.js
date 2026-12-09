@@ -39,8 +39,15 @@ const OFF = setting('BOT_OFF') === '1';
  * Kept to 1-50 seconds: the abort guard below is a timer built from it, and a
  * huge value made that a 1 ms timer, so every poll was aborted as it left and
  * the loop - which does not wait after an abort - asked again at once, forever.
+ * Any number is clamped; only a blank or a non-number is the default, 50. Read
+ * as `|| 50`, a 0 - or anything rounding to it - fell through to 50 while -5
+ * was clamped to 1.
  */
-const POLL_S = Math.min(Math.max(Math.round(Number(setting('BOT_POLL_S'))) || 50, 1), 50);
+export function pollSeconds(raw) {
+  const n = String(raw ?? '').trim() === '' ? NaN : Math.round(Number(raw));
+  return Number.isFinite(n) ? Math.min(Math.max(n, 1), 50) : 50;
+}
+const POLL_S = pollSeconds(setting('BOT_POLL_S'));
 
 /**
  * Long enough to outlive a whole poll several times over, so a holder that is

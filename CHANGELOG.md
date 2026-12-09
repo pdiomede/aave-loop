@@ -53,6 +53,7 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 - **`/price` and `/holding` listed three markets as "BTC or SOL or PSOL",** and `/holding`'s "not counted" note ran its reasons together with commas; they read as sentences now ("BTC, SOL or PSOL", "... and 1 without a SOL price").
 - **An old `/unwatch` stopped the reports even after a later `/watch`** in the same batch, typed while the app was down or past the ten-command limit; the later one now wins.
+- **`ETHROUNDTRIP_BOT_POLL_S=0` held the bot's poll at 50 seconds,** not the 1 it is documented to clamp to, as did anything under half a second; every number is clamped to 1-50 now, and only a blank or a non-number means the default.
 - **`/summary` is headed "Summary, all time":** its figures cover every trade, as the page's All tab, while the page opens on the current year; under a bare "Summary" they differed with nothing to say why.
 
 #### Server, scripts and docs

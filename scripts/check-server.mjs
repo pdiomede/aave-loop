@@ -4214,6 +4214,20 @@ await check('/unwatch past the ten-command limit of a batch still stops the repo
   assert.match(mock.sent.at(-1) ?? '', /^Stopped\./);
 });
 
+await check('ETHROUNDTRIP_BOT_POLL_S is clamped to 1-50 seconds; only a blank or a non-number is the default', async () => {
+  const { pollSeconds } = await import('../bot.js');
+  // 0, and anything rounding to it, fell through to the default of 50, while
+  // -5 was clamped to 1.
+  assert.equal(pollSeconds('0'), 1);
+  assert.equal(pollSeconds('0.4'), 1);
+  assert.equal(pollSeconds('-5'), 1);
+  assert.equal(pollSeconds('20'), 20);
+  assert.equal(pollSeconds('900'), 50);
+  assert.equal(pollSeconds(undefined), 50);
+  assert.equal(pollSeconds(' '), 50);
+  assert.equal(pollSeconds('soon'), 50);
+});
+
 await check('an /unwatch that a later /watch replaced does not stop the reports', async () => {
   const bot = await import('../bot.js');
   const now = Math.floor(Date.now() / 1000);
