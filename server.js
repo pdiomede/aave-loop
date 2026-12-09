@@ -1125,8 +1125,8 @@ app.get('/api/alerts', async (req, res, next) => {
 });
 
 /**
- * What every market costs, for the ticker in the page header (BTC, ETH and
- * SOL, `TICKER_MARKETS`) and every estimate (WBTC's and PSOL's too): `{ pollMs,
+ * What every market costs, for the ticker in the page header (BTC, ETH, SOL
+ * and PSOL, `TICKER_MARKETS`) and every estimate (WBTC's too): `{ pollMs,
  * prices }`, keyed by `MARKETS`, one quote per market in the shape `quoteView` gives. It was
  * /api/eth while ETH was the only one.
  *

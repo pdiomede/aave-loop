@@ -212,11 +212,14 @@ h3 {
   backdrop-filter: saturate(180%) blur(6px);
 }
 
+/* 74px: the ticker's four rows come to 70px. It was 58px while there were
+   three; PSOL's row under SOL made the header 16px taller, by the owner's
+   choice over smaller rows. */
 .header__inner {
   display: flex;
   align-items: center;
   gap: 28px;
-  height: 58px;
+  height: 74px;
 }
 
 .brand {
@@ -304,10 +307,11 @@ a.brand {
   position: absolute;
   left: 10px;
   right: 10px;
-  /* On the header's bottom edge: the link ends 12.5px above it in the 58px
-     row. At -19px it hung below the hairline and, the header being sticky,
-     was drawn across whatever scrolled under it. */
-  bottom: -12.5px;
+  /* On the header's bottom edge: the link ends 20.5px above it in the 74px
+     row (12.5px in the 58px one before PSOL's ticker row). At -19px it hung
+     below the hairline and, the header being sticky, was drawn across
+     whatever scrolled under it. */
+  bottom: -20.5px;
   height: 2px;
   border-radius: 2px;
   background: var(--accent);
@@ -316,15 +320,15 @@ a.brand {
 /* ---------------------------------------------------------------- ticker */
 
 /*
- * What BTC, ETH and SOL cost (`TICKER_MARKETS`), in the header, a row each.
+ * What BTC, ETH, SOL and PSOL cost (`TICKER_MARKETS`), in the header, a row each.
  * `.nav` carries `margin-right: auto`, so this and the theme toggle sit
  * together on the right with nothing else to say.
  *
  * Empty until a price arrives, and hidden while it is, so a price service that
- * never answers leaves a header that looks exactly as it did before. Three
- * rows of compact badges - 16px each, 2px apart - come to 52px, inside the
- * 58px header; at the two rows' 21px and 4px, SOL's took it to 72px and ETH's
- * was cut off at the top of the window.
+ * never answers leaves a header that looks exactly as it did before. Four
+ * rows of compact badges - 16px each, 2px apart - come to 70px, inside the
+ * 74px header; at the two rows' 21px and 4px, a third row, SOL's, took the
+ * 58px header to 72px and ETH's was cut off at the top of the window.
  */
 /* One grid for every market, a column per figure - the price, then 1h, 24h
    and 7d - so they line up from row to row. Each row laid out on its own put
@@ -1012,17 +1016,19 @@ a.brand {
 /* On the page, so it holds for every scroll the browser makes for us - the
    pagers' scroll to their table, and `focusInView` bringing a focused field
    out from under the header. The header's own height, measured (`--header-h`,
-   kept by app.js): it is taller on a phone, where the nav and the two ticker
-   rows take lines of their own, and taller again when a row wraps. A fixed
-   180px left the table's first 15px under a 195px header after a page turn,
-   and a field flagged by Save on a phone took focus under the header. */
+   kept by app.js): it is taller on a phone, where the nav and the four ticker
+   rows take lines of their own (201px on a 375px phone, 209px at 320px), and
+   taller again when a row wraps. A fixed 180px left the table's first 15px
+   under a 195px header after a page turn, and a field flagged by Save on a
+   phone took focus under the header. The fallbacks are for the moment before
+   it is measured. */
 html {
-  scroll-padding-top: calc(var(--header-h, 64px) + 8px);
+  scroll-padding-top: calc(var(--header-h, 80px) + 8px);
 }
 
 @media (max-width: 760px) {
   html {
-    scroll-padding-top: calc(var(--header-h, 172px) + 8px);
+    scroll-padding-top: calc(var(--header-h, 201px) + 8px);
   }
 }
 

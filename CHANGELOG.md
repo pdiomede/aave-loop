@@ -8,9 +8,17 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 ### Added
 
+#### All tabs
+
+- **The header's ticker shows PSOL** on a row of its own under SOL, with its 1h, 24h and 7d moves; the header is 16px taller to hold the fourth row.
+
 #### Stats tab
 
 - **By Platform shows each app's share of every column that adds up:** Closed, Borrowed, Interest paid and Fees paid each carry it in brackets beneath the figure, $356.58 over (97.10%), on the Stats tab and in the Statement PDF. Each is the figure over the column's Total, rounded on its own, so equal figures read the same share.
+
+#### Telegram bot
+
+- **`/price` and `/watch` include PSOL** after SOL, and `/help` names it; paste the new `/` menu into BotFather.
 
 ### Changed
 
@@ -31,6 +39,10 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 - **A failed Fetch rates left focus on the page:** the busy button was disabled, which drops focus, and only a successful run put it back. It stays focusable while busy and ignores a second press.
 - **A breakdown's Total floated mid-row on a phone when it had a "no rate" chip:** the word and the chip were two items of the cell's row; they now sit together at its edge, as each name above them does.
 - **The CSV wrote SOLD for a short bought back and not yet repaid,** where its pill reads REBOUGHT; a short's sale is its first swap, so SOLD read as the position just opened. It writes REBOUGHT now.
+
+#### Telegram bot
+
+- **`/price` listed three missing prices as "BTC or SOL or PSOL":** it reads "BTC, SOL or PSOL" now, as a sentence lists them.
 
 ## [3.1.2] - 2026-12-07
 

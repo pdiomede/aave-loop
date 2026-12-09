@@ -1047,7 +1047,7 @@ const state = {
   alertLogError: null,
   alertsPage: 1,
   // What each market costs, keyed by `MARKETS`, for the ticker in the header
-  // (BTC, ETH and SOL only, `TICKER_MARKETS`) and every estimate. Deliberately not `alertPrices` above: that one belongs to
+  // (BTC, ETH, SOL and PSOL only, `TICKER_MARKETS`) and every estimate. Deliberately not `alertPrices` above: that one belongs to
   // the alert window, is refreshed on its own by `loadAlerts({ refresh: true
   // })`, and arrives through a call that also rewrites `state.alerts`. Polling
   // for a header figure through that would put a second writer on the
@@ -1291,7 +1291,7 @@ async function loadStageTxs() {
 /* --------------------------------------------------------- price ticker */
 
 /**
- * What BTC, ETH and SOL cost (`TICKER_MARKETS`), in the header, on every tab.
+ * What BTC, ETH, SOL and PSOL cost (`TICKER_MARKETS`), in the header, on every tab.
  *
  * Its own endpoint and its own slice of state. `/api/alerts` carries the armed
  * alert map and the Telegram configuration and has no change windows on it at
@@ -1543,7 +1543,7 @@ const TICKER_WINDOWS = [
 ];
 
 /**
- * A row per market, in `TICKER_MARKETS` order (BTC, ETH, SOL), each with its own windows. A market with no
+ * A row per market, in `TICKER_MARKETS` order (BTC, ETH, SOL, PSOL), each with its own windows. A market with no
  * price has no row; with neither the mount is emptied, and it is `display:
  * none` while it is empty, so a price that never arrives leaves no gap behind.
  */
@@ -4741,8 +4741,8 @@ function openGainLines(v = tradesView(), year = state.tradesYear) {
     `${v.past ? 'Est. gain at 31 Dec' : 'Est. gain'} ${fig(g.total)}${g.missing && priced ? ` ${RATE_MISSING}` : ''}`,
   ];
   // Which market's price is missing or old, and for how many positions: the
-  // reason the total above is a dash or rough. Said here because WBTC and
-  // PSOL, unlike BTC, ETH and SOL, have no ticker row to show it.
+  // reason the total above is a dash or rough. Said here because WBTC, unlike
+  // the followed markets, has no ticker row to show it.
   const byMarket = new Map();
   for (const t of v.snapshot) {
     if (!estimateNeedsPrice(derived(t))) continue;

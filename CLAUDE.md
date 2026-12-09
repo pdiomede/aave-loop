@@ -758,10 +758,10 @@ after a partial sale is their printed difference, so the card's lines add up. Of
 Prices are per **market**, not per asset: `MARKETS` is `['ETH', 'BTC', 'WBTC', 'SOL', 'PSOL']`,
 cbBTC's `market` is BTC and WBTC's is WBTC, its own price (`wrapped-bitcoin`), so a
 WBTC that drifts from bitcoin shows; PSOL (Phantom Staked SOL, `phantom-staked-sol`)
-is likewise its own. Only `TICKER_MARKETS`, BTC, ETH and SOL in that order, are shown
-for themselves - the header's ticker (three compact rows inside the 58px header),
-`/price`, `/watch` - by the user's choice; WBTC's and PSOL's prices are fetched to
-value their trades and alerts. Sentences that list them come from `ASSET_WORDS`,
+is likewise its own. Only `TICKER_MARKETS`, BTC, ETH, SOL and PSOL in that order, are
+shown for themselves - the header's ticker (four compact rows inside the 74px header,
+which grew from 58px for PSOL's), `/price`, `/watch` - by the user's choice; WBTC's
+price is fetched to value its trades and alerts. Sentences that list them come from `ASSET_WORDS`,
 `TICKER_WORDS` and `PLATFORM_WORDS`. `prices.js` (was `eth.js`)
 fetches every market in one CoinGecko request,
 reads each coin by its id, and caches a row per market in `market_price` (which

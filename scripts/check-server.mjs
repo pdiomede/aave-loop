@@ -3302,7 +3302,7 @@ await check('/price explains a missing price with its own market\'s problem, nev
   mock.btc = null;
   mock.wbtc = null;
   const quotes = await marketPrices({ maxAgeMs: 0 });
-  const text = priceText({ ETH: quotes.ETH, SOL: quotes.SOL });
+  const text = priceText({ ETH: quotes.ETH, SOL: quotes.SOL, PSOL: quotes.PSOL });
   assert.match(text, /Could not get the BTC price\.\nThe BTC price did not come back\.$/);
   assert.doesNotMatch(text, /WBTC/);
   mock.btc = 90000;
@@ -3310,15 +3310,15 @@ await check('/price explains a missing price with its own market\'s problem, nev
   await marketPrices({ maxAgeMs: 0 });
 });
 
-await check('/price and /watch give BTC, ETH and SOL in that order, and say which could not be had', async () => {
+await check('/price and /watch give BTC, ETH, SOL and PSOL in that order, and say which could not be had', async () => {
   const { priceText, watchMessage } = await import('../report.js');
   const text = await watchMessage();
   assert.match(text, /^<b>BTC \$[\d,.]+<\/b>/);
-  assert.match(text, /\n\n<b>ETH \$[\d,.]+<\/b>[^]*\n\n<b>SOL \$150\.00<\/b>/);
-  // WBTC and PSOL value their trades; they are not followed for themselves.
-  assert.doesNotMatch(text, /WBTC|PSOL/);
+  assert.match(text, /\n\n<b>ETH \$[\d,.]+<\/b>[^]*\n\n<b>SOL \$150\.00<\/b>[^]*\n\n<b>PSOL \$165\.00<\/b>/);
+  // WBTC values its trades; it is not followed for itself.
+  assert.doesNotMatch(text, /WBTC/);
   const one = priceText({ ETH: { price: 3000, ageMs: 0, change24h: 1.25 }, WBTC: { price: 89900, ageMs: 0 } });
-  assert.match(one, /^<b>ETH \$3,000\.00<\/b>\n24h \+1\.3%\n\nCould not get the BTC or SOL price\./);
+  assert.match(one, /^<b>ETH \$3,000\.00<\/b>\n24h \+1\.3%\n\nCould not get the BTC, SOL or PSOL price\./);
   assert.doesNotMatch(one, /WBTC/);
 });
 

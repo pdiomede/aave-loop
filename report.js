@@ -30,6 +30,7 @@ import {
   TICKER_MARKETS,
   ASSET_WORDS,
   TICKER_WORDS,
+  inWords,
   assetOf,
   marketOf,
   priceFor,
@@ -80,8 +81,8 @@ const worthSaying = (age) => age === Infinity || (Number.isFinite(age) && age > 
 const fetchedWhen = (age) => (age === Infinity ? 'at an unknown time' : `${ageWords(age)} ago`);
 
 /**
- * The followed markets' prices (`TICKER_MARKETS`), BTC, ETH then SOL, a block each;
- * WBTC and PSOL, fetched only to value their trades, are not among them. `quotes` is keyed by `MARKETS`
+ * The followed markets' prices (`TICKER_MARKETS`), BTC, ETH, SOL then PSOL, a block
+ * each; WBTC, fetched only to value its trades, is not among them. `quotes` is keyed by `MARKETS`
  * as `marketPrices` answers it. A market with no price is named once at the
  * end with the reason, rather than leaving the other's figure unsaid.
  */
@@ -132,7 +133,9 @@ export function priceText(quotes) {
         : Object.keys(problems).length === 0 && lastError
           ? lastError
           : 'No price has come back yet.';
-    blocks.push(`Could not get the ${missing.join(' or ')} price.\n${escHtml(why)}`);
+    // Listed as a sentence lists them: joined by "or" alone, three missing read
+    // "Could not get the BTC or SOL or PSOL price".
+    blocks.push(`Could not get the ${inWords(missing)} price.\n${escHtml(why)}`);
   }
 
   return blocks.join('\n\n');

@@ -67,7 +67,7 @@ While a trade holds its asset, the bell on its **Bought** card sets one goal pri
 
 | Command | Returns |
 | --- | --- |
-| `/price` | BTC, ETH and SOL now, with 24h, 7d and 30d change |
+| `/price` | BTC, ETH, SOL and PSOL now, with 24h, 7d and 30d change |
 | `/holding` | each trade still holding its asset, and each open short, with its estimated gain |
 | `/summary` | realized gain, annualized, closed and open trades, holdings, what shorts have to buy back |
 | `/watch` / `/unwatch` | prices every 20 minutes while something is held, or stop |
@@ -75,10 +75,10 @@ While a trade holds its asset, the bell on its **Bought** card sets one goal pri
 The bot answers only in `TELEGRAM_CHAT_ID`'s chat, and in your private chat if `TELEGRAM_OWNER_ID` is set. To fill the `/` menu, send `/setcommands` to [@BotFather](https://t.me/BotFather) and paste:
 
 ```
-price - BTC, ETH and SOL prices now, with 24h, 7d and 30d change
+price - BTC, ETH, SOL and PSOL prices now, with 24h, 7d and 30d change
 holding - trades still holding ETH, cbBTC, WBTC, SOL or PSOL, and open shorts, one line each
 summary - realized gain, annualized, closed, open, held and to buy back
-watch - send the BTC, ETH and SOL prices every 20 minutes
+watch - send the BTC, ETH, SOL and PSOL prices every 20 minutes
 unwatch - stop the price updates
 help - what this bot can do
 ```

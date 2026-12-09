@@ -426,17 +426,17 @@ moved.
 Send `/setcommands` to @BotFather, pick the bot, and paste:
 
 ```
-price - BTC, ETH and SOL prices now, with 24h, 7d and 30d change
+price - BTC, ETH, SOL and PSOL prices now, with 24h, 7d and 30d change
 holding - trades still holding ETH, cbBTC, WBTC, SOL or PSOL, and open shorts, one line each
 summary - realized gain, annualized, closed, open, held and to buy back
-watch - send the BTC, ETH and SOL prices every 20 minutes
+watch - send the BTC, ETH, SOL and PSOL prices every 20 minutes
 unwatch - stop the price updates
 help - what this bot can do
 ```
 
 ### 5. Quick check after the deploy
 
-- `/app` loads. The header shows BTC, ETH and SOL, a row each.
+- `/app` loads. The header shows BTC, ETH, SOL and PSOL, a row each.
 - A new trade offers Aave, Ether.fi, Morpho, Jupiter and Kamino.
 - Ether.fi shows its new logo, a violet outline on a white disc (`etherfi.png`; the
   black `etherfi.jpg` is gone): in the new trade's platform picker, on an Ether.fi
@@ -445,7 +445,7 @@ help - what this bot can do
   kept the old file; `curl -sI https://ethroundtrip.com/landing/etherfi.png` should
   answer 200 without a password.
 - The Bought card offers ETH, cbBTC, WBTC, SOL and PSOL.
-- `/price` in Telegram answers with BTC, ETH and SOL.
+- `/price` in Telegram answers with BTC, ETH, SOL and PSOL.
 - The new social card is served, with no password asked: it lives under `/landing/`,
   which nginx serves without basic auth.
 
