@@ -4642,7 +4642,9 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 .account__item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   padding: 9px 10px;
   border: 0;
@@ -4663,6 +4665,40 @@ th[aria-sort="ascending"] .th-sort__caret {
   outline: none;
 }
 
+/* The icon is muted beside its label and takes the label's colour on hover
+   and focus, as the header's icon buttons do. */
+.account__item svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.account__item:hover svg,
+.account__item:focus-visible svg {
+  color: inherit;
+}
+
+/* The same hairline as under the name and email, keeping Log out apart. */
+.account__sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--hairline);
+}
+
+/* Log out is the one item that ends something, in red in both themes; on
+   hover or focus it stays red on its soft tint rather than taking the plain
+   text colour the rule above gives every item. */
+.account__item--danger,
+.account__item--danger svg,
+.account__item--danger:hover,
+.account__item--danger:focus-visible {
+  color: var(--negative);
+}
+
+.account__item--danger:hover,
+.account__item--danger:focus-visible {
+  background: var(--negative-soft);
+}
+
 /* Wallets and Settings are views reached from this menu: on them the button
    takes the accent the nav's underline gives its own views, and the item
    showing is set in bold. */
@@ -4673,6 +4709,10 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 .account__item[aria-current="page"] {
   font-weight: 600;
+}
+
+.account__item[aria-current="page"] svg {
+  color: var(--accent);
 }
 
 /* ---------------------------------------------------------- Settings view */

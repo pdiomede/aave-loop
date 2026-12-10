@@ -62,9 +62,23 @@
               <div class="account__name" id="account-name"></div>
               <div class="account__email" id="account-email"></div>
             </div>
-            <a class="account__item" role="menuitem" href="#wallets" data-account-item="wallets" tabindex="-1">Wallets</a>
-            <a class="account__item" role="menuitem" href="#account" data-account-item="settings" tabindex="-1">Settings</a>
-            <button class="account__item" role="menuitem" type="button" data-account-item="signout" tabindex="-1">Log out</button>
+            <a class="account__item" role="menuitem" href="#wallets" data-account-item="wallets" tabindex="-1">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 7.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h13a1 1 0 0 0 1-1v-3.5" /><path d="M4 7.5h15a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-4.5a2.5 2.5 0 0 1 0-5H20" /><circle cx="15" cy="14" r="0.6" fill="currentColor" />
+              </svg><span>Wallets</span>
+            </a>
+            <a class="account__item" role="menuitem" href="#account" data-account-item="settings" tabindex="-1">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+              </svg><span>Settings</span>
+            </a>
+            <!-- A separator, not an item: the arrow keys walk the menuitems only. -->
+            <div class="account__sep" role="separator"></div>
+            <button class="account__item account__item--danger" role="menuitem" type="button" data-account-item="signout" tabindex="-1">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" />
+              </svg><span>Log out</span>
+            </button>
           </div>
         </div>
       </div>

@@ -13,6 +13,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 #### All tabs
 
 - **Settings has a shortcut to each card beside its title**, which stays under the header as the page scrolls (not on a phone), and the view is 30% narrower: its forms left most of each card empty.
+- **The account menu has an icon on each item**, and Log out is red, behind a divider.
 
 ### Changed
 
