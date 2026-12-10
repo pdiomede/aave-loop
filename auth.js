@@ -654,6 +654,7 @@ authRouter.post(
     if (!used) return res.status(400).json({ error: 'This link has expired or was already used. Ask for a new one.' });
     const now = nowISO();
     let passkeysRemoved = 0;
+    let chatsRemoved = 0;
     const u = db.transaction(() => {
       prepare(
         'UPDATE users SET password_hash = ?, password_changed_at = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
@@ -663,9 +664,14 @@ authRouter.post(
       // signed straight back in after the reset that was meant to shut them
       // out, and counted as recent proof there.
       passkeysRemoved = prepare('DELETE FROM passkeys WHERE user_id = ?').run(used.userId).changes;
+      // So are linked Telegram chats: one linked by whoever had the password
+      // went on answering /holding and taking the alerts after the reset, and
+      // a code they made before it still linked a chat after.
+      chatsRemoved = prepare('DELETE FROM telegram_links WHERE user_id = ?').run(used.userId).changes;
+      prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(used.userId);
       return userById().get(used.userId);
     }).immediate();
-    if (used.kind === 'reset') sendMail('passwordChanged', u.email, { when: when(), passkeysRemoved }, config);
+    if (used.kind === 'reset') sendMail('passwordChanged', u.email, { when: when(), passkeysRemoved, chatsRemoved }, config);
     logEvent(req, used.kind === 'reset' ? 'reset_done' : 'setup_done', used.userId);
     res.json({ ok: true });
   }),
@@ -725,6 +731,8 @@ authRouter.post(
     db.transaction(() => {
       prepare('UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?').run(hash, now, now, u.id);
       revokeSessions(u.id, req.sessionId);
+      // A link code not used yet is someone's way to add a chat; it goes too.
+      prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(u.id);
       // A reset link asked for before the change must not undo it.
       prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'reset' AND used_at IS NULL").run(now, u.id);
     }).immediate();
@@ -795,6 +803,9 @@ authRouter.delete('/me/sessions/:id', (req, res) => {
 
 authRouter.delete('/me/sessions', (req, res) => {
   const n = revokeSessions(req.user.id, req.sessionId);
+  // As with a password change: a code asked for on a device now signed out
+  // could otherwise still link a chat.
+  prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(req.user.id);
   logEvent(req, 'sessions_revoked', req.user.id, String(n));
   res.json({ revoked: n });
 });

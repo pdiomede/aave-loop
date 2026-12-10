@@ -114,13 +114,19 @@ export function useLinkCode(code, chat) {
     const owner = prepare('SELECT name, disabled_at FROM users WHERE id = ?').get(row.user_id);
     if (!owner || owner.disabled_at) return { ok: false, text: 'That account cannot link a chat.' };
     let existing = prepare(
-      'SELECT l.id, l.user_id, u.disabled_at FROM telegram_links l JOIN users u ON u.id = l.user_id WHERE l.chat_id = ?',
+      'SELECT l.id, l.user_id, l.alerts, u.disabled_at FROM telegram_links l JOIN users u ON u.id = l.user_id WHERE l.chat_id = ?',
     ).get(chatId);
     // A switched-off account's link holds a chat nobody can unlink - its owner
     // cannot sign in - and the bot answers it as unlinked, so the new account
     // takes it (its /watch goes with it, by cascade).
     if (existing?.disabled_at && existing.user_id !== row.user_id) {
       prepare('DELETE FROM telegram_links WHERE id = ?').run(existing.id);
+      // Its alerts move to its next chat, as unlink() does: left with none, the
+      // account switched back on waited for alerts that were never sent.
+      if (existing.alerts) {
+        const next = prepare('SELECT id FROM telegram_links WHERE user_id = ? ORDER BY created_at, id LIMIT 1').get(existing.user_id);
+        if (next) prepare('UPDATE telegram_links SET alerts = 1 WHERE id = ?').run(next.id);
+      }
       existing = null;
     }
     if (existing && existing.user_id !== row.user_id) {
@@ -141,6 +147,8 @@ export function useLinkCode(code, chat) {
     return {
       ok: true,
       userId: row.user_id,
+      // A new link, for the owner's "chat linked" mail (bot.js).
+      linked: { title, alerts: !hasAlerts },
       text:
         // Escaped: the reply goes out as HTML, and a name with < or & made Telegram
         // refuse the whole confirmation.

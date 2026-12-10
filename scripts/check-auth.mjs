@@ -66,12 +66,14 @@ const isolated = {
   SOLANA_RPC_URL: '',
   BASE_RPC_URL: '',
   OPTIMISM_RPC_URL: 'http://127.0.0.1:9/rpc',
+  ETHROUNDTRIP_TELEGRAM_URL: 'http://127.0.0.1:9',
 };
 
 const mailDir = path.join(tmp, 'mail');
 const dbFile = path.join(tmp, 'auth.db');
 const openConfig = path.join(tmp, 'open.env');
-fs.writeFileSync(openConfig, 'REGISTRATION_ENABLED=true\n');
+// A bot token, so Settings > Telegram works; its calls go to a closed port.
+fs.writeFileSync(openConfig, 'REGISTRATION_ENABLED=true\nTELEGRAM_BOT_TOKEN=123456:FAKE\n');
 const closedConfig = path.join(tmp, 'closed.env');
 fs.writeFileSync(closedConfig, '# sign-up left as it starts: closed\n');
 
@@ -413,6 +415,43 @@ await check('mails to one address are capped, and the answer never says so', asy
   assert.equal(mailsTo(email, 'reset').length, 3);
 });
 
+await check('a password reset unlinks the Telegram chats and voids unused link codes', async () => {
+  // Whoever had the password linked their own chat, made it take the alerts,
+  // and kept reading /holding there after the reset meant to shut them out.
+  const email = 'chats@example.com';
+  await account(email);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  const now = new Date().toISOString();
+  db.prepare("INSERT INTO telegram_links (user_id, chat_id, title, kind, alerts, created_at) VALUES (?, '999', 'Intruder', 'private', 1, ?)").run(id, now);
+  db.prepare("INSERT INTO telegram_link_codes (code_hash, user_id, expires_at) VALUES ('pending-code', ?, ?)").run(id, new Date(Date.now() + 600_000).toISOString());
+  await browser().call('POST', '/api/auth/forgot', { email });
+  const { link } = await mailN(email, 'reset', 1);
+  const NEW = 'nobody else has this';
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token: tokenIn(link), password: NEW, confirm: NEW })).status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_links WHERE user_id = ?').get(id).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').get(id).n, 0);
+  assert.match((await mailN(email, 'passwordChanged', 1)).text, /Telegram chat was unlinked/);
+});
+
+await check('a link code, and the choice of alerts chat, need recent proof', async () => {
+  const email = 'code@example.com';
+  const b = await account(email);
+  db.prepare("UPDATE sessions SET reauth_at = '2026-01-01T00:00:00.000Z' WHERE user_id = (SELECT id FROM users WHERE email = ?)").run(email);
+  const code = await b.call('POST', '/api/me/telegram/code', {});
+  assert.equal(code.status, 403);
+  assert.equal(code.data.reauth, true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_link_codes WHERE user_id = (SELECT id FROM users WHERE email = ?)').get(email).n, 0);
+  assert.equal((await b.call('PUT', '/api/me/telegram/1/alerts', {})).status, 403);
+  await b.call('POST', '/api/me/reauth', { password: PW });
+  assert.equal((await b.call('POST', '/api/me/telegram/code', {})).status, 200);
+});
+
+await check('a release from before 4.0.0 cannot start on a ledger 4.0.0 has opened', async () => {
+  // It started, served every account's trades with no sign-in and sent every
+  // account's alerts to TELEGRAM_CHAT_ID. Its first wallet statement now fails.
+  assert.throws(() => db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_name ON wallets (name COLLATE NOCASE)'), /already a table named idx_wallets_name/);
+});
+
 /* ---------------------------------------------------------------- scripts */
 
 const script = (name, args, extra = {}) =>
@@ -421,6 +460,33 @@ const script = (name, args, extra = {}) =>
     env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: dbFile, ETHROUNDTRIP_CONFIG: openConfig, APP_BASE_URL: BASE, ...extra },
     encoding: 'utf8',
   });
+
+await check("a switched-off account's alerts chat taken by another passes its alerts to its next chat", async () => {
+  // Left with no alerts chat, the account switched back on waited for alerts
+  // that were never sent, while Settings listed a linked chat.
+  const off = await account('took@example.com');
+  const offId = db.prepare("SELECT id FROM users WHERE email = 'took@example.com'").get().id;
+  const takerId = db.prepare("SELECT id FROM users WHERE email = 'ann@example.com'").get().id;
+  const now = new Date().toISOString();
+  db.prepare("INSERT INTO telegram_links (user_id, chat_id, title, kind, alerts, created_at) VALUES (?, '777', 'Main', 'private', 1, ?)").run(offId, now);
+  db.prepare("INSERT INTO telegram_links (user_id, chat_id, title, kind, alerts, created_at) VALUES (?, '-778', 'Group', 'group', 0, ?)").run(offId, now);
+  assert.equal(script('account.mjs', ['disable', '--email', 'took@example.com']).status, 0);
+  const took = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `const t = await import('./tglinks.js'); const { code } = t.newLinkCode(${takerId});
+       console.log(JSON.stringify(t.useLinkCode(code, { id: 777, type: 'private', first_name: 'Ann' })));`,
+    ],
+    { cwd: root, env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: dbFile, ETHROUNDTRIP_CONFIG: openConfig }, encoding: 'utf8' },
+  );
+  assert.equal(took.status, 0, took.stderr);
+  assert.equal(JSON.parse(took.stdout.trim().split('\n').pop()).ok, true);
+  assert.equal(db.prepare("SELECT user_id FROM telegram_links WHERE chat_id = '777'").get().user_id, takerId);
+  assert.equal(db.prepare("SELECT alerts FROM telegram_links WHERE chat_id = '-778'").get().alerts, 1);
+  assert.ok(off);
+});
 
 await check('account.mjs makes an account whose one-time link chooses its password and confirms it', async () => {
   const made = script('account.mjs', ['create', '--email', 'Made@Example.com', '--name', 'Made by hand']);

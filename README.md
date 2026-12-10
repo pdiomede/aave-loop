@@ -32,7 +32,7 @@ Opens on http://localhost:3000 (Node 20+), at the sign-in page. If the port is t
 
 Sign-up is closed until `REGISTRATION_ENABLED=true`. Without it, accounts are made on the server: `node scripts/account.mjs create --email <address> --name "<name>"` prints a one-time link to choose a password. With sign-up open, a new account confirms its address by email (Gmail, `GMAIL_*` in config.env); **Forgot password** mails a reset link.
 
-**Settings** (the account menu at the top right) changes the name and password, adds passkeys, links Telegram chats, and lists the devices signed in, each of which can be signed out. Adding or removing a passkey asks for the password (or a passkey) again if the last proof is over ten minutes old. A password reset signs every device out and removes the passkeys.
+**Settings** (the account menu at the top right) changes the name and password, adds passkeys, links Telegram chats, and lists the devices signed in, each of which can be signed out. Adding or removing a passkey asks for the password (or a passkey) again if the last proof is over ten minutes old. A password reset signs every device out and removes the passkeys and linked Telegram chats.
 
 To try it on a laptop with no mail set up, `ETHROUNDTRIP_MAIL_DIR=/some/folder` writes each email to that folder as JSON instead of sending it.
 

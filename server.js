@@ -75,7 +75,7 @@ import {
 } from './alerts.js';
 import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
-import { initAuth, authRouter, requireUser, sessionOf, startAuthSweeper, stopAuthSweeper } from './auth.js';
+import { initAuth, authRouter, requireUser, needRecentAuth, sessionOf, startAuthSweeper, stopAuthSweeper } from './auth.js';
 import { passkeyRouter } from './passkeys.js';
 import { labelOf } from './lib/input.js';
 import { fmtDate, n2, qty } from './format.js';
@@ -1550,6 +1550,9 @@ app.get('/api/me/telegram', async (req, res, next) => {
 app.post('/api/me/telegram/code', async (req, res, next) => {
   try {
     if (!telegramConfig().configured) throw new BadRequest(telegramConfig().reason, 'telegram');
+    // A linked chat answers for the account and can take its alerts, so a
+    // code asks for recent proof, as adding a passkey does.
+    needRecentAuth(req);
     if (Date.now() - (lastCodeAt.get(req.user.id) ?? 0) < TG_CODE_EVERY_MS) {
       throw new BadRequest('Give it a few seconds before asking for another code.', 'telegram');
     }
@@ -1570,6 +1573,8 @@ app.post('/api/me/telegram/code', async (req, res, next) => {
 
 app.put('/api/me/telegram/:id/alerts', (req, res) => {
   const id = idParam(req.params.id);
+  // Where the alerts go is a way to read them: recent proof, as for a code.
+  needRecentAuth(req);
   if (id === null || !chooseAlertChat(req.user.id, id)) return res.status(404).json({ error: 'No such chat.' });
   res.json({ ...telegramView(req.user.id), chats: linksOf(req.user.id) });
 });

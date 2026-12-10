@@ -127,6 +127,9 @@ const KINDS = {
       ...(d.passkeysRemoved
         ? [`Its ${d.passkeysRemoved === 1 ? 'passkey was' : `${d.passkeysRemoved} passkeys were`} removed with it; add yours again in Settings.`]
         : []),
+      ...(d.chatsRemoved
+        ? [`Its ${d.chatsRemoved === 1 ? 'Telegram chat was' : `${d.chatsRemoved} Telegram chats were`} unlinked too; link yours again in Settings.`]
+        : []),
     ],
     after: [NOT_YOU],
   }),
@@ -135,6 +138,14 @@ const KINDS = {
     title: 'A passkey was added',
     intro: [`The passkey "${d.passkey}" was added to your account on ${d.when} (UTC). It can now sign in without your password.`],
     after: [`If this was not you, sign in, remove it under Settings > Passkeys, and change your password.`],
+  }),
+  chatLinked: (d) => ({
+    subject: 'A Telegram chat was linked to your ETH Roundtrip account',
+    title: 'A Telegram chat was linked',
+    intro: [
+      `The Telegram chat "${d.chat}" was linked to your account on ${d.when} (UTC). It can now ask the bot for your positions${d.alerts ? ', and your price alerts go there' : ''}.`,
+    ],
+    after: ['If this was not you, unlink it in Settings > Telegram and change your password.'],
   }),
   passkeyRemoved: (d) => ({
     subject: 'A passkey was removed from your ETH Roundtrip account',

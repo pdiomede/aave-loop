@@ -34,6 +34,8 @@ import { sendTelegramMessage } from './telegram.js';
 import { priceMessage, watchMessage, holdingMessage, holdingCount, summaryMessage, helpText } from './report.js';
 import { linkOfChat, useLinkCode, setWatch as setChatWatch, watches } from './tglinks.js';
 import { setting, settingName } from './env.js';
+import { authConfig } from './auth.js';
+import { sendMail } from './mail.js';
 
 const OFF = setting('BOT_OFF') === '1';
 
@@ -550,7 +552,18 @@ async function handle(updates) {
       pendingFrom = update.update_id;
       let text;
       try {
-        text = useLinkCode(argOf(msg.text), msg.chat).text;
+        const result = useLinkCode(argOf(msg.text), msg.chat);
+        text = result.text;
+        // The owner hears of every chat linked, as of every passkey added:
+        // a chat linked by whoever had the password answers for the account.
+        const config = authConfig();
+        if (result.linked && config) {
+          const owner = prepare('SELECT email FROM users WHERE id = ?').get(result.userId);
+          if (owner) {
+            const when = new Date().toISOString().slice(0, 16).replace('T', ' ');
+            sendMail('chatLinked', owner.email, { chat: result.linked.title, alerts: result.linked.alerts, when }, config);
+          }
+        }
       } catch (err) {
         console.error('Could not link a chat:', err.message);
         text = 'Could not link this chat just now. Try again in a moment.';

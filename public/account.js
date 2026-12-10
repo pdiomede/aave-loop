@@ -698,7 +698,9 @@ export function wireAccountView() {
     if (t.matches('[data-chat-code]')) {
       once('chat-code', t, async () => {
         try {
-          state.code = await api('/api/me/telegram/code', { method: 'POST', body: '{}' });
+          const code = await withReauth(() => api('/api/me/telegram/code', { method: 'POST', body: '{}' }));
+          if (!code) return;
+          state.code = code;
           card('telegram');
           watchCode();
         } catch (err) {
@@ -708,7 +710,9 @@ export function wireAccountView() {
     } else if (t.dataset.chatAlerts) {
       once(`chat:${t.dataset.chatAlerts}`, t, async () => {
         try {
-          state.telegram = { ...state.telegram, ...(await api(`/api/me/telegram/${t.dataset.chatAlerts}/alerts`, { method: 'PUT', body: '{}' })) };
+          const view = await withReauth(() => api(`/api/me/telegram/${t.dataset.chatAlerts}/alerts`, { method: 'PUT', body: '{}' }));
+          if (!view) return;
+          state.telegram = { ...state.telegram, ...view };
           card('telegram');
           toast('Alerts will go to that chat.');
         } catch (err) {

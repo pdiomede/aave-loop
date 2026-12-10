@@ -746,6 +746,11 @@ db.transaction(() => {
   // unique across the table; that index went with the rebuild above on an old
   // ledger, and is dropped here on one rebuilt by an earlier 4.0 build.
   db.exec('DROP INDEX IF EXISTS idx_wallets_name');
+  // Its name is kept by a view, so a release from before 4.0.0 cannot start
+  // on this ledger: its CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_name
+  // fails on the name. It used to start, serve every account's trades with
+  // no sign-in, and send every account's alerts to TELEGRAM_CHAT_ID.
+  db.exec('CREATE VIEW IF NOT EXISTS idx_wallets_name AS SELECT 1 AS v4_needs_this_release');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_name ON wallets (user_id, name COLLATE NOCASE)');
   // SQLite counts NULLs as distinct in a UNIQUE, so the two keys above hold
   // nothing among wallets nobody owns yet - a ledger from before accounts,

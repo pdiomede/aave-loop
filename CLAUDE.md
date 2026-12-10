@@ -362,7 +362,9 @@ caches in `etherscan.js` and `solana.js` hold public chain data. Triggers in db.
 (`OWNER_TRIGGERS`, made again on every start) refuse a trade or wallet with no owner,
 any change of owner but NULL to an id, and a trade naming another owner's wallet:
 `user_id` is a column added nullable for the rows from before, so the triggers are what
-NOT NULL would be. `wallets` was rebuilt for it (its unique key was inline): a name and
+NOT NULL would be. A view keeps the name `idx_wallets_name`, the old name index, so a
+release from before 4.0.0 fails on its first wallet statement rather than start
+unguarded on an accounts ledger; never drop it. `wallets` was rebuilt for it (its unique key was inline): a name and
 an address are unique per account, so one account can save what another has.
 
 **The rule for a route:** take the owner from `req.user.id`, never from the body, and
@@ -394,7 +396,10 @@ server.js); only `/api/version` and the sign-in routes are not.
   which never reaches nginx's log, single use by a conditional UPDATE. A verify link
   carries its own sign-up's password (`pending_hash`) and opens only with it, so a
   stranger's sign-up with someone's address never sets their password. A reset ends
-  every session and removes the passkeys; a password change ends the others. A link
+  every session and removes the passkeys and linked chats and unused link codes; a
+  password change, or signing the other devices out, ends the others and voids unused
+  link codes. A link code and the choice of alerts chat need recent proof, and a newly
+  linked chat is mailed to the owner, as a passkey is. A link
   of a switched-off account is refused, and `account.mjs disable` voids them all.
 - **Limits** live in memory per process (`LIMITS`); sign-in counts per address *and*
   IP, so tries from elsewhere never keep the owner out. The IP comes from
