@@ -268,10 +268,9 @@ db.exec(`
   ) WITHOUT ROWID;
 
   CREATE TABLE IF NOT EXISTS telegram_watch (
-    chat_id TEXT    PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    link_id INTEGER PRIMARY KEY REFERENCES telegram_links(id) ON DELETE CASCADE,
     next_at TEXT    NOT NULL
-  ) WITHOUT ROWID;
+  );
 `);
 
 /**
@@ -297,7 +296,10 @@ db.exec(`
  * single use), and at most one of an account's chats takes its alerts (the
  * partial index). `telegram_watch` is /watch per chat, which bot_state's
  * single `watch` could not be once several people use the bot; bot_state
- * keeps the lease and the offset, which are the bot's own.
+ * keeps the lease and the offset, which are the bot's own. A watch is keyed
+ * by the link, not the chat, so unlinking a chat ends its watch with it: keyed
+ * by chat, a watch set by one account went on reporting that account's
+ * holdings into the chat after another account linked it.
  */
 
 /**
@@ -319,14 +321,16 @@ db.exec(`
  * The wallets a trade can be run from, kept on the Wallets tab: a name and an address
  * on a network, Ethereum mainnet only for now (NETWORKS in lib/address.js).
  *
- * `network` is stored although it has one value, because SQLite cannot change
- * a UNIQUE constraint without rebuilding the table - the rebuild below that
- * alerts needed - and an address is unique per network, not across them.
+ * `network` was stored from the start, while it had one value, because SQLite
+ * cannot change a UNIQUE constraint without rebuilding the table, and an
+ * address is unique per network, not across them. Since 4.0.0 both keys are
+ * per account (UNIQUE (user_id, network, address), `idx_wallets_user_name`),
+ * which took the one rebuild of this table below.
  *
  * `address` is stored in its EIP-55 checksummed form and nothing else
  * (`parseAddress`), so one wallet has one spelling and the plain UNIQUE is
  * enough; typed in lowercase or in capitals it is the same row. Names are
- * unique in any case, since they are how a wallet is picked.
+ * unique in any case within an account, since they are how a wallet is picked.
  *
  * A trade names the wallet it was run from in `trades.wallet_id`, with no ON
  * DELETE action, nullable because a trade need not say: with `foreign_keys` ON
@@ -536,9 +540,13 @@ function rebuildWallets() {
   `);
   db.exec('DROP TABLE wallets');
   db.exec('ALTER TABLE wallets_rebuild RENAME TO wallets');
-  const broken = db.pragma('foreign_key_check');
+  // Only what this rebuild could break: a trade naming a wallet that did not
+  // come across. A whole-database check failed the boot on any old orphan
+  // anywhere - a stage hash written with foreign keys off - which this did
+  // not cause and the alerts rebuild deliberately tolerates.
+  const broken = db.pragma('foreign_key_check(trades)').filter((r) => r.parent === 'wallets');
   // Thrown inside the transaction, so nothing above is kept.
-  if (broken.length) throw new Error(`Rebuilding wallets left ${broken.length} broken reference(s); nothing was changed.`);
+  if (broken.length) throw new Error(`Rebuilding wallets left ${broken.length} trade(s) naming a missing wallet; nothing was changed.`);
   return true;
 }
 
@@ -657,28 +665,45 @@ const OWNER_COLUMNS = [['user_id', 'INTEGER REFERENCES users(id)']];
  * does), and a trade can name only a wallet of its own owner's - the server
  * checks that first in words; this is what holds if anything ever forgets.
  */
-const OWNER_TRIGGERS = `
-  CREATE TRIGGER IF NOT EXISTS trades_owner_required BEFORE INSERT ON trades
+const OWNER_TRIGGERS = {
+  trades_owner_required: `BEFORE INSERT ON trades
     WHEN NEW.user_id IS NULL
-    BEGIN SELECT RAISE(ABORT, 'A trade needs an owner (user_id).'); END;
-  CREATE TRIGGER IF NOT EXISTS trades_owner_fixed BEFORE UPDATE OF user_id ON trades
+    BEGIN SELECT RAISE(ABORT, 'A trade needs an owner (user_id).'); END`,
+  trades_owner_fixed: `BEFORE UPDATE OF user_id ON trades
     WHEN OLD.user_id IS NOT NULL AND NEW.user_id IS NOT OLD.user_id
-    BEGIN SELECT RAISE(ABORT, 'A trade''s owner cannot change.'); END;
-  CREATE TRIGGER IF NOT EXISTS wallets_owner_required BEFORE INSERT ON wallets
+    BEGIN SELECT RAISE(ABORT, 'A trade''s owner cannot change.'); END`,
+  wallets_owner_required: `BEFORE INSERT ON wallets
     WHEN NEW.user_id IS NULL
-    BEGIN SELECT RAISE(ABORT, 'A wallet needs an owner (user_id).'); END;
-  CREATE TRIGGER IF NOT EXISTS wallets_owner_fixed BEFORE UPDATE OF user_id ON wallets
+    BEGIN SELECT RAISE(ABORT, 'A wallet needs an owner (user_id).'); END`,
+  wallets_owner_fixed: `BEFORE UPDATE OF user_id ON wallets
     WHEN OLD.user_id IS NOT NULL AND NEW.user_id IS NOT OLD.user_id
-    BEGIN SELECT RAISE(ABORT, 'A wallet''s owner cannot change.'); END;
-  CREATE TRIGGER IF NOT EXISTS trades_wallet_same_owner_insert BEFORE INSERT ON trades
+    BEGIN SELECT RAISE(ABORT, 'A wallet''s owner cannot change.'); END`,
+  // INSERT OR REPLACE is a delete and an insert, which the UPDATE trigger
+  // above never sees: it could hand a wallet to another account while the
+  // first one's trades still named it. After the insert, so the row it
+  // replaced is gone and only trades of another owner can be left.
+  wallets_owner_matches_trades: `AFTER INSERT ON wallets
+    WHEN EXISTS (SELECT 1 FROM trades WHERE wallet_id = NEW.id AND user_id IS NOT NEW.user_id)
+    BEGIN SELECT RAISE(ABORT, 'A wallet''s owner cannot change.'); END`,
+  trades_wallet_same_owner_insert: `BEFORE INSERT ON trades
     WHEN NEW.wallet_id IS NOT NULL
      AND (SELECT user_id FROM wallets WHERE id = NEW.wallet_id) IS NOT NEW.user_id
-    BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END;
-  CREATE TRIGGER IF NOT EXISTS trades_wallet_same_owner_update BEFORE UPDATE OF wallet_id, user_id ON trades
+    BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END`,
+  trades_wallet_same_owner_update: `BEFORE UPDATE OF wallet_id, user_id ON trades
     WHEN NEW.wallet_id IS NOT NULL
      AND (SELECT user_id FROM wallets WHERE id = NEW.wallet_id) IS NOT NEW.user_id
-    BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END;
-`;
+    BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END`,
+};
+
+// Dropped and made again on every start, in the same transaction: CREATE
+// TRIGGER IF NOT EXISTS leaves an existing trigger as it was, so a fix to one
+// would never reach a ledger that already had the old body.
+function createOwnerTriggers() {
+  for (const [name, body] of Object.entries(OWNER_TRIGGERS)) {
+    db.exec(`DROP TRIGGER IF EXISTS ${name}`);
+    db.exec(`CREATE TRIGGER ${name} ${body}`);
+  }
+}
 
 function addMissingColumns(table, columns) {
   const present = new Set(db.pragma(`table_info(${table})`).map((c) => c.name));
@@ -708,7 +733,13 @@ db.transaction(() => {
   // ledger, and is dropped here on one rebuilt by an earlier 4.0 build.
   db.exec('DROP INDEX IF EXISTS idx_wallets_name');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_name ON wallets (user_id, name COLLATE NOCASE)');
-  db.exec(OWNER_TRIGGERS);
+  // SQLite counts NULLs as distinct in a UNIQUE, so the two keys above hold
+  // nothing among wallets nobody owns yet - a ledger from before accounts,
+  // until it is claimed. These keep its names and addresses unique as they
+  // were, so the claim cannot meet two wallets it is unable to give one owner.
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_unowned_name ON wallets (name COLLATE NOCASE) WHERE user_id IS NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_unowned_address ON wallets (network, address) WHERE user_id IS NULL');
+  createOwnerTriggers();
   // After the column, which an existing ledger has only from the line above.
   // Deleting a wallet looks its trades up by it, and so does the foreign key.
   db.exec('CREATE INDEX IF NOT EXISTS idx_trades_wallet ON trades (wallet_id)');
