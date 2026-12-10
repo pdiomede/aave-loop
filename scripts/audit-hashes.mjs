@@ -80,10 +80,15 @@ if (!rows.length) {
 
 const CARD = { borrow: 'Borrowed', buy: 'Bought', sell: 'Sold', repay: 'Repaid' };
 const short = (h) => `${h.slice(0, 10)}…${h.slice(-6)}`;
+// Per account: since 4.0.0 two accounts may hold one hash (the same wallet
+// address in both), and neither's trades are weighed against the other's.
+// Grouped by hash alone, --apply forgot one account's hash for the sake of
+// another's trade, and named that trade in its notes.
+const holderKey = (r) => `${r.user_id ?? 'none'}:${r.hash}`;
 const holders = new Map();
 for (const r of rows) {
-  if (!holders.has(r.hash)) holders.set(r.hash, []);
-  holders.get(r.hash).push({ trade_id: r.trade_id, stage: r.stage });
+  if (!holders.has(holderKey(r))) holders.set(holderKey(r), []);
+  holders.get(holderKey(r)).push({ trade_id: r.trade_id, stage: r.stage });
 }
 
 // Each wallet's recorded purchases and sales, which no loan or repayment is.
@@ -133,9 +138,9 @@ for (const r of rows) {
 // its trade holds at another stage, and a purchase stored again as its own
 // repayment was left in place - but two a reader pasted stand: a paste may
 // name one transaction for two stages.
-for (const [hash, list] of holders) {
+for (const [key, list] of holders) {
   if (list.length < 2) continue;
-  const sharers = judged.filter((j) => j.r.hash === hash);
+  const sharers = judged.filter((j) => holderKey(j.r) === key);
   if (new Set(list.map((h) => h.trade_id)).size < 2 && sharers.every((j) => j.r.source === 'manual')) continue;
   const best = ['ok', 'check'].map((v) => sharers.filter((j) => j.verdict === v)).find((g) => g.length) ?? [];
   const where = (j) =>

@@ -232,7 +232,7 @@ const staticOptions = {
  * to Stats after signing in.
  */
 function ledgerPage(req, res, next) {
-  if (!sessionOf(req)) return res.redirect(302, '/login');
+  if (!sessionOf(req, res)) return res.redirect(302, '/login');
   res.sendFile(path.join(root, 'public', 'index.html'), (err) => {
     if (err) next(err);
   });

@@ -96,8 +96,10 @@ const NOT_YOU = 'If this was not you, sign in and change your password, or reset
 const KINDS = {
   verify: (d) => ({
     subject: 'Confirm your email for ETH Roundtrip',
-    title: `Welcome, ${d.name}`,
-    intro: ['Confirm this email address to finish creating your ETH Roundtrip account.'],
+    // No name: it is whatever the sign-up form was given, and echoing it made
+    // this mail a relay for any sentence a stranger typed to any address.
+    title: 'Confirm your email',
+    intro: ['Confirm this email address to finish creating your ETH Roundtrip account. You will be asked for the password you chose when you signed up.'],
     action: { label: 'Confirm my email', href: d.link },
     after: ['The link works once and for 24 hours. If you did not sign up, ignore this email.'],
   }),

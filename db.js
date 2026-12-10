@@ -208,7 +208,9 @@ db.exec(`
     token_hash TEXT    NOT NULL UNIQUE,
     expires_at TEXT    NOT NULL,
     used_at    TEXT,
-    created_at TEXT    NOT NULL
+    created_at TEXT    NOT NULL,
+    pending_hash TEXT,
+    pending_name TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens (user_id, kind);
 
@@ -659,6 +661,17 @@ const BOT_STATE_COLUMNS = [['watch_chat', 'TEXT']];
 const OWNER_COLUMNS = [['user_id', 'INTEGER REFERENCES users(id)']];
 
 /**
+ * A verify link's own sign-up: the password hash and name typed with it,
+ * applied when that link is opened with that password. Kept on the user row
+ * instead, a stranger signing up first with someone's address chose the
+ * password the owner's click then confirmed.
+ */
+const AUTH_TOKEN_PENDING_COLUMNS = [
+  ['pending_hash', 'TEXT'],
+  ['pending_name', 'TEXT'],
+];
+
+/**
  * NOT NULL for `user_id`, held by triggers rather than by the column (see
  * OWNER_COLUMNS). A row is never inserted without an owner, an owner is never
  * changed or cleared (only NULL -> an account, which is what the claim script
@@ -727,6 +740,7 @@ db.transaction(() => {
   addMissingColumns('trades', WALLET_COLUMNS);
   addMissingColumns('trades', SIDE_COLUMNS);
   addMissingColumns('trades', OWNER_COLUMNS);
+  addMissingColumns('auth_tokens', AUTH_TOKEN_PENDING_COLUMNS);
   db.exec('CREATE INDEX IF NOT EXISTS idx_trades_user ON trades (user_id)');
   // A name is unique per account now, as an address is. Before 4.0.0 it was
   // unique across the table; that index went with the rebuild above on an old

@@ -185,6 +185,16 @@ export function overLimit(kind, who) {
 /** Forgets the tries of `kind` for `who`, after a sign-in that worked. */
 const forgetTries = (kind, who) => buckets.delete(`${kind}:${who}`);
 
+/**
+ * Whether a mail of `kind` may go to `email` now. Counted only when a mail
+ * would really be sent, and over the cap the reply stays the same and nothing
+ * is sent: a refusal told strangers which addresses have accounts, and a cap
+ * on asking (rather than on sending) let anyone keep an owner from Forgot
+ * password. Whoever fills the cap fills the owner's inbox, whose newest link
+ * still works.
+ */
+const mayMail = (kind, email) => !overLimit('mail:email', `${kind}:${email}`);
+
 class TooMany extends Error {
   constructor(minutes) {
     super(`Too many tries. Wait ${minutes} minute${minutes === 1 ? '' : 's'} and try again.`);
@@ -232,10 +242,15 @@ function readCookie(req, name) {
   return null;
 }
 
-function setSessionCookie(res, token, remember) {
+// `expiresAt` is the session's own end, so the cookie never outlives it nor
+// dies before it; a browser-session cookie (no Remember me) carries none.
+function setSessionCookie(res, token, remember, expiresAt = null) {
   const parts = [`${cookieName()}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax'];
   if (config.secureCookies) parts.push('Secure');
-  if (remember) parts.push(`Max-Age=${Math.floor(REMEMBER_MS / 1000)}`);
+  if (remember) {
+    const ms = expiresAt ? Date.parse(expiresAt) - Date.now() : REMEMBER_MS;
+    parts.push(`Max-Age=${Math.max(0, Math.floor(ms / 1000))}`);
+  }
   res.append('Set-Cookie', parts.join('; '));
 }
 
@@ -278,19 +293,25 @@ const selectSession = () =>
 // ledger is not a write per request.
 const TOUCH_MS = Math.min(5 * MINUTE, Math.floor(IDLE_MS / 4));
 
-/** The signed-in reader of `req`, or null. Slides the session's expiry. */
-export function sessionOf(req) {
+/**
+ * The signed-in reader of `req`, or null. Slides the session's expiry, and
+ * with `res` the cookie's too: a remembered session slid only on the server
+ * still ended in the browser 30 days after sign-in, however often it was used.
+ */
+export function sessionOf(req, res = null) {
   const token = readCookie(req, cookieName());
   if (!token) return null;
   const row = selectSession().get(hashToken(token), nowISO());
   if (!row) return null;
   if (Date.now() - Date.parse(row.last_seen_at) >= TOUCH_MS) {
+    const expires = expiryOf(row.created_at, row.remember);
     try {
-      prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ? AND revoked_at IS NULL').run(
+      const moved = prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ? AND revoked_at IS NULL').run(
         nowISO(),
-        expiryOf(row.created_at, row.remember),
+        expires,
         row.session_id,
-      );
+      ).changes;
+      if (moved && res && row.remember) setSessionCookie(res, token, true, expires);
     } catch {
       /* a busy ledger must not sign anyone out; the next request tries again */
     }
@@ -304,7 +325,7 @@ export function sessionOf(req) {
  * rather than show the error.
  */
 export function requireUser(req, res, next) {
-  const row = sessionOf(req);
+  const row = sessionOf(req, res);
   if (!row) return res.status(401).json({ error: 'Sign in to continue.', auth: true });
   req.user = { id: row.id, name: row.name, email: row.email };
   req.sessionId = row.session_id;
@@ -334,7 +355,8 @@ export function refreshSession(req, res) {
   const token = newToken();
   const now = nowISO();
   prepare('UPDATE sessions SET token_hash = ?, reauth_at = ?, last_seen_at = ? WHERE id = ?').run(hashToken(token), now, now, req.sessionId);
-  setSessionCookie(res, token, req.remember);
+  const row = prepare('SELECT expires_at FROM sessions WHERE id = ?').get(req.sessionId);
+  setSessionCookie(res, token, req.remember, row?.expires_at ?? null);
   req.reauthAt = now;
 }
 
@@ -348,22 +370,29 @@ export function revokeSessions(userId, exceptId = null) {
 /**
  * A token for a link in an email (or, for `setup`, printed by
  * scripts/account.mjs). A new one voids the account's older ones of the same
- * kind, so only the latest email works.
+ * kind, so only the latest email works - except a verify link, which carries
+ * its own sign-up's password (`pending`) and is opened only with it: voiding
+ * them, a stranger's sign-up with the same address killed the owner's link.
  */
-export function issueToken(userId, kind) {
+export function issueToken(userId, kind, pending = null) {
   const token = newToken();
   const now = nowISO();
   db.transaction(() => {
-    prepare('UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = ? AND used_at IS NULL').run(now, userId, kind);
-    prepare('INSERT INTO auth_tokens (user_id, kind, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)').run(
-      userId,
-      kind,
-      hashToken(token),
-      isoIn(TOKEN_TTL[kind]),
-      now,
-    );
+    if (kind !== 'verify') {
+      prepare('UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = ? AND used_at IS NULL').run(now, userId, kind);
+    }
+    prepare(
+      'INSERT INTO auth_tokens (user_id, kind, token_hash, expires_at, created_at, pending_hash, pending_name) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(userId, kind, hashToken(token), isoIn(TOKEN_TTL[kind]), now, pending?.hash ?? null, pending?.name ?? null);
   }).immediate();
   return token;
+}
+
+/** An unspent, unexpired token's row, or null; spends nothing. */
+function openToken(token, kinds) {
+  if (typeof token !== 'string' || !/^[\w-]{20,100}$/.test(token)) return null;
+  const row = prepare('SELECT * FROM auth_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?').get(hashToken(token), nowISO());
+  return row && kinds.includes(row.kind) ? row : null;
 }
 
 /**
@@ -432,20 +461,19 @@ authRouter.post(
     const why = passwordError(password, email);
     if (why) throw bad(why, 'password');
     if (password !== req.body?.confirm) throw bad('The two passwords are not the same.', 'confirm');
-    limit('mail:email', email);
 
     // Hashed whether or not the address is free, so both take as long.
     const hash = await hashPassword(password);
     const existing = userByEmail().get(email);
     if (existing) {
-      // A verified account hears that someone tried; an unverified one gets a
-      // fresh confirmation, so a sign-up whose email was lost is not stuck.
-      // The account keeps the password it had: a stranger typing an address
-      // must not set it.
+      // A verified account hears that someone tried. An unverified one gets a
+      // link of this sign-up's own, carrying the password typed with it and
+      // opened only with that password: the inbox's owner confirms the
+      // password they chose, never one a stranger typed first.
       if (existing.email_verified_at || !existing.password_hash) {
-        sendMail('already', email, { link: `${config.baseUrl}/login` }, config);
-      } else {
-        sendMail('verify', email, { name: existing.name, link: linkTo('verify', issueToken(existing.id, 'verify')) }, config);
+        if (mayMail('already', email)) sendMail('already', email, { link: `${config.baseUrl}/login` }, config);
+      } else if (mayMail('verify', email)) {
+        sendMail('verify', email, { link: linkTo('verify', issueToken(existing.id, 'verify', { hash, name })) }, config);
       }
       logEvent(req, 'register_existing', existing.id);
     } else {
@@ -460,7 +488,7 @@ authRouter.post(
         if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(202).json({ ok: true, message: SENT });
         throw err;
       }
-      sendMail('verify', email, { name, link: linkTo('verify', issueToken(id, 'verify')) }, config);
+      if (mayMail('verify', email)) sendMail('verify', email, { link: linkTo('verify', issueToken(id, 'verify', { hash, name })) }, config);
       logEvent(req, 'register', id);
     }
     res.status(202).json({ ok: true, message: SENT });
@@ -471,10 +499,43 @@ authRouter.post(
   '/auth/verify',
   route(async (req, res) => {
     limit('token:ip', req.ip);
+    const EXPIRED = 'This link has expired or was already used. Sign up again for a new one.';
+    const row = openToken(req.body?.token, ['verify']);
+    if (!row) return res.status(400).json({ error: EXPIRED });
+    // The link confirms the password of the sign-up that sent it, and only to
+    // whoever knows it, so a link from a stranger's sign-up with this address
+    // is no use to the inbox's owner or to the stranger. Checked before the
+    // token is spent: a mistyped password does not cost the link.
+    if (row.pending_hash) {
+      const password = req.body?.password;
+      if (typeof password !== 'string' || !password) throw bad('Enter the password you chose when you signed up.', 'password');
+      if (!(await verifyPassword(password, row.pending_hash))) {
+        logEvent(req, 'verify_failed', row.user_id);
+        throw bad('That is not the password chosen with this sign-up.', 'password');
+      }
+    }
     const used = useToken(req.body?.token, ['verify']);
-    if (!used) return res.status(400).json({ error: 'This link has expired or was already used. Sign in to get a new one.' });
-    prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?').run(nowISO(), nowISO(), used.userId);
+    if (!used) return res.status(400).json({ error: EXPIRED });
+    const now = nowISO();
+    const u = db.transaction(() => {
+      if (row.pending_hash) {
+        prepare(
+          'UPDATE users SET password_hash = ?, name = COALESCE(?, name), password_changed_at = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
+        ).run(row.pending_hash, row.pending_name, now, now, now, used.userId);
+        // Every other sign-up's link for this address, and any session, ends.
+        prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'verify' AND used_at IS NULL").run(now, used.userId);
+        revokeSessions(used.userId);
+      } else {
+        prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?').run(now, now, used.userId);
+      }
+      return userById().get(used.userId);
+    }).immediate();
     logEvent(req, 'verify', used.userId);
+    // The password was just typed, so this is a sign-in too.
+    if (row.pending_hash && u && !u.disabled_at) {
+      startSession(req, res, u.id, false);
+      return res.json({ ok: true, user: publicUser(u) });
+    }
     res.json({ ok: true });
   }),
 );
@@ -485,10 +546,13 @@ authRouter.post(
     limit('mail:ip', req.ip);
     const email = normalEmail(req.body?.email);
     if (!email) throw bad('Enter a valid email address.', 'email');
-    limit('mail:email', email);
+    // A new link carries a password like a sign-up's, so it asks for one.
+    const password = req.body?.password;
+    if (typeof password !== 'string' || !password) throw bad('Enter the password you chose when you signed up.', 'password');
+    const hash = await hashPassword(password);
     const u = userByEmail().get(email);
-    if (u && !u.email_verified_at && u.password_hash && !u.disabled_at) {
-      sendMail('verify', email, { name: u.name, link: linkTo('verify', issueToken(u.id, 'verify')) }, config);
+    if (u && !u.email_verified_at && u.password_hash && !u.disabled_at && !passwordError(password, email) && mayMail('verify', email)) {
+      sendMail('verify', email, { link: linkTo('verify', issueToken(u.id, 'verify', { hash, name: u.name })) }, config);
     }
     res.status(202).json({ ok: true, message: SENT });
   }),
@@ -505,7 +569,9 @@ authRouter.post(
     if (!email || typeof password !== 'string' || !password) {
       return res.status(400).json({ error: 'Enter your email and password.' });
     }
-    limit('signin:email', email);
+    // Per address and IP: per address alone, eight wrong tries from anywhere
+    // kept the owner out for as long as someone kept sending them.
+    limit('signin:email', `${email}|${req.ip}`);
     const u = userByEmail().get(email);
     const ok = await verifyPassword(password, u?.password_hash ?? null);
     if (!u || !ok) {
@@ -518,7 +584,7 @@ authRouter.post(
     if (!u.email_verified_at) {
       return res.status(403).json({ error: 'Confirm your email first: use the link we sent you.', unverified: true });
     }
-    forgetTries('signin:email', email);
+    forgetTries('signin:email', `${email}|${req.ip}`);
     startSession(req, res, u.id, Boolean(req.body?.remember));
     logEvent(req, 'signin', u.id, 'password');
     res.json({ user: publicUser(u) });
@@ -541,9 +607,8 @@ authRouter.post(
     limit('mail:ip', req.ip);
     const email = normalEmail(req.body?.email);
     if (!email) throw bad('Enter a valid email address.', 'email');
-    limit('mail:email', email);
     const u = userByEmail().get(email);
-    if (u && !u.disabled_at) {
+    if (u && !u.disabled_at && mayMail('reset', email)) {
       sendMail('reset', email, { link: linkTo('reset', issueToken(u.id, 'reset')) }, config);
       logEvent(req, 'reset_asked', u.id);
     }
