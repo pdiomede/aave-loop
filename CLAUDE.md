@@ -40,8 +40,9 @@ mocked on loopback, and checks the API's write rules, the alert message (its lin
 must add up to its Gain), every way the alert sweep handles a failed send, the bot's
 reports and where `/watch` sends them, `scripts/set-platform.mjs`, `scripts/set-side.mjs`, `scripts/audit-hashes.mjs`, and `fx.js`'s
 stand-ins and refusals (`fxChild` runs it in a child against a database of its own);
-add a case there when you change any of those. It never touches the network or `data/myaave.db`, and takes about ten
-seconds. Its `api()` is signed in as one account made at its start.
+add a case there when you change any of those. It never touches the network or `data/myaave.db`, and takes about three
+minutes, most of it in the chain-search checks (Optimism's and Base's node searches
+alone take nearly a minute). Its `api()` is signed in as one account made at its start.
 `scripts/check-auth.mjs` does the same for accounts - sign-up and its links (mails are
 read back from `ETHROUNDTRIP_MAIL_DIR`), sign-in, cookies and limits, sessions,
 passwords, passkeys through the software authenticator in `scripts/webauthn-soft.mjs`,

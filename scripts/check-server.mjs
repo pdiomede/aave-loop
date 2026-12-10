@@ -15,6 +15,7 @@
  * are written out from the inputs, as in check-calc.
  */
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -324,11 +325,32 @@ const isolated = {
   HELIUS_API_KEY: '',
   SOLANA_RPC_URL: '',
   ETHROUNDTRIP_SOLANA_URL: `${MOCK}/solana`,
+  // Accounts (4.0.0): no sign-up, no real mail and no other address unless a
+  // check sets them. An APP_BASE_URL on https from the shell would make the
+  // cookie Secure and rename it, and no request here would carry it back.
+  REGISTRATION_ENABLED: '',
+  APP_BASE_URL: '',
+  WEBAUTHN_ORIGIN: '',
+  WEBAUTHN_RP_ID: '',
+  GMAIL_USER: '',
+  GMAIL_APP_PASSWORD: '',
+  ETHROUNDTRIP_MAIL_DIR: '',
+  ETHROUNDTRIP_SESSION_IDLE_MS: '',
+  ETHROUNDTRIP_SESSION_REMEMBER_MS: '',
 };
 const ES_KEY = 'test-etherscan-key-5f2c';
 const SOL_KEY = 'test-helius-key-9d1e';
 
 /* ----------------------------------------------------------------- the API */
+
+// Since 4.0.0 every /api route but the version and sign-in answers 401 without
+// a session, so the suite signs up an account as a reader would: sign-up is
+// switched on in a config file of its own (REGISTRATION_ENABLED is
+// config.js's key, read from that file), and the mail it sends is written to
+// a folder rather than sent.
+const ACCOUNTS_ENV = path.join(tmp, 'accounts.env');
+fs.writeFileSync(ACCOUNTS_ENV, 'REGISTRATION_ENABLED=true\n');
+const MAIL_DIR = path.join(tmp, 'mail');
 
 const port = await freePort();
 const server = spawn(process.execPath, ['server.js'], {
@@ -336,6 +358,8 @@ const server = spawn(process.execPath, ['server.js'], {
   env: {
     ...process.env,
     ...isolated,
+    ETHROUNDTRIP_CONFIG: ACCOUNTS_ENV,
+    ETHROUNDTRIP_MAIL_DIR: MAIL_DIR,
     PORT: String(port),
     ETHROUNDTRIP_DB: path.join(tmp, 'api.db'),
     ETHROUNDTRIP_ETH_OFFLINE: '1',
@@ -352,10 +376,15 @@ let serverErr = '';
 server.stderr.on('data', (d) => (serverErr += d));
 
 const BASE = `http://localhost:${port}`;
-async function api(method, url, body, { json = true } = {}) {
-  const res = await fetch(BASE + url, {
+// The session cookie every call sends unless it names another (`as`): the
+// suite's own account, signed up below. `as: null` sends none.
+let session = null;
+async function api(method, url, body, { json = true, as = session, base = BASE } = {}) {
+  const headers = json ? { 'Content-Type': 'application/json' } : {};
+  if (as) headers.Cookie = as;
+  const res = await fetch(base + url, {
     method,
-    headers: json ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -365,7 +394,66 @@ async function api(method, url, body, { json = true } = {}) {
   } catch {
     data = text;
   }
-  return { status: res.status, type: res.headers.get('content-type') || '', data };
+  return { status: res.status, type: res.headers.get('content-type') || '', data, cookie: sessionCookieOf(res) };
+}
+
+// `ert_sid=<token>` from a reply's Set-Cookie, or null. On http the cookie has
+// no __Host- prefix (auth.js's cookieName).
+function sessionCookieOf(res) {
+  for (const line of res.headers.getSetCookie?.() ?? []) {
+    const m = line.match(/^(ert_sid=[\w-]+);/);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/**
+ * Signs up `email` on the server at `base` the way a reader does: register,
+ * then the confirmation link from the mail (written to `mailDir` in the
+ * background, so waited for), opened with the password, which signs in.
+ * Answers `{ cookie, user }`.
+ */
+const PASSWORD = 'correct horse battery';
+async function signUp(email, { base = BASE, mailDir = MAIL_DIR, name = 'Check' } = {}) {
+  const r = await api('POST', '/api/auth/register', { name, email, password: PASSWORD, confirm: PASSWORD }, { as: null, base });
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  let link = null;
+  for (let i = 0; i < 100 && !link; i += 1) {
+    for (const f of fs.existsSync(mailDir) ? fs.readdirSync(mailDir) : []) {
+      const m = JSON.parse(fs.readFileSync(path.join(mailDir, f), 'utf8'));
+      if (m.kind === 'verify' && m.to === email) link = m.link;
+    }
+    if (!link) await wait(50);
+  }
+  assert.ok(link, `no confirmation mail for ${email}`);
+  const v = await api('POST', '/api/auth/verify', { token: link.split('#verify=')[1], password: PASSWORD }, { as: null, base });
+  assert.equal(v.status, 200, JSON.stringify(v.data));
+  assert.ok(v.cookie, 'confirming signs in');
+  return { cookie: v.cookie, user: v.data.user };
+}
+
+/**
+ * An account and a session written straight into a ledger file, for the
+ * servers and child processes a check starts on a database of its own, where
+ * signing up through the API would only repeat what the main server proves.
+ * A session stores the SHA-256 of its token (auth.js), so the cookie carries
+ * the token and the row its hash. Answers `{ userId, cookie }`.
+ */
+function seedAccount(file, email = 'seed@example.com') {
+  const d = new Database(file);
+  try {
+    const now = new Date().toISOString();
+    const userId = d
+      .prepare('INSERT INTO users (name, email, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run('Seed', email, now, now, now).lastInsertRowid;
+    const token = `check-${crypto.randomBytes(24).toString('base64url')}`;
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    d.prepare('INSERT INTO sessions (user_id, token_hash, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .run(userId, crypto.createHash('sha256').update(token).digest('hex'), now, now, later);
+    return { userId: Number(userId), cookie: `ert_sid=${token}` };
+  } finally {
+    d.close();
+  }
 }
 
 for (let i = 0; i < 50; i += 1) {
@@ -376,6 +464,11 @@ for (let i = 0; i < 50; i += 1) {
   }
   await wait(100);
 }
+
+// The suite's account. Every trade and wallet the checks below make is its.
+const me = await signUp('owner@example.com');
+session = me.cookie;
+const ME = me.user.id;
 
 const { todayISO } = await import('../lib/calc.js');
 const { fmtDate } = await import('../format.js');
@@ -755,7 +848,7 @@ await check('a platform can be changed but not cleared, and a trade without one 
   const db = new Database(path.join(tmp, 'api.db'));
   const now = new Date().toISOString();
   const old = db.prepare(`INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr,
-    created_at, updated_at) VALUES ('2026-08-01', 1000, 'USDC', 4, ?, ?)`).run(now, now).lastInsertRowid;
+    user_id, created_at, updated_at) VALUES ('2026-08-01', 1000, 'USDC', 4, ?, ?, ?)`).run(ME, now, now).lastInsertRowid;
   db.close();
   const edited = await api('PATCH', `/api/trades/${old}`, { borrow_apr: '5' });
   assert.equal(edited.status, 200);
@@ -1047,21 +1140,25 @@ await check('the settings read ETHROUNDTRIP_*, and the old MYAAVE_* names when a
   assert.equal(none.db, null);
   assert.equal(none.note, null);
   // Through the app: a config file named by the old setting is the one read.
+  // Since 4.0.0 the token is all the bot needs, so the file holds only a chat
+  // id and the reason names the file as missing the token; read from any other
+  // file, it would name that one.
   const file = path.join(tmp, 'old-name.env');
-  fs.writeFileSync(file, 'TELEGRAM_BOT_TOKEN=123456:FAKE\n');
+  fs.writeFileSync(file, 'TELEGRAM_CHAT_ID=-100\n');
   const reason = execFileSync(
     process.execPath,
     ['--input-type=module', '-e', "const { telegramConfig } = await import('./config.js'); console.log(telegramConfig().reason)"],
     { cwd: root, env: { ...process.env, ...isolated, ETHROUNDTRIP_CONFIG: '', MYAAVE_CONFIG: file }, stdio: ['ignore', 'pipe', 'ignore'] },
   ).toString().trim();
-  assert.equal(reason, 'TELEGRAM_CHAT_ID is missing from old-name.env.');
+  assert.equal(reason, 'old-name.env has no Telegram bot token yet, so the ledger cannot send an alert.');
 });
 
 await check('the alert window is told the config file by its own name', async () => {
   // Its "will be sent once ... is filled in" said config.env whatever file
-  // ETHROUNDTRIP_CONFIG named. The name only, never the path.
+  // ETHROUNDTRIP_CONFIG named. The name only, never the path. This server's
+  // file is the one that switches sign-up on.
   const r = await api('GET', '/api/alerts');
-  assert.equal(r.data.config.file, 'none.env');
+  assert.equal(r.data.config.file, 'accounts.env');
 });
 
 await check('a config file that cannot be read is said so even with one value exported, and named as it is', async () => {
@@ -1071,20 +1168,24 @@ await check('a config file that cannot be read is said so even with one value ex
       ['--input-type=module', '-e', "const { telegramConfig } = await import('./config.js'); console.log(telegramConfig().reason)"],
       { cwd: root, env: { ...process.env, ...isolated, ...env }, stdio: ['ignore', 'pipe', 'ignore'] },
     ).toString().trim();
-  // Unreadable, with the token exported: this read "TELEGRAM_CHAT_ID is
-  // missing from config.env" though the file held it.
+  // Unreadable, with a value exported: this read "TELEGRAM_CHAT_ID is
+  // missing from config.env" though the file held it. Since 4.0.0 the token is
+  // the one value the bot needs - exported, nothing is missing and there is no
+  // reason to give - so the value exported here is the chat id, which no
+  // longer configures anything and must not hide the file's problem.
   const locked = path.join(tmp, 'locked.env');
-  fs.writeFileSync(locked, 'TELEGRAM_CHAT_ID=-100\n');
+  fs.writeFileSync(locked, 'TELEGRAM_BOT_TOKEN=123456:FAKE\n');
   fs.chmodSync(locked, 0o000);
   try {
-    assert.match(reasonFor({ ETHROUNDTRIP_CONFIG: locked, TELEGRAM_BOT_TOKEN: '123456:FAKE' }), /locked\.env exists but this process cannot read it/);
+    assert.match(reasonFor({ ETHROUNDTRIP_CONFIG: locked, TELEGRAM_CHAT_ID: '-100' }), /locked\.env exists but this process cannot read it/);
+    assert.equal(reasonFor({ ETHROUNDTRIP_CONFIG: locked, TELEGRAM_BOT_TOKEN: '123456:FAKE' }), 'null');
   } finally {
     fs.chmodSync(locked, 0o600);
   }
   // Named as ETHROUNDTRIP_CONFIG names it, not "config.env".
   const other = path.join(tmp, 'alerts.env');
-  fs.writeFileSync(other, 'TELEGRAM_BOT_TOKEN=123456:FAKE\n');
-  assert.equal(reasonFor({ ETHROUNDTRIP_CONFIG: other }), 'TELEGRAM_CHAT_ID is missing from alerts.env.');
+  fs.writeFileSync(other, 'TELEGRAM_CHAT_ID=-100\n');
+  assert.equal(reasonFor({ ETHROUNDTRIP_CONFIG: other }), 'alerts.env has no Telegram bot token yet, so the ledger cannot send an alert.');
 });
 
 await check('amounts typed with a decimal comma read as written', async () => {
@@ -1209,9 +1310,10 @@ await check('/api/prices gives ETH, BTC and WBTC, a quote each', async () => {
 // sets: the one above has every price fixed and an hour between sweeps.
 async function pricesServer(env) {
   const p = await freePort();
+  const file = path.join(tmp, `prices-${p}.db`);
   const child = spawn(process.execPath, ['server.js'], {
     cwd: root,
-    env: { ...process.env, ...isolated, PORT: String(p), ETHROUNDTRIP_DB: path.join(tmp, `prices-${p}.db`), ETHROUNDTRIP_ETH_OFFLINE: '', ...env },
+    env: { ...process.env, ...isolated, PORT: String(p), ETHROUNDTRIP_DB: file, ETHROUNDTRIP_ETH_OFFLINE: '', ...env },
     stdio: ['ignore', 'ignore', 'ignore'],
   });
   for (let i = 0; i < 50; i += 1) {
@@ -1222,8 +1324,10 @@ async function pricesServer(env) {
     }
     await wait(100);
   }
+  // Up, so its ledger has its tables: /api/prices is behind the sign-in too.
+  const { cookie } = seedAccount(file);
   return {
-    get: async () => (await fetch(`http://localhost:${p}/api/prices`)).json(),
+    get: async () => (await fetch(`http://localhost:${p}/api/prices`, { headers: { Cookie: cookie } })).json(),
     stop: () => new Promise((r) => (child.once('exit', r), child.kill('SIGTERM'))),
   };
 }
@@ -1546,6 +1650,35 @@ await check('a wallet a trade names cannot be deleted until the trade names none
   assert.equal((await api('PATCH', `/api/trades/${t.id}`, { wallet_id: null })).data.wallet_id, null);
   assert.equal((await api('DELETE', `/api/wallets/${w.id}`)).status, 204);
   await api('DELETE', `/api/trades/${t.id}`);
+});
+
+await check("another account's trades, alerts and wallets answer 404, its wallet cannot be named, its address can be saved", async () => {
+  // Since 4.0.0 every route reads and writes the signed-in account's own rows,
+  // and ids are shared by every account: one off by one reached a stranger's.
+  const theirs = (await signUp('second@example.com', { name: 'Second' })).cookie;
+  const as = { as: theirs };
+  const t = (await api('POST', '/api/trades', { ...borrow({ borrow_date: today }), ...buy, buy_date: today })).data;
+  const w = (await api('POST', '/api/wallets', { name: 'Mine', address: OTHER.toLowerCase(), network: 'arbitrum' })).data;
+  assert.equal((await api('GET', '/api/trades', undefined, as)).data.length, 0, 'none of mine listed');
+  assert.equal((await api('PATCH', `/api/trades/${t.id}`, { notes: 'x' }, as)).status, 404);
+  assert.equal((await api('PUT', `/api/trades/${t.id}/alert`, { goal_price: '4000' }, as)).status, 404);
+  assert.equal((await api('DELETE', `/api/trades/${t.id}`, undefined, as)).status, 404);
+  assert.equal((await api('GET', '/api/wallets', undefined, as)).data.wallets.length, 0);
+  assert.equal((await api('PATCH', `/api/wallets/${w.id}`, { name: 'Taken' }, as)).status, 404);
+  assert.equal((await api('DELETE', `/api/wallets/${w.id}`, undefined, as)).status, 404);
+  const named = await api('POST', '/api/trades', borrow({ wallet_id: w.id }), as);
+  assert.deepEqual([named.status, named.data.field], [400, 'wallet_id']);
+  // An address is unique per account: refused, it told a stranger who had it.
+  const same = await api('POST', '/api/wallets', { name: 'Mine', address: OTHER, network: 'arbitrum' }, as);
+  assert.equal(same.status, 201, JSON.stringify(same.data));
+  // Mine as they were.
+  const mine = (await api('GET', '/api/trades')).data.find((x) => x.id === t.id);
+  assert.equal(mine.notes, null);
+  assert.equal((await api('PUT', `/api/trades/${t.id}/alert`, { goal_price: '4000' })).status, 200);
+  await api('DELETE', `/api/trades/${t.id}`);
+  assert.equal((await api('DELETE', `/api/wallets/${w.id}`)).status, 204);
+  // And without a session, nothing at all.
+  assert.equal((await api('GET', '/api/trades', undefined, { as: null })).status, 401);
 });
 
 /* ------------------------------------------------------------ etherscan */
@@ -3021,6 +3154,8 @@ if (process.exitCode && serverErr) warn(`server stderr:\n${serverErr}`);
 
 // In this process, so each sweep can be driven by hand. Set before the first
 // import of db.js, which opens the file it names.
+// TELEGRAM_CHAT_ID is set, as an install from before 4.0.0 still has it, and
+// nothing may go there: an alert goes to its trade's owner's linked chat.
 Object.assign(process.env, isolated, {
   ETHROUNDTRIP_DB: path.join(tmp, 'alerts.db'),
   TELEGRAM_BOT_TOKEN: '1:test',
@@ -3036,14 +3171,31 @@ console.warn = () => {};
 const { db, prepare, closeDb } = await import('../db.js');
 const { saveAlert, runAlertSweep, getAlertById } = await import('../alerts.js');
 
+// Since 4.0.0 a trade has an owner (db.js's triggers refuse one without), and
+// its alerts go to the owner's alerts chat (tglinks.js). Every trade written
+// here is OWNER's, whose linked chat is ALERT_CHAT.
+const ALERT_CHAT = '-1001';
+const addUser = (email) => {
+  const now = new Date().toISOString();
+  return Number(
+    prepare('INSERT INTO users (name, email, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(email.split('@')[0], email, now, now, now).lastInsertRowid,
+  );
+};
+const linkChat = (userId, chatId, alerts = 1) =>
+  prepare('INSERT INTO telegram_links (user_id, chat_id, title, kind, alerts, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(userId, String(chatId), `Chat ${chatId}`, 'group', alerts, new Date().toISOString()).lastInsertRowid;
+const OWNER = addUser('alerts@example.com');
+linkChat(OWNER, ALERT_CHAT);
+
 // A HOLDING trade bought at $2,500 an ETH, borrowed today.
-const holding = () => {
+const holding = (owner = OWNER) => {
   const now = new Date().toISOString();
   const id = prepare(`
     INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, borrow_gas_usd,
-                        buy_date, buy_amount, buy_eth, buy_gas_usd, created_at, updated_at)
-    VALUES (@d, 10000, 'USDC', 4, 1, @d, 10000, 4, 3, @now, @now)
-  `).run({ d: today, now }).lastInsertRowid;
+                        buy_date, buy_amount, buy_eth, buy_gas_usd, user_id, created_at, updated_at)
+    VALUES (@d, 10000, 'USDC', 4, 1, @d, 10000, 4, 3, @owner, @now, @now)
+  `).run({ d: today, now, owner }).lastInsertRowid;
   return prepare('SELECT * FROM trades WHERE id = ?').get(id);
 };
 const attemptsOf = (id) => prepare('SELECT attempts FROM alerts WHERE id = ?').get(id).attempts;
@@ -3067,12 +3219,36 @@ await check('a send that fails is retried, even after ETH has moved back past th
   assert.equal(a.firedPrice, 2540);
   await priceAt(2600);
   mock.sent.length = 0;
+  mock.sentTo.length = 0;
   await runAlertSweep();
   a = getAlertById(alert.id);
   assert.equal(a.status, 'fired');
   assert.equal(a.firedPrice, 2540, 'the price that triggered it is kept');
   assert.equal(mock.sent.length, 1);
   assert.match(mock.sent[0], /^ETH reached your \$2,550\.00 goal - now \$2,600\.00\n/);
+  // To the owner's alerts chat, never TELEGRAM_CHAT_ID: with several accounts
+  // on one bot, that chat is nobody's in particular.
+  assert.deepEqual(mock.sentTo, [ALERT_CHAT]);
+});
+
+await check('a goal of an account with no linked chat waits armed, its tries uncounted, and goes once one is linked', async () => {
+  // Before 4.0.0 every alert went to TELEGRAM_CHAT_ID; an account that has
+  // linked no chat has nowhere to send, and a default would be someone else's.
+  prepare(`UPDATE alerts SET status = 'closed' WHERE status = 'armed'`).run();
+  const loner = addUser('unlinked@example.com');
+  const alert = saveAlert(holding(loner), 2550, 2600);
+  await priceAt(2540);
+  mock.sent.length = 0;
+  mock.sentTo.length = 0;
+  await runAlertSweep();
+  await runAlertSweep();
+  assert.equal(getAlertById(alert.id).status, 'armed');
+  assert.equal(attemptsOf(alert.id), 0, 'not counted towards the three tries');
+  assert.equal(mock.sent.length, 0, 'nothing sent, to TELEGRAM_CHAT_ID least of all');
+  linkChat(loner, '-1002');
+  await runAlertSweep();
+  assert.equal(getAlertById(alert.id).status, 'fired');
+  assert.deepEqual(mock.sentTo, ['-1002']);
 });
 
 await check('three failed sends give up, and nothing more is sent', async () => {
@@ -3201,9 +3377,9 @@ await check('a short\'s alert fires on a fall, its lines adding up, and closes o
   const now = new Date().toISOString();
   const id = prepare(`
     INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, borrow_gas_usd, side, asset,
-                        sell_date, sell_amount, sell_eth, sell_gas_usd, created_at, updated_at)
-    VALUES (@d, 4, 'USDC', 2, 1, 'short', 'eth', @d, 10000, 4, 3, @now, @now)
-  `).run({ d: today, now }).lastInsertRowid;
+                        sell_date, sell_amount, sell_eth, sell_gas_usd, user_id, created_at, updated_at)
+    VALUES (@d, 4, 'USDC', 2, 1, 'short', 'eth', @d, 10000, 4, 3, @owner, @now, @now)
+  `).run({ d: today, now, owner: OWNER }).lastInsertRowid;
   const trade = prepare('SELECT * FROM trades WHERE id = ?').get(id);
   const alert = saveAlert(trade, 2400, 2450); // below the price: waits for a fall
   assert.equal(alert.direction, 'below');
@@ -3276,9 +3452,9 @@ await check('a cbBTC goal is watched against BTC, not ETH', async () => {
   const now = new Date().toISOString();
   const id = prepare(`
     INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, borrow_gas_usd,
-                        buy_date, buy_amount, buy_eth, buy_gas_usd, asset, created_at, updated_at)
-    VALUES (@d, 10000, 'USDC', 4, 1, @d, 10000, 0.1, 3, 'cbbtc', @now, @now)
-  `).run({ d: today, now }).lastInsertRowid;
+                        buy_date, buy_amount, buy_eth, buy_gas_usd, asset, user_id, created_at, updated_at)
+    VALUES (@d, 10000, 'USDC', 4, 1, @d, 10000, 0.1, 3, 'cbbtc', @owner, @now, @now)
+  `).run({ d: today, now, owner: OWNER }).lastInsertRowid;
   const alert = saveAlert(prepare('SELECT * FROM trades WHERE id = ?').get(id), 95000, 90000);
   assert.equal(alert.direction, 'above');
   assert.equal(alert.market, 'BTC');
@@ -3312,9 +3488,9 @@ await check('a WBTC goal is watched against WBTC, not BTC', async () => {
   const now = new Date().toISOString();
   const id = prepare(`
     INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, borrow_gas_usd,
-                        buy_date, buy_amount, buy_eth, buy_gas_usd, asset, created_at, updated_at)
-    VALUES (@d, 10000, 'USDC', 4, 1, @d, 10000, 0.1, 3, 'wbtc', @now, @now)
-  `).run({ d: today, now }).lastInsertRowid;
+                        buy_date, buy_amount, buy_eth, buy_gas_usd, asset, user_id, created_at, updated_at)
+    VALUES (@d, 10000, 'USDC', 4, 1, @d, 10000, 0.1, 3, 'wbtc', @owner, @now, @now)
+  `).run({ d: today, now, owner: OWNER }).lastInsertRowid;
   const alert = saveAlert(prepare('SELECT * FROM trades WHERE id = ?').get(id), 95000, 90000);
   assert.equal(alert.market, 'WBTC');
 
@@ -3364,7 +3540,7 @@ await check('a goal left armed in the other market from its trade is closed', as
 await check('a 200 that is not Telegram\'s answer is retried, not taken as a refusal', async () => {
   const { sendTelegramMessage } = await import('../telegram.js');
   mock.tg.push([200, 'html']);
-  const r = await sendTelegramMessage('x');
+  const r = await sendTelegramMessage('x', { chatId: ALERT_CHAT });
   assert.equal(r.ok, false);
   assert.equal(r.retryable, true);
 });
@@ -3608,15 +3784,15 @@ await check('/holding names each trade\'s wallet, cut short in the table, and ad
   // And from the ledger itself, by way of the wallets table.
   const { holdingMessage } = await import('../report.js');
   const now = new Date().toISOString();
-  const wallet = prepare(`INSERT INTO wallets (network, address, name, created_at, updated_at)
-    VALUES ('ethereum', '0x00000000000000000000000000000000000000a1', 'Holdwallet', @now, @now)`).run({ now }).lastInsertRowid;
+  const wallet = prepare(`INSERT INTO wallets (network, address, name, user_id, created_at, updated_at)
+    VALUES ('ethereum', '0x00000000000000000000000000000000000000a1', 'Holdwallet', @owner, @now, @now)`).run({ now, owner: OWNER }).lastInsertRowid;
   const id = prepare(`
     INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, buy_date, buy_amount, buy_eth,
-                        buy_gas_usd, platform, wallet_id, created_at, updated_at)
-    VALUES (@today, 1000, 'USDC', 0, @today, 1000, 1, 0, 'aave', @wallet, @now, @now)
-  `).run({ today, wallet, now }).lastInsertRowid;
+                        buy_gas_usd, platform, wallet_id, user_id, created_at, updated_at)
+    VALUES (@today, 1000, 'USDC', 0, @today, 1000, 1, 0, 'aave', @wallet, @owner, @now, @now)
+  `).run({ today, wallet, now, owner: OWNER }).lastInsertRowid;
   try {
-    assert.match(await holdingMessage(), new RegExp(`#${id} +Aave +Holdwallet +1\\.0000 ETH`));
+    assert.match(await holdingMessage(OWNER), new RegExp(`#${id} +Aave +Holdwallet +1\\.0000 ETH`));
   } finally {
     prepare('DELETE FROM trades WHERE id = ?').run(id);
     prepare('DELETE FROM wallets WHERE id = ?').run(wallet);
@@ -3656,16 +3832,16 @@ await check('a trade repaid with no full sale is not held: its alert closes and 
   const now = new Date().toISOString();
   const id = prepare(`
     INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, buy_date, buy_amount, buy_eth,
-                        buy_gas_usd, repay_date, repay_amount, platform, created_at, updated_at)
-    VALUES ('2026-05-01', 30000, 'USDC', 4, '2026-05-01', 30000, 10, 3, '2026-07-01', 30200, 'aave', @now, @now)
-  `).run({ now }).lastInsertRowid;
+                        buy_gas_usd, repay_date, repay_amount, platform, user_id, created_at, updated_at)
+    VALUES ('2026-05-01', 30000, 'USDC', 4, '2026-05-01', 30000, 10, 3, '2026-07-01', 30200, 'aave', @owner, @now, @now)
+  `).run({ now, owner: OWNER }).lastInsertRowid;
   const alert = prepare(`
     INSERT INTO alerts (trade_id, goal_price, direction, status, created_at, updated_at)
     VALUES (?, 3500, 'up', 'armed', @now, @now)
   `).run(id, { now }).lastInsertRowid;
   closeUnwatched();
   assert.notEqual(prepare('SELECT status FROM alerts WHERE id = ?').get(alert).status, 'armed');
-  assert.doesNotMatch(await holdingMessage(), new RegExp(`#${id}\\b`));
+  assert.doesNotMatch(await holdingMessage(OWNER), new RegExp(`#${id}\\b`));
 });
 
 await check('/holding says when it is valued at an old price, as /price does', async () => {
@@ -3720,7 +3896,12 @@ function fxChild(body) {
     ETHROUNDTRIP_FX_OFFLINE: '0',
     ETHROUNDTRIP_FX_URL: MOCK,
   };
-  const code = `const { db, prepare } = await import('./db.js');\nconst fx = await import('./fx.js');\n${body}\nprocess.exit(0);`;
+  // An account, the ledger's only one: a trade needs an owner since 4.0.0
+  // (db.js's triggers), and a body's trades name it as (SELECT id FROM users).
+  // The refresher fills in every account's rates alike.
+  const owner =
+    "prepare(\"INSERT INTO users (name, email, email_verified_at, created_at, updated_at) VALUES ('Fx', 'fx@example.com', '2026-01-01', '2026-01-01', '2026-01-01')\").run();";
+  const code = `const { db, prepare } = await import('./db.js');\nconst fx = await import('./fx.js');\n${owner}\n${body}\nprocess.exit(0);`;
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', code], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -3831,7 +4012,7 @@ await check('a stand-in rate is replaced past four days old, once the real one c
   mock.fx = { rate: 1.1 };
   const r = await fxChild(`
     const now = new Date().toISOString();
-    prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, borrow_fx, borrow_fx_date, fx_source, created_at, updated_at) VALUES (?, 1000, 'EURC', 4, 'aave', 1.05, ?, 'ecb', ?, ?)")
+    prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, borrow_fx, borrow_fx_date, fx_source, user_id, created_at, updated_at) VALUES (?, 1000, 'EURC', 4, 'aave', 1.05, ?, 'ecb', (SELECT id FROM users), ?, ?)")
       .run('${fxDay}', '${isoShift(fxDay, -1)}', now, now);
     prepare("INSERT INTO fx_rates (base, quote, date, rate, rate_date, source, fetched_at) VALUES ('EUR', 'USD', ?, 1.05, ?, 'ecb', ?)")
       .run('${fxDay}', '${isoShift(fxDay, -1)}', '${fxDay}T08:00:00.000Z');
@@ -3853,7 +4034,7 @@ await check('a rate cached more than six days before its day is asked about agai
   const r = await fxChild(`
     const now = new Date().toISOString();
     const old = '${isoShift(fxDay, -13)}';
-    prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, borrow_fx, borrow_fx_date, fx_source, created_at, updated_at) VALUES (?, 1000, 'EURC', 4, 'aave', 1.05, ?, 'ecb', ?, ?)")
+    prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, borrow_fx, borrow_fx_date, fx_source, user_id, created_at, updated_at) VALUES (?, 1000, 'EURC', 4, 'aave', 1.05, ?, 'ecb', (SELECT id FROM users), ?, ?)")
       .run('${fxDay}', old, now, now);
     // Fetched ten days after its day, as 2.1.7 would have settled it.
     prepare("INSERT INTO fx_rates (base, quote, date, rate, rate_date, source, fetched_at) VALUES ('EUR', 'USD', ?, 1.05, ?, 'ecb', ?)")
@@ -3870,7 +4051,7 @@ await check('a holiday stand-in is asked about once past the window, then settle
   mock.fx = { rate: 1.1, holiday: fxDay };
   const r = await fxChild(`
     const now = new Date().toISOString();
-    prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, borrow_fx, borrow_fx_date, fx_source, created_at, updated_at) VALUES (?, 1000, 'EURC', 4, 'aave', 1.1, ?, 'ecb', ?, ?)")
+    prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, borrow_fx, borrow_fx_date, fx_source, user_id, created_at, updated_at) VALUES (?, 1000, 'EURC', 4, 'aave', 1.1, ?, 'ecb', (SELECT id FROM users), ?, ?)")
       .run('${fxDay}', '${isoShift(fxDay, -1)}', now, now);
     prepare("INSERT INTO fx_rates (base, quote, date, rate, rate_date, source, fetched_at) VALUES ('EUR', 'USD', ?, 1.1, ?, 'ecb', ?)")
       .run('${fxDay}', '${isoShift(fxDay, -1)}', '${fxDay}T08:00:00.000Z');
@@ -4043,9 +4224,12 @@ await check('set-platform: a dry run writes nothing, --apply sets Aave on the re
   });
   const db = new Database(file);
   const now = new Date().toISOString();
+  // Since 4.0.0 a trade needs an owner (db.js's triggers).
+  const owner = db.prepare("INSERT INTO users (name, email, email_verified_at, created_at, updated_at) VALUES ('P', 'p@example.com', ?, ?, ?)")
+    .run(now, now, now).lastInsertRowid;
   const add = db.prepare(`INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr,
-    platform, created_at, updated_at) VALUES ('2026-08-01', 1000, 'USDC', 4, ?, ?, ?)`);
-  const [a, b, c] = [null, null, 'etherfi'].map((p) => Number(add.run(p, now, now).lastInsertRowid));
+    platform, user_id, created_at, updated_at) VALUES ('2026-08-01', 1000, 'USDC', 4, ?, ?, ?, ?)`);
+  const [a, b, c] = [null, null, 'etherfi'].map((p) => Number(add.run(p, owner, now, now).lastInsertRowid));
   const platforms = () => db.prepare('SELECT platform FROM trades ORDER BY id').all().map((r) => r.platform);
 
   assert.match(runIt('--etherfi', String(b)), /Dry run: 2 trades would change/);
@@ -4090,11 +4274,14 @@ await check('set-side: a dry run writes nothing, --apply marks every trade witho
   // Three trades: an open one and a repaid one with no side, and a short.
   const db = new Database(file);
   const now = new Date().toISOString();
+  // Since 4.0.0 a trade needs an owner (db.js's triggers).
+  const owner = db.prepare("INSERT INTO users (name, email, email_verified_at, created_at, updated_at) VALUES ('S', 's@example.com', ?, ?, ?)")
+    .run(now, now, now).lastInsertRowid;
   const add = db.prepare(`INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr,
-    platform, side, repay_date, repay_amount, created_at, updated_at) VALUES ('2026-08-01', 1000, 'USDC', 4, 'aave', ?, ?, ?, ?, ?)`);
-  add.run(null, null, null, now, now);
-  add.run(null, '2026-08-03', 1000, now, now);
-  add.run('short', null, null, now, now);
+    platform, side, repay_date, repay_amount, user_id, created_at, updated_at) VALUES ('2026-08-01', 1000, 'USDC', 4, 'aave', ?, ?, ?, ?, ?, ?)`);
+  add.run(null, null, null, owner, now, now);
+  add.run(null, '2026-08-03', 1000, owner, now, now);
+  add.run('short', null, null, owner, now, now);
   const sides = () => db.prepare('SELECT side FROM trades ORDER BY id').all().map((r) => r.side);
 
   assert.throws(() => runIt('--force'), /Unknown argument/);
@@ -4188,9 +4375,17 @@ await check('an alert sent late is worked out on the day its goal was reached', 
 
 /* --------------------------------------------------------------- the bot */
 
-await check('/watch reports go to the chat that asked, or to the group once that chat is not allowed', async () => {
-  // The group is -1 (set above); 42 is the owner's private chat.
-  process.env.TELEGRAM_OWNER_ID = '42';
+// The bot answers only linked chats (tglinks.js) and keeps /watch per link
+// (`telegram_watch`). Whether a chat is watching, and making a report due now.
+const watchingIn = (chat) =>
+  Boolean(prepare('SELECT 1 FROM telegram_watch w JOIN telegram_links l ON l.id = w.link_id WHERE l.chat_id = ?').get(String(chat)));
+const dueNow = () => prepare('UPDATE telegram_watch SET next_at = ?').run(new Date(Date.now() - 1000).toISOString());
+
+await check('/watch reports go to the chat that asked, and end when that chat is unlinked', async () => {
+  // OWNER's alerts chat is ALERT_CHAT (above); 42 is their private chat, linked
+  // too. TELEGRAM_CHAT_ID (-1) is no longer anybody's.
+  const { unlink } = await import('../tglinks.js');
+  const privateLink = linkChat(OWNER, 42, 0);
   const bot = await import('../bot.js');
   const tick = async () => {
     mock.sent.length = 0;
@@ -4198,8 +4393,6 @@ await check('/watch reports go to the chat that asked, or to the group once that
     await bot.runBotTick();
     return mock.sentTo.slice();
   };
-  const due = () =>
-    prepare('UPDATE bot_state SET watch_next_at = ? WHERE id = 1').run(new Date(Date.now() - 1000).toISOString());
   const say = (chat, text, id, ageS = 0) =>
     mock.updates.push({ update_id: id, message: { chat: { id: chat }, text, date: Math.floor(Date.now() / 1000) - ageS } });
 
@@ -4209,34 +4402,44 @@ await check('/watch reports go to the chat that asked, or to the group once that
   assert.deepEqual(await tick(), ['42']);
   assert.match(mock.sent[0], /Watching\. The prices every .+ here until \/unwatch\./);
 
-  due();
-  assert.deepEqual(await tick(), ['42'], 'the report goes where /watch was asked, not to the group');
+  dueNow();
+  assert.deepEqual(await tick(), ['42'], 'the report goes where /watch was asked, not to the alerts chat');
 
-  // The owner taken out of the config: no position report to a chat the bot
-  // no longer answers in. The group gets it, as before the chat was stored.
-  process.env.TELEGRAM_OWNER_ID = '';
-  due();
-  assert.deepEqual(await tick(), ['-1']);
+  // Before 4.0.0 a chat taken out of the config sent its reports on to the
+  // group. Now there is no group: the watch was that chat's, and unlinking it
+  // ends it, so nothing goes anywhere.
+  unlink(OWNER, privateLink);
+  dueNow();
+  assert.deepEqual(await tick(), [], 'nothing sent once the chat is unlinked');
+  assert.equal(watchingIn(42), false);
 
   // Nothing held: the report is skipped, the watch stays on, and it resumes
   // by itself once a trade holds ETH again.
-  const stash = prepare("SELECT id FROM trades WHERE repay_date IS NULL").all().map((r) => r.id);
-  const shut = prepare("UPDATE trades SET repay_date = borrow_date, repay_amount = borrow_amount WHERE id = ?");
+  say(ALERT_CHAT, '/watch', 2);
+  assert.deepEqual(await tick(), [ALERT_CHAT]);
+  const stash = prepare('SELECT id FROM trades WHERE repay_date IS NULL').all().map((r) => r.id);
+  const shut = prepare('UPDATE trades SET repay_date = borrow_date, repay_amount = borrow_amount WHERE id = ?');
   for (const id of stash) shut.run(id);
-  due();
+  dueNow();
   assert.deepEqual(await tick(), [], 'nothing held, nothing sent');
-  assert.equal(prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch, 1, 'still watching');
+  assert.equal(watchingIn(ALERT_CHAT), true, 'still watching');
   prepare('UPDATE trades SET repay_date = NULL, repay_amount = NULL WHERE id = ?').run(held.id);
-  due();
-  assert.deepEqual(await tick(), ['-1'], 'held again, sent again');
+  dueNow();
+  assert.deepEqual(await tick(), [ALERT_CHAT], 'held again, sent again');
 
   // Typed while the app was down for a quarter of an hour: still a stop. An
   // old /unwatch was skipped as stale, and the reports went on.
-  say(-1, '/unwatch', 2, 900);
+  say(ALERT_CHAT, '/unwatch', 3, 900);
   await tick();
-  due();
+  dueNow();
   assert.deepEqual(await tick(), [], 'stopped');
-  assert.equal(prepare('SELECT watch_chat FROM bot_state WHERE id = 1').get().watch_chat, null);
+  assert.equal(watchingIn(ALERT_CHAT), false);
+
+  // A chat linked to no account is not answered, TELEGRAM_CHAT_ID's included.
+  say(-1, '/watch', 4);
+  say(-1, '/holding', 5);
+  assert.deepEqual(await tick(), []);
+  assert.equal(watchingIn(-1), false);
 });
 
 await check('/holding counts a part-sold trade as holding what it kept, and its move adds up', async () => {
@@ -4245,10 +4448,10 @@ await check('/holding counts a part-sold trade as holding what it kept, and its 
   const now = new Date().toISOString();
   const id = prepare(`
     INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, buy_date, buy_amount, buy_eth,
-                        buy_gas_usd, sell_date, sell_amount, sell_eth, sell_gas_usd, platform, created_at, updated_at)
-    VALUES (@d, 10000, 'USDC', 4, @d, 10000, 4, 3, @d, 3000, 1, 2, 'aave', @now, @now)
-  `).run({ d: today, now }).lastInsertRowid;
-  const text = await holdingMessage();
+                        buy_gas_usd, sell_date, sell_amount, sell_eth, sell_gas_usd, platform, user_id, created_at, updated_at)
+    VALUES (@d, 10000, 'USDC', 4, @d, 10000, 4, 3, @d, 3000, 1, 2, 'aave', @owner, @now, @now)
+  `).run({ d: today, now, owner: OWNER }).lastInsertRowid;
+  const text = await holdingMessage(OWNER);
   assert.match(text, new RegExp(`#${id}\\s+Aave\\s+3\\.0000 ETH`));
 
   // Two euro positions whose moves print -$1,207.24 and -$1,207.66: the line
@@ -4278,17 +4481,24 @@ await check('/holding heads its rows with their sum as printed, and fits Telegra
 await check('/unwatch past the ten-command limit of a batch still stops the reports', async () => {
   const bot = await import('../bot.js');
   const date = Math.floor(Date.now() / 1000);
-  const say = (id, text) => mock.updates.push({ update_id: id, message: { chat: { id: -1 }, text, date } });
+  const say = (id, text, chat = ALERT_CHAT) => mock.updates.push({ update_id: id, message: { chat: { id: chat }, text, date } });
   say(5000, '/watch');
   await bot.runBotTick();
-  assert.equal(prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch, 1);
+  assert.equal(watchingIn(ALERT_CHAT), true);
   // Ten commands and then the stop, in one batch: the stop is the eleventh.
   for (let i = 1; i <= 10; i += 1) say(5000 + i, '/price');
   say(5011, '/unwatch');
+  // The cap is per chat: shared, one account's ten /price dropped the next
+  // command of another account's chat for good.
+  const other = addUser('capped@example.com');
+  linkChat(other, 77);
+  say(5012, '/price', 77);
   mock.sent.length = 0;
+  mock.sentTo.length = 0;
   await bot.runBotTick();
-  assert.equal(prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch, 0);
-  assert.match(mock.sent.at(-1) ?? '', /^Stopped\./);
+  assert.equal(watchingIn(ALERT_CHAT), false);
+  assert.ok(mock.sent.some((m) => /^Stopped\./.test(m)));
+  assert.ok(mock.sentTo.includes('77'), 'another chat\'s command is answered past this one\'s ten');
 });
 
 await check('ETHROUNDTRIP_BOT_POLL_S is clamped to 1-50 seconds; only a blank or a non-number is the default', async () => {
@@ -4308,13 +4518,13 @@ await check('ETHROUNDTRIP_BOT_POLL_S is clamped to 1-50 seconds; only a blank or
 await check('an /unwatch that a later /watch replaced does not stop the reports', async () => {
   const bot = await import('../bot.js');
   const now = Math.floor(Date.now() / 1000);
-  const say = (id, text, ageS = 0) =>
-    mock.updates.push({ update_id: id, message: { chat: { id: -1 }, text, date: now - ageS } });
-  const watching = () => prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch;
+  const say = (id, text, ageS = 0, chat = ALERT_CHAT) =>
+    mock.updates.push({ update_id: id, message: { chat: { id: chat }, text, date: now - ageS } });
+  const watching = () => watchingIn(ALERT_CHAT);
   const stopped = () => mock.sent.some((m) => /^Stopped\./.test(m));
   say(5100, '/watch');
   await bot.runBotTick();
-  assert.equal(watching(), 1);
+  assert.equal(watching(), true);
 
   // Both typed while the app was down: the stop, then /watch again. The old
   // stop was applied and the /watch skipped as stale.
@@ -4322,7 +4532,7 @@ await check('an /unwatch that a later /watch replaced does not stop the reports'
   say(5102, '/watch', 2400);
   mock.sent.length = 0;
   await bot.runBotTick();
-  assert.equal(watching(), 1, 'the last word was /watch');
+  assert.equal(watching(), true, 'the last word was /watch');
   assert.ok(!stopped());
 
   // Past the cap: ten commands, the stop, then /watch again.
@@ -4331,7 +4541,7 @@ await check('an /unwatch that a later /watch replaced does not stop the reports'
   say(5114, '/watch');
   mock.sent.length = 0;
   await bot.runBotTick();
-  assert.equal(watching(), 1, 'the last word was /watch');
+  assert.equal(watching(), true, 'the last word was /watch');
   assert.ok(!stopped());
 
   // A stop that is the last word still stops, however old.
@@ -4339,8 +4549,20 @@ await check('an /unwatch that a later /watch replaced does not stop the reports'
   say(5116, '/unwatch', 2400);
   mock.sent.length = 0;
   await bot.runBotTick();
-  assert.equal(watching(), 0);
+  assert.equal(watching(), false);
   assert.ok(stopped());
+
+  // The last word is each chat's own: another account's /watch after this
+  // chat's old /unwatch made the stop stale, and the reports went on.
+  say(5117, '/watch');
+  await bot.runBotTick();
+  say(5118, '/unwatch', 3000);
+  say(5119, '/watch', 0, 77);
+  mock.sent.length = 0;
+  await bot.runBotTick();
+  assert.equal(watching(), false, 'this chat\'s last word was /unwatch');
+  assert.ok(stopped());
+  assert.equal(watchingIn(77), true);
 });
 
 /* ------------------------------------------------------------------ the end */
