@@ -27,7 +27,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 
 #### Landing page
 
-- **The logo is green**, and the social preview is redrawn with it under a new name (`og9.png`), since X, LinkedIn and Telegram keep a preview by its address.
+- **The landing and 404 pages are green**, the logo's #008000: the buttons (How it works a lighter green), the badges, the step numbers, the washes behind the sections and, in the dark theme, the background. The social preview is redrawn to match under a new name (`og10.png`), since X, LinkedIn and Telegram keep a preview by its address.
 
 ### Fixed
 

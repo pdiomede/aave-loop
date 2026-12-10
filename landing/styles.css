@@ -3,23 +3,26 @@
  *
  * Deliberately self contained. The app's stylesheet lives at /styles.css, which
  * nginx keeps behind basic auth, so a public visitor asking for it gets a 401
- * and an unstyled page. The tokens below are copied from public/styles.css so
- * the two stay in step; the violet is the one the app already uses in its dark
- * theme, which is also the colour Aave brands with.
+ * and an unstyled page. The layout tokens below are copied from public/styles.css
+ * so the two stay in step. The colours lean green, the logo's #008000 (since
+ * 4.0.1; the page was violet before, the app's dark-theme accent): the
+ * buttons, the badges, the washes behind the sections and, in the dark theme,
+ * the background itself. Every pair of text and background clears 4.5:1.
  */
 
 :root {
-  --violet: #9896ff;
-  --violet-strong: #6b66ff;
-  --violet-soft: #edecfe;
-  /* Text only, and darker than the fill violet on purpose: #9896ff is 3.6:1 on
-     the soft violet behind the badges, which fails for small bold type. This
-     clears 4.9:1 there and 5.7:1 on white while staying the same hue. */
-  --violet-ink: #584fe6;
-  /* Behind white text: the buttons and the step numbers. #9896ff gave white
-     2.58:1, under the 4.5:1 that type this size needs; this gives 5.71:1. The
-     same in both themes, since white on it reads the same on either. */
-  --violet-fill: #584fe6;
+  /* The logo's green. */
+  --green: #008000;
+  /* The lighter green behind How it works and the badges. */
+  --green-soft: #e2f2e2;
+  /* Text only, darker than the logo's green on purpose: #008000 is 4.3:1 on
+     the soft green, which fails for small bold type. This clears 6.4:1 there
+     and 7.4:1 on white while staying the same hue. */
+  --green-ink: #006400;
+  /* Behind white text: the buttons and the step numbers. White on the logo's
+     green is 5.1:1. The same in both themes, since white on it reads the same
+     on either. */
+  --green-fill: #008000;
 
   --ink: #1b1b1d;
   --ink-fg: #ffffff;
@@ -29,9 +32,9 @@
   --text-muted: #6a6a72;
 
   --bg: #ffffff;
-  --bg-wash: #f3f1fe;
+  --bg-wash: #eef7ee;
   --surface: #ffffff;
-  --surface-sunken: #f7f6fd;
+  --surface-sunken: #f4faf4;
 
   --hairline: rgba(0, 0, 0, 0.08);
   --hairline-strong: rgba(0, 0, 0, 0.14);
@@ -47,24 +50,23 @@
   color-scheme: light;
 }
 
-/* Values lifted from the app's dark theme, so a visitor who chose dark in the
-   ledger does not get flashed by the landing page on the way back out. */
+/* The app's dark theme, leaned green: the same lightness as the ledger's
+   navy, so a visitor who chose dark there is not flashed on the way back out,
+   in the green of the light theme. */
 :root[data-theme="dark"] {
-  --violet: #9896ff;
-  --violet-strong: #b9b8ff;
-  --violet-soft: rgba(152, 150, 255, 0.18);
-  --violet-ink: #b9b8ff;
+  --green-soft: rgba(0, 128, 0, 0.26);
+  --green-ink: #8fd88f;
 
   --ink: #f1f1f3;
   --ink-fg: #15161d;
 
   --text: #f1f1f3;
-  --text-muted: #a5a8b6;
+  --text-muted: #a4b2a8;
 
-  --bg: #1b2030;
-  --bg-wash: #23263a;
-  --surface: #2b2d3e;
-  --surface-sunken: #23263a;
+  --bg: #15201a;
+  --bg-wash: #1b2a21;
+  --surface: #223128;
+  --surface-sunken: #1b2a21;
 
   --hairline: rgba(255, 255, 255, 0.1);
   --hairline-strong: rgba(255, 255, 255, 0.2);
@@ -81,17 +83,16 @@
    the same way. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --violet-strong: #b9b8ff;
-    --violet-soft: rgba(152, 150, 255, 0.18);
-    --violet-ink: #b9b8ff;
+    --green-soft: rgba(0, 128, 0, 0.26);
+    --green-ink: #8fd88f;
     --ink: #f1f1f3;
     --ink-fg: #15161d;
     --text: #f1f1f3;
-    --text-muted: #a5a8b6;
-    --bg: #1b2030;
-    --bg-wash: #23263a;
-    --surface: #2b2d3e;
-    --surface-sunken: #23263a;
+    --text-muted: #a4b2a8;
+    --bg: #15201a;
+    --bg-wash: #1b2a21;
+    --surface: #223128;
+    --surface-sunken: #1b2a21;
     --hairline: rgba(255, 255, 255, 0.1);
     --hairline-strong: rgba(255, 255, 255, 0.2);
     --ring: 0 2px 4px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -232,9 +233,9 @@ p {
 }
 
 .btn:focus-visible {
-  /* A solid ring in the ink violet. The soft violet ring was 1.16:1 on white
-     and the very colour of the soft buttons, so focus all but vanished. */
-  outline: 2px solid var(--violet-ink);
+  /* A solid ring in the ink green. A ring in the soft colour was 1.16:1 on
+     white and the very colour of the soft buttons, so focus all but vanished. */
+  outline: 2px solid var(--green-ink);
   outline-offset: 2px;
 }
 
@@ -250,19 +251,19 @@ p {
   opacity: 0.86;
 }
 
-.btn--violet {
-  background: var(--violet-fill);
+.btn--green {
+  background: var(--green-fill);
   color: #ffffff;
   box-shadow: none;
 }
 
-.btn--violet:hover {
+.btn--green:hover {
   opacity: 0.88;
 }
 
 .btn--soft {
-  background: var(--violet-soft);
-  color: var(--violet-ink);
+  background: var(--green-soft);
+  color: var(--green-ink);
   box-shadow: none;
 }
 
@@ -303,7 +304,7 @@ p {
   letter-spacing: -0.02em;
 }
 
-/* The logo itself, not a tracing of it. The artwork already carries the violet
+/* The logo itself, not a tracing of it. The artwork already carries the green
    tile and its rounded corners, so there is no background to paint behind it.
    The 96px derivative rather than the 1254px master: this is drawn at 46, and
    the full-size file is 941KB for a tile the size of a thumbnail. */
@@ -370,7 +371,7 @@ p {
 .section__eyebrow {
   display: block;
   margin-bottom: 10px;
-  color: var(--violet-ink);
+  color: var(--green-ink);
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -424,8 +425,8 @@ p {
   height: 38px;
   margin-bottom: 18px;
   border-radius: 11px;
-  background: var(--violet-soft);
-  color: var(--violet-ink);
+  background: var(--green-soft);
+  color: var(--green-ink);
 }
 
 .card__title {
@@ -507,7 +508,7 @@ a.mark:hover .mark__name {
 }
 
 a.mark:focus-visible {
-  outline: 2px solid var(--violet-ink);
+  outline: 2px solid var(--green-ink);
   outline-offset: 4px;
 }
 
@@ -544,7 +545,7 @@ a.mark:focus-visible {
   height: 30px;
   margin-bottom: 16px;
   border-radius: 50%;
-  background: var(--violet-fill);
+  background: var(--green-fill);
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 700;
@@ -574,8 +575,8 @@ a.mark:focus-visible {
   margin-top: auto;
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  background: var(--violet-soft);
-  color: var(--violet-ink);
+  background: var(--green-soft);
+  color: var(--green-ink);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.03em;

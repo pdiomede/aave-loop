@@ -1062,7 +1062,7 @@ Two rules the production nginx imposes on the pages, both enforced by `npm run c
   the coin, platform (`aave.png`, `etherfi.png`, `morpho.jpg`, `jupiter.jpg`, `kamino.jpg`)
   and asset (`eth.png`, `cbbtc.png`, `wbtc.png`, `sol.jpg`, `psol.png`) marks are all
   copies, so a new platform or asset needs its logo copied there and named on the landing
-  page. Opaque square art is drawn to fill its disc (`ASSET_META.fill`, SOL's). The social card (`og9.png`, drawn
+  page. Opaque square art is drawn to fill its disc (`ASSET_META.fill`, SOL's). The social card (`og10.png`, drawn
   from `scripts/og.html` with headless Chrome) names the assets too; redraw it under
   a new name once production has served the old one, since scrapers cache by URL. `scripts/check-calc.mjs` reads every `src`,
   `srcset`, loading `<link>`, `og:image`/`twitter:image` and CSS `url()` of the public

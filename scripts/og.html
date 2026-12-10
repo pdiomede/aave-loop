@@ -1,14 +1,14 @@
 <!doctype html>
 <!--
-  The landing page's social preview, landing/og9.png (1200x630), drawn from this
+  The landing page's social preview, landing/og10.png (1200x630), drawn from this
   file. It is the source, not a page: nothing serves it. Render it with
   headless Chrome from the repository root:
 
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
       --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 \
-      --virtual-time-budget=8000 --screenshot=landing/og10.png "file://$PWD/scripts/og.html"
+      --virtual-time-budget=8000 --screenshot=landing/og11.png "file://$PWD/scripts/og.html"
 
-  Give the result a new name (og10.png, og11.png...) and point both og:image and
+  Give the result a new name (og11.png, og12.png...) and point both og:image and
   twitter:image in landing/index.html at it: X, LinkedIn and Telegram cache a
   preview by its URL, so an image changed in place keeps showing the old one.
   The logos are the copies in landing/, and Inter comes from Google Fonts, so
@@ -25,8 +25,8 @@
     font-family: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
     color: #37373c;
     background:
-      radial-gradient(620px 460px at 1120px 620px, #dcdafd 0%, rgba(220, 218, 253, 0) 70%),
-      linear-gradient(135deg, #ffffff 0%, #ffffff 45%, #f6f5fe 100%);
+      radial-gradient(620px 460px at 1120px 620px, #d3ebd3 0%, rgba(211, 235, 211, 0) 70%),
+      linear-gradient(135deg, #ffffff 0%, #ffffff 45%, #f2f9f2 100%);
     position: relative;
   }
 
@@ -45,8 +45,8 @@
 
   .pills { display: flex; gap: 10px; margin-top: 30px; }
   .pill {
-    padding: 11px 20px; border-radius: 999px; background: #edecfe;
-    color: #584fe6; font-size: 20px; font-weight: 700;
+    padding: 11px 20px; border-radius: 999px; background: #e2f2e2;
+    color: #006400; font-size: 20px; font-weight: 700;
   }
   /* Long and Short, each with the arrow the app marks a trade with. */
   .pill--sides { display: flex; align-items: center; gap: 6px; }
@@ -66,7 +66,7 @@
   .row + .row { margin-top: 26px; padding-top: 24px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
   .label {
     font-size: 15px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
-    color: #584fe6; margin-bottom: 14px;
+    color: #006400; margin-bottom: 14px;
   }
   /* Five platforms and five assets: a row wraps, three marks over two. */
   .marks { display: flex; flex-wrap: wrap; gap: 12px 16px; }
