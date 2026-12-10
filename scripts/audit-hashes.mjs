@@ -4,6 +4,7 @@
  *
  *   node scripts/audit-hashes.mjs           # report only; the ledger is opened read-only
  *   node scripts/audit-hashes.mjs --apply   # also forget the *searched* hashes judged wrong
+ *   node scripts/audit-hashes.mjs --user you@example.com   # one account's trades only (or its #id)
  *
  * Each hash's transaction is fetched on its trade's wallet's chain - Etherscan's
  * proxy calls for Ethereum and Arbitrum, the chain's node for Optimism and,
@@ -36,16 +37,21 @@ import { NETWORK_META, networkOf } from '../lib/address.js';
 
 const args = process.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
-  console.log('Usage: node scripts/audit-hashes.mjs [--apply]');
+  console.log('Usage: node scripts/audit-hashes.mjs [--apply] [--user <email or id>]');
   process.exit(0);
 }
-for (const a of args) {
-  if (a !== '--apply') {
-    console.error(`Unknown argument "${a}". Try --help.`);
+let apply = false;
+let userArg = null;
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === '--apply') apply = true;
+  else if (a === '--user' && args[i + 1] && !args[i + 1].startsWith('--')) userArg = args[++i];
+  else if (a.startsWith('--user=') && a.length > 7) userArg = a.slice(7);
+  else {
+    console.error(a === '--user' ? '--user needs an email or an account id.' : `Unknown argument "${a}". Try --help.`);
     process.exit(1);
   }
 }
-const apply = args.includes('--apply');
 
 const dbFile = setting('DB') || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'myaave.db');
 if (!fs.existsSync(dbFile)) {
@@ -63,6 +69,23 @@ if (!hasTable) {
   process.exit(0);
 }
 
+// One account's trades, when asked: an id, or an address as stored (lowercase).
+let userId = null;
+if (userArg !== null) {
+  const hasUsers = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  const u = hasUsers
+    ? /^\d+$/.test(userArg)
+      ? db.prepare('SELECT id, email FROM users WHERE id = ?').get(Number(userArg))
+      : db.prepare('SELECT id, email FROM users WHERE email = ?').get(userArg.trim().toLowerCase())
+    : null;
+  if (!u) {
+    console.error(`No account "${userArg}". scripts/account.mjs list shows them.`);
+    process.exit(1);
+  }
+  userId = u.id;
+  console.log(`Account #${u.id} ${u.email} only.`);
+}
+
 const rows = db
   .prepare(
     `SELECT s.trade_id, s.stage, s.hash, s.source, t.*, w.name AS wallet_name, w.address AS wallet_address,
@@ -70,9 +93,10 @@ const rows = db
        FROM stage_tx s
        JOIN trades t ON t.id = s.trade_id
        LEFT JOIN wallets w ON w.id = t.wallet_id
+      ${userId === null ? '' : 'WHERE t.user_id = @user'}
       ORDER BY s.trade_id, CASE s.stage WHEN 'borrow' THEN 1 WHEN 'buy' THEN 2 WHEN 'sell' THEN 3 ELSE 4 END`,
   )
-  .all();
+  .all(userId === null ? {} : { user: userId });
 if (!rows.length) {
   console.log('No hashes stored yet.');
   process.exit(0);
