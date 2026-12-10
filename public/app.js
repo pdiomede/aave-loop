@@ -7831,6 +7831,16 @@ function setView(view, { updateHash = true } = {}) {
 
   render();
 
+  // A view chosen from the nav or the account menu opens at its top. The page
+  // is one document, so its scroll was the last view's: from halfway down
+  // Settings, Wallets opened halfway down too, past its first cards. The view
+  // already showing, chosen again, goes to its top too: its redraw shortened
+  // the page for a moment and left the reader at some point between. Only a
+  // choice (`updateHash`): Back and Forward come through `hashchange` with
+  // `updateHash: false`, and there the browser puts each entry's own scroll
+  // back, as a reader going back expects.
+  if (updateHash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+
   // Asked for on every visit, not only the first. An alert can fire while this
   // tab sits open, and a table that goes on calling it ARMED until a reload is
   // worse than one request against a local file.

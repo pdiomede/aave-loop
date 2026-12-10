@@ -25,6 +25,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 
 #### All tabs
 
+- **A view chosen from the nav or the account menu opens at its top;** it kept the last view's scroll, so Wallets opened from halfway down Settings started halfway down.
 - **Settings' passkey rename box and the Confirm it is you password had no label** for a screen reader, shared as their ids were with Profile's and the Password card's fields; the window's error was read as "At least 10 characters.". Each field's id names its form now.
 - **A chat linked after another was unlinked never showed in Settings:** the page waited for the list to grow and kept offering the spent code. It now looks for a chat it did not know when the code was made.
 - **Choosing Wallets or Settings in the account menu dropped focus to the page;** it goes back to the account button.
