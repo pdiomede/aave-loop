@@ -49,6 +49,9 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **A passkey's name drops invisible characters** (zero-width, bidi) and is cut on whole characters, never mid-emoji.
 - **Sign-in pages:** Check your inbox no longer says "check spam" twice, takes focus on its heading, and a reload after signing up no longer opens the form again; a link that has expired offers Ask for a new link and Back to sign in.
 - **The account menu tells a screen reader who is signed in.**
+- **Log out in a tab drawn for another account signs nobody out:** clicked in the second before another tab's sign-in reloaded it, it signed that other account out. The tab reloads as whoever is signed in.
+- **A page that could not read its account as it loaded still names it** from the first answer that lands, and starts over on another tab's sign-in; until a retry worked it named none, so a sign-in elsewhere took its writes.
+- **A ledger page put back by the browser's back-forward cache loads again**, so Back after Log out cannot show it as it was.
 
 #### Alerts tab
 
@@ -72,6 +75,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **`account.mjs list` tells an account waiting for its setup link from a sign-up waiting for its mail**, and `setup-link` says when `APP_BASE_URL` is unset and the link's address is a guess.
 - **`account.mjs disable` and `revoke-sessions` void the account's Telegram link code**, as Settings' sign-out does; one made before `disable` linked a chat again after an `enable` within its ten minutes.
 - **An account name drops invisible characters** (zero-width, bidi overrides, control characters), as a passkey name does: a name of zero-width spaces was accepted as a blank-looking one, and an override reversed the bot's "Linked to" reply and `account.mjs list`.
+- **`claim-legacy.mjs` makes no new account on a ledger already claimed:** run there with another address, it made that account and linked config.env's chats to it.
 - **Sign-ins that work no longer count towards their address's limit:** thirty from one office address in a quarter hour, or fifteen by passkey, locked every account there out. Wrong passwords still count.
 
 ### Removed
@@ -90,6 +94,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **Signing one device out in Settings voids a Telegram link code not used yet**, as signing all the others out does.
 - **A device signed out while it was changing the password changes nothing;** the change landed anyway, signed the owner out everywhere, and only that device knew the new password. Adding a passkey is held to the same rule.
 - **A ledger left open is signed out once idle:** the page's own price poll counted as use, so a tab on screen never reached its 12 idle hours (30 days with Remember me).
+- **A switched-off account gets no session however it signs in:** a passkey sign-in checks the account before the signature, and `account.mjs disable` landing in between left a session that `enable` brought back.
 - **The ledger's page asks for a sign-in however its path is spelt:** `/%69ndex.html` and `/./index.html` served its shell to anyone (no figures, which come from the gated API).
 
 #### Server, scripts and docs

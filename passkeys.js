@@ -208,7 +208,10 @@ passkeyRouter.post(
       logEvent(req, 'signin_failed', u?.id ?? null, 'passkey');
       throw err;
     }
-    startSession(req, res, u.id, Boolean(req.body?.remember));
+    // Switched off between the check above and now: no session (startSession).
+    if (!startSession(req, res, u.id, Boolean(req.body?.remember))) {
+      throw refuse("This account is switched off. Ask the ledger's owner.", 403);
+    }
     // Both of its calls, the options' and this one, back to the address: a
     // sign-in that worked is not what the limit counts (`giveBack`).
     giveBack('passkey:ip', clientOf(req), 2);

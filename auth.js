@@ -313,7 +313,10 @@ function expiryOf(createdAt, remember) {
  * while the account's password is still that one: a sign-in checks the
  * password for a good part of a second, and a reset or password change that
  * landed meanwhile - ending every session - was followed by a new one made
- * with the old password. False when it was not opened.
+ * with the old password. Never for a switched-off account, however it signed
+ * in: a passkey sign-in checks the account, then the signature, and a
+ * `disable` landing in between left a session that `enable` brought back to
+ * life, though `disable` exists to end them all. False when it was not opened.
  */
 export function startSession(req, res, userId, remember, passwordHash = undefined) {
   const token = newToken();
@@ -321,7 +324,7 @@ export function startSession(req, res, userId, remember, passwordHash = undefine
   const opened = prepare(`
     INSERT INTO sessions (user_id, token_hash, remember, created_at, last_seen_at, expires_at, reauth_at, ip, user_agent)
     SELECT @user, @hash, @remember, @now, @now, @expires, @now, @ip, @ua
-     WHERE @any OR EXISTS (SELECT 1 FROM users WHERE id = @user AND password_hash IS @pw AND disabled_at IS NULL)
+     WHERE EXISTS (SELECT 1 FROM users WHERE id = @user AND disabled_at IS NULL AND (@any OR password_hash IS @pw))
   `).run({
     user: userId,
     hash: hashToken(token),
@@ -429,6 +432,11 @@ export function requireUser(req, res, next) {
   if (drawnFor && drawnFor !== String(row.id)) {
     return res.status(401).json({ error: 'Another account signed in on this browser.', auth: true, switched: true });
   }
+  // And says back whose it is, so a page whose /api/me failed as it loaded
+  // learns its account from the first answer that lands, and names it from
+  // then on: until it did, it sent no X-Account, and a sign-in to another
+  // account in the next tab took its writes.
+  res.set('X-Account', String(row.id));
   req.user = { id: row.id, name: row.name, email: row.email };
   req.sessionId = row.session_id;
   req.reauthAt = row.reauth_at;
@@ -685,8 +693,7 @@ authRouter.post(
     }).immediate();
     logEvent(req, 'verify', used.userId);
     // The password was just typed, so this is a sign-in too.
-    if (row.pending_hash && u && !u.disabled_at) {
-      startSession(req, res, u.id, false);
+    if (row.pending_hash && u && !u.disabled_at && startSession(req, res, u.id, false)) {
       return res.json({ ok: true, user: publicUser(u) });
     }
     res.json({ ok: true });
@@ -766,6 +773,13 @@ authRouter.post(
 
 authRouter.post('/auth/signout', (req, res) => {
   const row = sessionOf(req);
+  // As the gate does: a tab drawn for one account, clicking Log out in the
+  // second before another tab's sign-in reloaded it, signed the other account
+  // out. Refused, the page reloads as whoever is signed in now.
+  const drawnFor = req.get('X-Account');
+  if (row && drawnFor && drawnFor !== String(row.id)) {
+    return res.status(401).json({ error: 'Another account signed in on this browser.', auth: true, switched: true });
+  }
   if (row) {
     prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(nowISO(), row.session_id);
     logEvent(req, 'signout', row.id);

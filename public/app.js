@@ -46,7 +46,7 @@ import {
   statusLabel,
 } from '/lib/calc.js';
 import { tradesCsv, csvFileName } from '/lib/csv.js';
-import { initAccount, renderAccountView, leaveAccountView, wireAccountView, accountId, markAccountView } from '/account.js';
+import { initAccount, renderAccountView, leaveAccountView, wireAccountView, accountId, noteAccount, markAccountView } from '/account.js';
 import { statementPdf, statementFileName, closedTrades } from '/lib/statement.js';
 import {
   EARLIEST_DATE,
@@ -1220,6 +1220,9 @@ async function api(path, { background = false, ...options } = {}) {
     cache: 'no-store',
     ...options,
   });
+  // Whose session answered (`requireUser`), for a page that could not read it
+  // from /api/me: see `accountId`.
+  noteAccount(res.headers.get('X-Account'));
   if (res.status === 204) return null;
   const body = await res.json().catch(() => ({}));
   // Signed out underneath the page - the session expired, or was ended from
@@ -1240,6 +1243,8 @@ async function api(path, { background = false, ...options } = {}) {
     err.current = body.current;
     // A 403 that asks the reader to prove it is them again (Settings).
     err.reauth = Boolean(body.reauth);
+    // Another account's session: the page is already reloading (above).
+    err.switched = res.status === 401 && Boolean(body.switched);
     throw err;
   }
   return body;
@@ -8817,6 +8822,13 @@ function trackHeaderHeight() {
 /* ------------------------------------------------------------------- boot */
 
 async function boot() {
+  // A page put back from the back-forward cache runs no script and asks the
+  // server nothing: Back after Log out could show the ledger as it was, to
+  // whoever used the browser next. Loaded again instead, it asks for its
+  // session and goes to sign in without one, or draws whoever's it is now.
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) location.reload();
+  });
   applyTheme(document.documentElement.dataset.theme || 'light', { persist: false });
   followSystemTheme();
   trackHeaderHeight();

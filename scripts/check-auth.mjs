@@ -138,7 +138,7 @@ function browser(ip = `10.0.0.${++ipSeq}`) {
     } catch {
       /* not JSON */
     }
-    return { status: res.status, data, setCookie, location: res.headers.get('location') };
+    return { status: res.status, data, setCookie, location: res.headers.get('location'), account: res.headers.get('x-account') };
   };
   return b;
 }
@@ -389,6 +389,29 @@ await check('a page drawn for one account cannot write as another that signed in
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM trades t JOIN users u ON u.id = t.user_id WHERE u.email = 'bea@example.com'").get().n, 0);
 });
 
+await check('Log out from a page drawn for one account leaves alone another that signed in since', async () => {
+  // The stale tab's Log out, in the second before another tab's sign-in
+  // reloaded it, signed that other account out.
+  const tab = browser();
+  const ann = (await tab.call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW })).data.user;
+  await tab.call('POST', '/api/auth/signin', { email: 'bea@example.com', password: PW });
+  const bea = (await tab.call('GET', '/api/me')).data;
+  const r = await tab.call('POST', '/api/auth/signout', {}, { 'X-Account': String(ann.id) });
+  assert.equal(r.status, 401);
+  assert.equal(r.data.switched, true, 'the page reloads as whoever is signed in now');
+  assert.equal((await tab.call('GET', '/api/me')).status, 200, "Bea is still signed in");
+  assert.equal((await tab.call('POST', '/api/auth/signout', {}, { 'X-Account': String(bea.id) })).status, 204, 'her own page signs her out');
+  assert.equal((await tab.call('GET', '/api/me')).status, 401);
+});
+
+await check('every gated answer names its account, so a page whose /api/me failed can name it from then on', async () => {
+  const tab = browser();
+  const ann = (await tab.call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW })).data.user;
+  for (const url of ['/api/trades', '/api/wallets', '/api/me']) assert.equal((await tab.call('GET', url)).account, String(ann.id), url);
+  assert.equal((await browser().call('GET', '/api/trades')).account, null, 'no session, no account');
+  assert.equal((await tab.call('GET', '/api/trades', undefined, { 'X-Account': '999999' })).account, null, 'nor on a refusal');
+});
+
 /* ------------------------------------------------------------- sessions */
 
 await check('sessions are listed with this one marked, and signing the others out ends them', async () => {
@@ -594,6 +617,29 @@ await check("a switched-off account's alerts chat taken by another passes its al
   assert.equal(db.prepare("SELECT user_id FROM telegram_links WHERE chat_id = '777'").get().user_id, takerId);
   assert.equal(db.prepare("SELECT alerts FROM telegram_links WHERE chat_id = '-778'").get().alerts, 1);
   assert.ok(off);
+});
+
+await check('a switched-off account gets no session, however it signed in, and none comes back with enable', async () => {
+  // A passkey sign-in checks the account, then the signature; a disable
+  // landing in between left a session that enable brought back to life.
+  const email = 'off-race@example.com';
+  await account(email);
+  assert.equal(script('account.mjs', ['disable', '--email', email]).status, 0);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  const opened = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `const { startSession } = await import('./auth.js');
+       console.log(JSON.stringify(startSession({ headers: {}, ip: '10.9.9.9' }, { append() {} }, ${id}, false)));`,
+    ],
+    { cwd: root, env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: dbFile, ETHROUNDTRIP_CONFIG: openConfig }, encoding: 'utf8' },
+  );
+  assert.equal(opened.status, 0, opened.stderr);
+  assert.equal(opened.stdout.trim().split('\n').pop(), 'false');
+  assert.equal(script('account.mjs', ['enable', '--email', email]).status, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND revoked_at IS NULL').get(id).n, 0);
 });
 
 await check('account.mjs makes an account whose one-time link chooses its password and confirms it', async () => {
@@ -978,6 +1024,14 @@ await check('claim-legacy gives the ownerless rows to one account, a dry run wri
   const rerun = run('--apply');
   assert.equal(rerun.status, 0, rerun.stderr);
   assert.match(rerun.stdout, /0 trades, 0 wallets/);
+  assert.deepEqual(look.prepare('SELECT chat_id FROM telegram_links').all().map((x) => x.chat_id), ['77']);
+
+  // Another address on the ledger now claimed has nothing to take: it made
+  // that account and linked config.env's chats to it.
+  const stranger = script('claim-legacy.mjs', ['--email', 'stranger@example.com', '--apply'], { ETHROUNDTRIP_DB: legacy, ETHROUNDTRIP_CONFIG: cfg });
+  assert.notEqual(stranger.status, 0);
+  assert.match(stranger.stdout + stranger.stderr, /nothing for stranger@example.com to claim/);
+  assert.equal(look.prepare("SELECT COUNT(*) AS n FROM users WHERE email = 'stranger@example.com'").get().n, 0);
   assert.deepEqual(look.prepare('SELECT chat_id FROM telegram_links').all().map((x) => x.chat_id), ['77']);
   look.close();
 

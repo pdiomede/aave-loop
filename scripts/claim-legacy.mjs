@@ -13,7 +13,8 @@
  * TELEGRAM_OWNER_ID for commands), carrying /watch across if it was on.
  *
  * Only rows with no owner are touched, so running it again changes nothing,
- * and another account's rows never move. All in one transaction: a dry run is
+ * and another account's rows never move. On a ledger already claimed it makes
+ * no new account: every row has an owner, and there is nothing to give it. All in one transaction: a dry run is
  * the same run rolled back, so it reports exactly what --apply would do, and
  * a check that fails at the end undoes everything.
  *
@@ -61,6 +62,17 @@ try {
       let user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
       if (user?.disabled_at) throw new Error(`The account for ${email} is switched off. Turn it on first: node scripts/account.mjs enable --email ${email}`);
       const made = !user;
+      // A ledger already claimed - every row has an owner, and accounts exist -
+      // has nothing for a new account to take. Run there with another
+      // address, it made that account and linked config.env's chats to it,
+      // so whoever the address was got the bot's answers in those chats.
+      const ownerless =
+        count('SELECT COUNT(*) AS n FROM trades WHERE user_id IS NULL') + count('SELECT COUNT(*) AS n FROM wallets WHERE user_id IS NULL');
+      if (made && !ownerless && count('SELECT COUNT(*) AS n FROM users')) {
+        throw new Error(
+          `Every trade and wallet already has an owner, so there is nothing for ${email} to claim, and no account was made or chat linked. To open an account: node scripts/account.mjs create --email ${email}`,
+        );
+      }
       if (made) {
         const id = db
           .prepare('INSERT INTO users (name, email, created_at, updated_at) VALUES (?, ?, ?, ?)')

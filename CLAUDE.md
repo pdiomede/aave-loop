@@ -394,9 +394,12 @@ server.js); only `/api/version` and the sign-in routes are not.
   refused before its challenge is spent, is posted again with the same answer after the
   proof.
 - **A page names its account** (`X-Account`, from `accountId()` in account.js), and a
-  request whose cookie is another's is refused 401 `switched`: a tab left open under
-  one account wrote into another's after a sign-in elsewhere in the browser. The page
-  reloads on that, and on another tab's sign-in or sign-out (`storage`).
+  request whose cookie is another's is refused 401 `switched`, Log out included: a tab
+  left open under one account wrote into another's after a sign-in elsewhere in the
+  browser. The page reloads on that, and on another tab's sign-in or sign-out
+  (`storage`). Every gated answer sends `X-Account` back, so a page whose `/api/me`
+  failed as it loaded names the first account that answered it (`noteAccount`).
+  No session opens for a switched-off account by any route (`startSession`).
 - **No answer says whether an address has an account.** Sign-up always answers "check
   your inbox" (an existing address gets an "already registered" mail); forgot always
   answers the same; a failed sign-in reads the same either way. Every sign-up keeps
@@ -444,7 +447,8 @@ linked again by another. `TELEGRAM_CHAT_ID` / `TELEGRAM_OWNER_ID` are read only 
 **Scripts**: `claim-legacy.mjs` gives every ownerless trade and wallet to one account in
 one transaction (a dry run is the same run rolled back, on a copy if the ledger is
 from before 4.0.0, since opening one upgrades it) and links config.env's chats only on
-the run that claims rows. `account.mjs setup-link` prints a one-time link to choose a
+the run that claims rows; on a ledger already claimed (no ownerless row, accounts
+there) it makes no account at all. `account.mjs setup-link` prints a one-time link to choose a
 password: how the owner's account is first opened, with no mail needed. Both open the
 ledger through `scripts/open-ledger.mjs`.
 
@@ -1047,7 +1051,7 @@ now, with at most one example. It was condensed by half, so do not grow it back.
 
 The ledger binds loopback and, since 4.0.0, signs its readers in itself (see Accounts
 and ownership); in production nginx serves `landing/` at `/` and proxies the rest to
-the app, with basic auth in front until the cutover in NEXT.md removes it, and the
+the app (the basic auth that stood in front went at the 4.0.0 cutover), and the
 systemd service runs as a different user from the one that owns the checkout. A Host
 allow-list blocks DNS rebinding — a page on the internet pointing its own hostname at
 127.0.0.1 fails it. `config.env` holds the Telegram token, is gitignored, and every

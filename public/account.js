@@ -53,6 +53,7 @@ export async function initAccount(helpers) {
   // Wired first: a boot whose /api/me failed left a menu that never opened,
   // with no way to sign out.
   wireMenu();
+  watchStorage();
   try {
     me = await api('/api/me');
   } catch (err) {
@@ -66,8 +67,20 @@ export async function initAccount(helpers) {
   return adopt();
 }
 
-/** The account this page was drawn for, sent with every request (app.js). */
-export const accountId = () => me?.id ?? null;
+/**
+ * The account this page was drawn for, sent with every request (app.js):
+ * /api/me's, or while that has not answered, the one the first answer that
+ * landed named (`noteAccount`). With neither, a page whose /api/me failed at
+ * boot sent no X-Account until a retry worked, and a sign-in to another
+ * account in the next tab meanwhile took this page's writes.
+ */
+export const accountId = () => me?.id ?? seenId;
+let seenId = null;
+
+/** Every gated answer's `X-Account`; the first one is kept (app.js's api). */
+export function noteAccount(id) {
+  if (seenId === null && id) seenId = String(id);
+}
 
 function adopt() {
   let last = null;
@@ -92,17 +105,24 @@ function adopt() {
     /* ignore */
   }
   drawWho();
-  // Another tab signing in or out changes the stored reader: this page then
-  // starts over as whoever is signed in now (or goes to sign in), rather
-  // than go on writing its saved choices for the next reader to inherit.
-  if (!watchingStorage) {
-    watchingStorage = true;
-    window.addEventListener('storage', (e) => {
-      if ((e.key === 'ethroundtrip-user' || e.key === null) && e.newValue !== String(me?.id)) location.reload();
-    });
-  }
   if (drawnAccountView()) card('profile');
   return true;
+}
+
+/**
+ * Another tab signing in or out changes the stored reader: this page then
+ * starts over as whoever is signed in now (or goes to sign in), rather than
+ * go on writing its saved choices for the next reader to inherit. Listened
+ * for from the start, not once /api/me answers: a page whose boot read failed
+ * never heard another tab's sign-in. Until it knows its account, any change
+ * starts it over.
+ */
+function watchStorage() {
+  if (watchingStorage) return;
+  watchingStorage = true;
+  window.addEventListener('storage', (e) => {
+    if ((e.key === 'ethroundtrip-user' || e.key === null) && e.newValue !== String(accountId())) location.reload();
+  });
 }
 
 let watchingStorage = false;
@@ -116,7 +136,11 @@ function drawWho() {
 async function signOut() {
   try {
     await api('/api/auth/signout', { method: 'POST', body: '{}' });
-  } catch {
+  } catch (err) {
+    // Another account signed in on another tab: the server signed nobody out
+    // and api() is reloading this page as that one. Its saved choices are not
+    // this page's to forget.
+    if (err.switched) return;
     /* the cookie may already be gone; the sign-in page is the place either way */
   }
   forgetSavedChoices();
