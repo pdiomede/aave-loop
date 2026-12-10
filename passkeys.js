@@ -27,13 +27,16 @@ import {
   clientOf,
   deviceOf,
   forgetTries,
+  giveBack,
   limit,
   logEvent,
   needRecentAuth,
   publicUser,
   refreshSession,
   requireUser,
+  signedOut,
   startSession,
+  stillSignedIn,
 } from './auth.js';
 import { sendMail } from './mail.js';
 
@@ -206,6 +209,9 @@ passkeyRouter.post(
       throw err;
     }
     startSession(req, res, u.id, Boolean(req.body?.remember));
+    // Both of its calls, the options' and this one, back to the address: a
+    // sign-in that worked is not what the limit counts (`giveBack`).
+    giveBack('passkey:ip', clientOf(req), 2);
     logEvent(req, 'signin', u.id, 'passkey');
     res.json({ user: publicUser(u) });
   }),
@@ -325,6 +331,10 @@ passkeyRouter.post(
     const name = cleanPasskeyName(req.body?.name, deviceOf(req.get('user-agent')));
     try {
       db.transaction(() => {
+        // A passkey is a way back in, so not from a session signed out (or an
+        // account switched off) while its answer was checked, as a password
+        // change is not (`stillSignedIn`).
+        if (!stillSignedIn(req)) throw signedOut();
         const count = prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').get(req.user.id).n;
         if (count >= PER_USER_MAX) throw refuse(`An account can keep up to ${PER_USER_MAX} passkeys. Remove one first.`);
         prepare(`

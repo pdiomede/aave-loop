@@ -2185,7 +2185,11 @@ app.use((err, _req, res, _next) => {
   // Refusals from auth.js, written for the reader: a wrong field, too many
   // tries, a change that needs the password again.
   if (err && err.public && Number.isInteger(err.status)) {
-    return res.status(err.status).json({ error: err.message, field: err.field, reauth: err.reauth || undefined });
+    // `auth`: signed out under the request (`signedOut`), so the page goes to
+    // sign in as it does on the gate's own 401.
+    return res
+      .status(err.status)
+      .json({ error: err.message, field: err.field, reauth: err.reauth || undefined, auth: err.auth || undefined });
   }
   if (err instanceof BadRequest) {
     return res.status(400).json({ error: err.message, field: err.field });

@@ -1091,6 +1091,91 @@ await check('a claim refused on a wallet clash names the wallet and does not say
   assert.doesNotMatch(r.stderr, /Rows given to it/);
 });
 
+/* ---------------------------------------------------- multi-user edges */
+
+await check('a password change from a device signed out while it hashed changes nothing', async () => {
+  // The intruder knows the password and starts a change; the owner signs
+  // that device out meanwhile. The change landed anyway, signed the owner
+  // out everywhere, and only its maker knew the new password.
+  const email = 'race-change@example.com';
+  const owner = await account(email);
+  const intruder = browser();
+  await intruder.call('POST', '/api/auth/signin', { email, password: PW });
+  const theirs = (await owner.call('GET', '/api/me/sessions')).data.find((s) => !s.current);
+  const NEW = 'the intruders choice';
+  const change = intruder.call('POST', '/api/me/password', { current: PW, password: NEW, confirm: NEW });
+  await wait(30);
+  assert.equal((await owner.call('DELETE', `/api/me/sessions/${theirs.id}`)).status, 204);
+  const r = await change;
+  assert.equal(r.status, 401);
+  assert.equal(r.data.auth, true, 'the page goes to sign in');
+  assert.equal((await owner.call('GET', '/api/me')).status, 200, 'the owner is still signed in');
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: NEW })).status, 401);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: PW })).status, 200);
+});
+
+await check("account.mjs disable and revoke-sessions void the account's Telegram link code", async () => {
+  // Refused while the account was off, a code made before `disable` linked a
+  // chat again once `enable` came inside its ten minutes; and one made on a
+  // device the script signed out stayed good, as Settings' sign-out no longer
+  // leaves it.
+  const email = 'offcode@example.com';
+  const b = await account(email);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  const open = () => db.prepare('SELECT COUNT(*) AS n FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').get(id).n;
+  assert.equal((await b.call('POST', '/api/me/telegram/code', {})).status, 200);
+  assert.equal(script('account.mjs', ['disable', '--email', email]).status, 0);
+  assert.equal(script('account.mjs', ['enable', '--email', email]).status, 0);
+  assert.equal(open(), 0, 'disable voids it');
+  const c = browser();
+  await c.call('POST', '/api/auth/signin', { email, password: PW });
+  await wait(3100); // past the gap between two codes of one account
+  assert.equal((await c.call('POST', '/api/me/telegram/code', {})).status, 200);
+  assert.equal(open(), 1);
+  assert.equal(script('account.mjs', ['revoke-sessions', '--email', email]).status, 0);
+  assert.equal(open(), 0, 'revoke-sessions voids it');
+});
+
+await check('a name keeps no invisible or bidi characters, and a blank-looking one is refused', async () => {
+  const b = browser();
+  const r = await b.call('POST', '/api/auth/register', { name: '​​', email: 'zw@example.com', password: PW, confirm: PW });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.field, 'name');
+  const named = await account('bidi@example.com');
+  const p = await named.call('PATCH', '/api/me', { name: 'Ann‮moc.elpmaxe\u0085' });
+  assert.equal(p.status, 200);
+  assert.equal(p.data.name, 'Annmoc.elpmaxe', JSON.stringify(p.data.name));
+});
+
+await check("a page's own timers do not keep its session alive", async () => {
+  // A ledger left open on a screen polled the prices every five minutes, and
+  // each poll slid the session: it never reached its 12 idle hours.
+  const email = 'idle@example.com';
+  const b = await account(email);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const stale = () => db.prepare("UPDATE sessions SET last_seen_at = '2026-01-01T00:00:00.000Z', expires_at = ? WHERE user_id = ?").run(soon, id);
+  const ends = () => db.prepare('SELECT expires_at FROM sessions WHERE user_id = ? AND revoked_at IS NULL').get(id).expires_at;
+  stale();
+  assert.equal((await b.call('GET', '/api/prices', undefined, { 'X-Background': '1' })).status, 200);
+  assert.equal(ends(), soon, 'a background poll does not slide the session');
+  assert.equal((await b.call('GET', '/api/me')).status, 200);
+  assert.ok(Date.parse(ends()) > Date.now() + 3_600_000, "the reader's own request does");
+});
+
+await check('sign-ins that work never fill the limit of the address they come from', async () => {
+  // Thirty people in one office (one address to nginx) signing in in a
+  // quarter hour locked every account there out, right password or not.
+  const email = 'office@example.com';
+  await account(email);
+  const ip = '10.200.0.1';
+  for (let i = 0; i < 31; i += 1) assert.equal((await browser(ip).call('POST', '/api/auth/signin', { email, password: PW })).status, 200, `sign-in ${i + 1}`);
+  assert.equal((await browser(ip).call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW })).status, 200);
+  // Wrong ones still count.
+  for (let i = 0; i < 30; i += 1) await browser(ip).call('POST', '/api/auth/signin', { email: `nobody${i}@example.com`, password: 'a wrong guess' });
+  assert.equal((await browser(ip).call('POST', '/api/auth/signin', { email, password: PW })).status, 429);
+});
+
 /* ------------------------------------------------------------------ the end */
 
 db.close();

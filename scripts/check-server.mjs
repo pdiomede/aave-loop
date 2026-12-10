@@ -4591,6 +4591,47 @@ await check('an /unwatch that a later /watch replaced does not stop the reports'
   assert.equal(watchingIn(77), true);
 });
 
+await check("a chat unlinked, or its account switched off, while a batch is answered gets nothing more of that account's", async () => {
+  // Each chat's link was read once for the batch, and the batch answers one
+  // command after another: a /holding after the unlink still went to the chat
+  // with the positions of the account that had just let it go.
+  const { unlink, setWatch } = await import('../tglinks.js');
+  const bot = await import('../bot.js');
+  const date = Math.floor(Date.now() / 1000);
+  const say = (id, text, chat) => mock.updates.push({ update_id: id, message: { chat: { id: chat }, text, date } });
+  const who = addUser('leaving@example.com');
+  holding(who);
+  const link = linkChat(who, 91, 1);
+  say(6001, '/price', 91);
+  say(6002, '/holding', 91);
+  mock.sent.length = 0;
+  mock.sentTo.length = 0;
+  mock.tgDuring = () => unlink(who, link);
+  await bot.runBotTick();
+  mock.tgDuring = null;
+  assert.deepEqual(mock.sentTo.filter((c) => c === '91'), ['91'], 'the /price before the unlink, and nothing after it');
+
+  // /watch the same way: the list is read once per tick, before every send,
+  // and an account switched off during an earlier report still got its own.
+  const off = addUser('switched@example.com');
+  holding(off);
+  holding();
+  const first = linkChat(OWNER, 93, 0);
+  const second = linkChat(off, 94, 1);
+  setWatch(first, true, 60_000);
+  setWatch(second, true, 60_000);
+  prepare('UPDATE telegram_watch SET next_at = ? WHERE link_id = ?').run(new Date(Date.now() - 2000).toISOString(), first);
+  prepare('UPDATE telegram_watch SET next_at = ? WHERE link_id = ?').run(new Date(Date.now() - 1000).toISOString(), second);
+  mock.sent.length = 0;
+  mock.sentTo.length = 0;
+  mock.tgDuring = () => prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(new Date().toISOString(), off);
+  await bot.runBotTick();
+  mock.tgDuring = null;
+  assert.ok(mock.sentTo.includes('93'));
+  assert.ok(!mock.sentTo.includes('94'), 'no report to a switched-off account');
+  setWatch(first, false);
+});
+
 /* ------------------------------------------------------------------ the end */
 
 closeDb();

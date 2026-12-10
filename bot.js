@@ -412,7 +412,9 @@ async function tickWatch() {
     // lease is still ours and the report still due. A tick that outlasted its
     // lease used to send regardless - its write matched nothing, the deadline
     // did not move, and the copy that took the lease over sent the same
-    // report again.
+    // report again. Nor to a switched-off account's chat: the list is read
+    // once, before every send of the tick, and an account switched off
+    // during an earlier one still got its report.
     if (!db.open) return;
     const now = nowISO();
     const claimed =
@@ -420,6 +422,8 @@ async function tickWatch() {
         UPDATE telegram_watch SET next_at = @next
          WHERE link_id = @link AND next_at <= @now
            AND EXISTS (SELECT 1 FROM bot_state WHERE id = 1 AND holder = @me AND lease_until > @now)
+           AND EXISTS (SELECT 1 FROM telegram_links l JOIN users u ON u.id = l.user_id
+                        WHERE l.id = @link AND u.disabled_at IS NULL)
       `).run({ next: new Date(Date.now() + WATCH_MS).toISOString(), now, me: ME, link: w.link_id }).changes === 1;
     if (!claimed) continue;
     // Only while something is held: the report is for deciding when to sell.
@@ -497,7 +501,8 @@ async function handle(updates) {
   // Pending from the first update: a shutdown during the wait for the bot's
   // name below must put the whole batch back, not none of it.
   pendingFrom = updates[0]?.update_id ?? null;
-  // Each chat's link, read once for the batch.
+  // Each chat's link, read once for the batch: only to find each chat's last
+  // word below. Every command is answered from a fresh read.
   const links = new Map();
   const linkOf = (chat) => {
     if (!links.has(chat)) links.set(chat, linkOfChat(chat));
@@ -573,7 +578,11 @@ async function handle(updates) {
       continue;
     }
 
-    const link = linkOf(from);
+    // Read for this command, not once for the batch: a batch answers one
+    // command after another, each send up to ten seconds, and a chat unlinked
+    // (or its account switched off) partway through was still answered with
+    // the account's positions from the batch's first look.
+    const link = linkOfChat(from);
     if (!link) {
       if (!state.seenForeign.has(from)) {
         state.seenForeign.add(from);
@@ -623,7 +632,13 @@ async function handle(updates) {
     handledIn.set(from, handled(from) + 1);
     pendingFrom = update.update_id;
     try {
-      await reply(await textFor(command, link), from);
+      const text = await textFor(command, link);
+      // And again once the answer is written, which for /holding and /summary
+      // waits on prices and rates: it goes only to a chat still linked to the
+      // account it was written for.
+      const still = linkOfChat(from);
+      if (still?.id !== link.id || still.user_id !== link.user_id) continue;
+      await reply(text, from);
     } catch (err) {
       console.error(`Could not answer /${command}:`, redact(err.message));
     }

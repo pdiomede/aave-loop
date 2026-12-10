@@ -1204,10 +1204,17 @@ const state = {
 
 /* --------------------------------------------------------------- api calls */
 
-async function api(path, options = {}) {
+// `background`: asked by a timer, not by the reader (the price poll and what
+// rides it), so the server does not count it as use of the session: polled
+// alive, a page left open on a screen was never signed out for being idle.
+async function api(path, { background = false, ...options } = {}) {
   const who = accountId();
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(who == null ? {} : { 'X-Account': String(who) }) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(who == null ? {} : { 'X-Account': String(who) }),
+      ...(background ? { 'X-Background': '1' } : {}),
+    },
     // These are live figures. Never let the browser answer from its cache, or
     // the ledger can show numbers that were already superseded.
     cache: 'no-store',
@@ -1260,12 +1267,12 @@ const withoutDerived = ({ derived, ...row }) => row;
 let loadSeq = 0;
 let writeSeq = 0;
 
-async function loadTrades() {
+async function loadTrades({ background = false } = {}) {
   const seq = ++loadSeq;
   const wroteAt = writeSeq;
   // The rows alone (`?derived=0`): the figures are worked out here, so the
   // server's were derived and sent only to be dropped.
-  const rows = (await api('/api/trades?derived=0')).map(withoutDerived);
+  const rows = (await api('/api/trades?derived=0', { background })).map(withoutDerived);
   if (seq !== loadSeq || wroteAt !== writeSeq) return false;
   state.trades = rows;
   state.loaded = true;
@@ -1318,11 +1325,11 @@ async function loadAlerts({ refresh = false } = {}) {
 let alertLogSeq = 0;
 let alertWriteSeq = 0;
 
-async function loadAlertLog() {
+async function loadAlertLog({ background = false } = {}) {
   const seq = ++alertLogSeq;
   const wroteAt = alertWriteSeq;
   try {
-    const rows = (await api('/api/alerts/log')).alerts || [];
+    const rows = (await api('/api/alerts/log', { background })).alerts || [];
     // Overtaken by a newer load, or superseded by a write made while this was
     // on the wire. Either way this answer describes a list that no longer is.
     if (seq !== alertLogSeq || wroteAt !== alertWriteSeq) return;
@@ -1522,7 +1529,7 @@ async function pickUpServerRates() {
   if (!waiting) return;
   ratePollAt = Date.now();
   const before = rateSignature(state.trades);
-  if (!(await loadTrades())) return;
+  if (!(await loadTrades({ background: true }))) return;
   if (rateSignature(state.trades) === before) return;
   // Stats has nothing to type into - year tabs, fold buttons, the export
   // buttons, each kept by its key through the redraw (`setKeepingFocus`) - so
@@ -1548,7 +1555,7 @@ const alertsSignature = () =>
 async function pickUpFiredAlerts() {
   if (!alertsChanged && Object.keys(state.alerts ?? {}).length === 0) return;
   const before = alertsSignature();
-  await loadAlertLog();
+  await loadAlertLog({ background: true });
   if (alertsSignature() !== before) alertsChanged = true;
   if (!alertsChanged || document.querySelector('dialog[open]')) return;
   if (state.view === 'alerts') {
@@ -1595,7 +1602,7 @@ function refreshAlertMarks() {
 async function loadPrices() {
   const seq = ++priceSeq;
   try {
-    const body = await api('/api/prices');
+    const body = await api('/api/prices', { background: true });
     if (seq !== priceSeq) return;
     if (Number.isFinite(body?.pollMs) && body.pollMs >= 30_000) pricePollMs = body.pollMs;
     if (Number.isFinite(body?.freshMs) && body.freshMs > 0) priceFreshMs = body.freshMs;
@@ -1658,7 +1665,7 @@ async function loadFxNow() {
   const today = todayISO();
   const got = await Promise.all(
     wanted.map((c) =>
-      api(`/api/fx/rate?currency=${encodeURIComponent(c)}&date=${today}`)
+      api(`/api/fx/rate?currency=${encodeURIComponent(c)}&date=${today}`, { background: true })
         .then((body) => [c, body?.rate])
         .catch(() => [c, null]),
     ),

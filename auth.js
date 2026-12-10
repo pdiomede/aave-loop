@@ -82,11 +82,17 @@ const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
 // The one reading of an address, shared with the scripts (lib/input.js).
 export { normalEmail };
 
-/** A display name: trimmed, one line, no control characters. */
+/**
+ * A display name: trimmed, one line, no control or format characters. Format
+ * characters (zero-width, bidi overrides) go as a passkey name's do: kept, a
+ * name of two zero-width spaces was accepted as a blank-looking one, and a
+ * right-to-left override reversed the rest of the line wherever the name is
+ * printed - the bot's "Linked to ...'s account" in a group, `account.mjs list`
+ * in the owner's terminal. C1 controls too, which a terminal may act on.
+ */
 export function cleanName(raw) {
   if (typeof raw !== 'string') return null;
-  // eslint-disable-next-line no-control-regex
-  const name = raw.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const name = raw.normalize('NFC').replace(/\p{Cc}/gu, ' ').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
   return name && name.length <= NAME_MAX ? name : null;
 }
 
@@ -179,6 +185,18 @@ export function overLimit(kind, who) {
 
 /** Forgets the tries of `kind` for `who`, after a sign-in that worked. */
 export const forgetTries = (kind, who) => buckets.delete(`${kind}:${who}`);
+
+/**
+ * Gives `n` tries of `kind` back to `who`: a sign-in that worked is not one
+ * the limit is for. Counted, thirty people signing in from one office (one
+ * address, as nginx sees it) in a quarter hour - or one passkey sign-in each
+ * for fifteen, as each costs two calls - locked every account there out for
+ * the rest of it, right password or not. Only what was counted is given back.
+ */
+export function giveBack(kind, who, n = 1) {
+  const b = buckets.get(`${kind}:${who}`);
+  if (b && b.until > Date.now()) b.n = Math.max(0, b.n - n);
+}
 
 /**
  * Who a limit counts a request against: its IPv4 address, or its IPv6
@@ -364,7 +382,13 @@ export function sessionOf(req, res = null) {
   if (!token) return null;
   const row = selectSession().get(hashToken(token), nowISO());
   if (!row) return null;
-  if (Date.now() - Date.parse(row.last_seen_at) >= TOUCH_MS) {
+  // A page's own timers (`X-Background`: the price poll and what rides it,
+  // the Telegram card's wait for a linked chat) are not someone using it. Slid
+  // by them, a ledger left open on a screen polled its session alive every
+  // five minutes and never reached its 12 idle hours, nor a remembered one
+  // its 30 days: a shared computer stayed signed in until the 90-day cap.
+  const background = req.get?.('X-Background') === '1';
+  if (!background && Date.now() - Date.parse(row.last_seen_at) >= TOUCH_MS) {
     const expires = expiryOf(row.created_at, row.remember);
     try {
       const moved = prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ? AND revoked_at IS NULL').run(
@@ -410,6 +434,32 @@ export function requireUser(req, res, next) {
   req.reauthAt = row.reauth_at;
   req.remember = Boolean(row.remember);
   next();
+}
+
+/**
+ * Whether `req`'s session still holds now, read again inside the write that
+ * needs it. The gate read it when the request came in, and a password change
+ * then hashes for most of a second: a device signed out from another (or by
+ * a password change there, or `account.mjs disable`) meanwhile still changed
+ * the password and signed the owner out everywhere, whoever held it knowing
+ * the new one.
+ */
+export function stillSignedIn(req) {
+  return Boolean(
+    prepare(`
+      SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL
+    `).get(req.sessionId, nowISO()),
+  );
+}
+
+/** The gate's own 401, thrown from a route: the page goes to sign in. */
+export function signedOut() {
+  const err = new Error('Sign in to continue.');
+  err.status = 401;
+  err.auth = true;
+  err.public = true;
+  return err;
 }
 
 /** True when the reader signed in, or proved it again, in the last ten minutes. */
@@ -708,6 +758,7 @@ authRouter.post(
       return res.status(401).json({ error: SIGNIN_FAILED });
     }
     forgetTries('signin:email', `${email}|${clientOf(req)}`);
+    giveBack('signin:ip', clientOf(req));
     logEvent(req, 'signin', u.id, 'password');
     res.json({ user: publicUser(u) });
   }),
@@ -843,6 +894,8 @@ authRouter.post(
     const hash = await hashPassword(password);
     const now = nowISO();
     db.transaction(() => {
+      // Signed out while the hashes ran: not this session's change to make.
+      if (!stillSignedIn(req)) throw signedOut();
       prepare('UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?').run(hash, now, now, u.id);
       revokeSessions(u.id, req.sessionId);
       // A link code not used yet is someone's way to add a chat; it goes too.

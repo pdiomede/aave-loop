@@ -634,7 +634,8 @@ function watchCode() {
       return;
     }
     try {
-      const t = await api('/api/me/telegram');
+      // A timer's question, not the reader's (`background` in app.js).
+      const t = await api('/api/me/telegram', { background: true });
       const added = t.chats.filter((c) => !known.has(c.id));
       if (added.length) {
         state.telegram = t;

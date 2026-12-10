@@ -67,6 +67,7 @@ function needUser() {
 }
 
 const n = (sql, id) => db.prepare(sql).get(id).n;
+const voidLinkCodes = (userId) => db.prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(userId);
 const pl = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 switch (command) {
@@ -137,6 +138,9 @@ switch (command) {
         // Every link it had is void, so one that leaked is no way back in
         // after `enable` either.
         db.prepare('UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(nowISO(), u.id);
+        // And its Telegram link code: refused while it is off, it linked a
+        // chat again once `enable` came inside its ten minutes.
+        voidLinkCodes(u.id);
         return revokeSessions(u.id);
       })
       .immediate();
@@ -151,7 +155,12 @@ switch (command) {
   }
   case 'revoke-sessions': {
     const u = needUser();
-    const ended = revokeSessions(u.id);
+    // As Settings' "sign out the other devices" does: a link code asked for
+    // on a device signed out here could otherwise still link a chat.
+    const ended = db.transaction(() => {
+      voidLinkCodes(u.id);
+      return revokeSessions(u.id);
+    }).immediate();
     console.log(`${ended} session${ended === 1 ? '' : 's'} of ${u.email} ended.`);
     break;
   }
