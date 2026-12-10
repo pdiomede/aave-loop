@@ -591,6 +591,9 @@ a.mark:focus-visible {
 
 /* ------------------------------------------------------------------- cta */
 
+/* The 404 page's panel. The landing page's closing "Open the ledger" panel
+   that used it too was taken off in 4.0.0, by the owner's choice: the hero's
+   own button already opens the ledger. */
 .cta {
   padding: 74px 0 84px;
   text-align: center;
@@ -607,20 +610,6 @@ a.mark:focus-visible {
   max-width: 52ch;
   color: var(--text-muted);
   font-size: 16.5px;
-}
-
-/* One sentence that should not break, on a panel whose job is to be acted on
-   rather than read down. It comes to 54ch and the measure above is 52, so it
-   wrapped with the last word alone on a line of its own.
-
-   Sized to its content rather than to a wider measure, because a number tuned
-   to fit this exact wording breaks again silently the moment the wording
-   changes. `fit-content` caps itself at the container, so a phone still wraps
-   it and fills the width; nothing here depends on how long the sentence is.
-   The 404 page keeps the reading measure: its copy is a paragraph. */
-.cta__sub--oneline {
-  width: fit-content;
-  max-width: 100%;
 }
 
 /* ------------------------------------------------------------------- 404 */

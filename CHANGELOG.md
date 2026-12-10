@@ -51,6 +51,12 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **Node 20 or later.**
 - **A release from before 4.0.0 will not start on a ledger 4.0.0 has opened** (it stops on `idx_wallets_name`); it used to start, unguarded, and send every account's alerts to one chat.
 
+### Removed
+
+#### Landing page
+
+- **The closing "Open the ledger" panel** and its Ask for Access button; the hero's button opens the ledger.
+
 ## [3.1.3] - 2026-12-09
 
 ### Added
