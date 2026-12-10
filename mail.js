@@ -115,12 +115,19 @@ const KINDS = {
     title: 'Reset your password',
     intro: ['Use the button below to choose a new password.'],
     action: { label: 'Choose a new password', href: d.link },
-    after: ['The link works once and for 30 minutes. Every device signed in to the account will be signed out. If you did not ask for this, ignore this email.'],
+    after: [
+      'The link works once and for 30 minutes. Every device signed in to the account will be signed out, and its passkeys removed. If you did not ask for this, ignore this email.',
+    ],
   }),
   passwordChanged: (d) => ({
     subject: 'Your ETH Roundtrip password was changed',
     title: 'Your password was changed',
-    intro: [`The password of your account was changed on ${d.when} (UTC).`],
+    intro: [
+      `The password of your account was changed on ${d.when} (UTC).`,
+      ...(d.passkeysRemoved
+        ? [`Its ${d.passkeysRemoved === 1 ? 'passkey was' : `${d.passkeysRemoved} passkeys were`} removed with it; add yours again in Settings.`]
+        : []),
+    ],
     after: [NOT_YOU],
   }),
   passkeyAdded: (d) => ({

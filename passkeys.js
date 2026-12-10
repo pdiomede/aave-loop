@@ -25,6 +25,7 @@ import { db, prepare } from './db.js';
 import {
   authConfig,
   deviceOf,
+  forgetTries,
   limit,
   logEvent,
   needRecentAuth,
@@ -141,7 +142,14 @@ async function assertionOf(response, kind, userId) {
     console.warn(`passkeys: counter went back for passkey ${row.id}; refused`);
     throw FAILED;
   }
-  prepare('UPDATE passkeys SET counter = ?, last_used_at = ? WHERE id = ?').run(next, nowISO(), row.id);
+  // Moved only if it is still where it was read: two assertions verified at
+  // once both passed the test above, and the later write took the counter
+  // back to the smaller one, which let a cloned key's next use through. One
+  // deleted meanwhile is refused too.
+  const moved = prepare(
+    'UPDATE passkeys SET counter = ?, last_used_at = ? WHERE id = ? AND counter = ? AND (counter < ? OR (counter = 0 AND ? = 0))',
+  ).run(next, nowISO(), row.id, row.counter, next, next).changes;
+  if (moved !== 1) throw FAILED;
   return row;
 }
 
@@ -177,7 +185,9 @@ passkeyRouter.use('/me', requireUser);
 passkeyRouter.post(
   '/me/reauth/passkey/options',
   route(async (req, res) => {
-    limit('reauth:user', req.user.id);
+    // Asking costs no try: each proof by passkey counted two of the eight,
+    // and a cancelled prompt one more.
+    limit('passkey:ip', req.ip);
     const mine = prepare('SELECT credential_id, transports FROM passkeys WHERE user_id = ?').all(req.user.id);
     if (!mine.length) throw refuse('This account has no passkey yet.', 400);
     const options = await generateAuthenticationOptions({
@@ -196,6 +206,7 @@ passkeyRouter.post(
     limit('reauth:user', req.user.id);
     await assertionOf(req.body?.response, 'reauth', req.user.id);
     refreshSession(req, res);
+    forgetTries('reauth:user', req.user.id);
     logEvent(req, 'reauth', req.user.id, 'passkey');
     res.json({ ok: true });
   }),

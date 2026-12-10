@@ -183,7 +183,7 @@ export function overLimit(kind, who) {
 }
 
 /** Forgets the tries of `kind` for `who`, after a sign-in that worked. */
-const forgetTries = (kind, who) => buckets.delete(`${kind}:${who}`);
+export const forgetTries = (kind, who) => buckets.delete(`${kind}:${who}`);
 
 /**
  * Whether a mail of `kind` may go to `email` now. Counted only when a mail
@@ -648,14 +648,19 @@ authRouter.post(
     const used = useToken(req.body?.token, ['reset', 'setup']);
     if (!used) return res.status(400).json({ error: 'This link has expired or was already used. Ask for a new one.' });
     const now = nowISO();
+    let passkeysRemoved = 0;
     const u = db.transaction(() => {
       prepare(
         'UPDATE users SET password_hash = ?, password_changed_at = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
       ).run(hash, now, now, now, used.userId);
       revokeSessions(used.userId);
+      // A passkey is a way in too: one added by whoever had the password
+      // signed straight back in after the reset that was meant to shut them
+      // out, and counted as recent proof there.
+      passkeysRemoved = prepare('DELETE FROM passkeys WHERE user_id = ?').run(used.userId).changes;
       return userById().get(used.userId);
     }).immediate();
-    if (used.kind === 'reset') sendMail('passwordChanged', u.email, { when: when() }, config);
+    if (used.kind === 'reset') sendMail('passwordChanged', u.email, { when: when(), passkeysRemoved }, config);
     logEvent(req, used.kind === 'reset' ? 'reset_done' : 'setup_done', used.userId);
     res.json({ ok: true });
   }),
@@ -688,6 +693,9 @@ authRouter.post(
       return res.status(401).json({ error: 'That is not your password.', field: 'password' });
     }
     refreshSession(req, res);
+    // A proof that worked starts the count again: four in a morning, by
+    // password or passkey, locked the password change for a quarter hour.
+    forgetTries('reauth:user', u.id);
     logEvent(req, 'reauth', u.id, 'password');
     res.json({ ok: true });
   }),

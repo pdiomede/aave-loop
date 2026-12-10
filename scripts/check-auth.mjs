@@ -489,6 +489,55 @@ await check('a passkey is added only with recent proof, signs in with no email, 
   assert.ok(!evil.cookie);
 });
 
+await check('proving it is you by passkey again and again never locks the password change', async () => {
+  // Each proof by passkey cost two of the eight tries and none was given
+  // back: the fifth in a quarter hour was refused, and the password change with it.
+  const email = 'often@example.com';
+  const b = await account(email);
+  const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
+  const o = await b.call('POST', '/api/me/passkeys/options', {});
+  assert.equal((await b.call('POST', '/api/me/passkeys', { response: key.register(o.data) })).status, 201);
+  for (let i = 0; i < 6; i += 1) {
+    const p = await b.call('POST', '/api/me/reauth/passkey/options', {});
+    assert.equal(p.status, 200, `proof ${i + 1}`);
+    assert.equal((await b.call('POST', '/api/me/reauth/passkey', { response: key.assert(p.data) })).status, 200, `proof ${i + 1}`);
+  }
+  assert.equal((await b.call('POST', '/api/me/reauth', { password: PW })).status, 200);
+});
+
+await check('a password reset removes the passkeys, so whoever had the old password has no way back in', async () => {
+  const email = 'stolen@example.com';
+  const intruder = await account(email);
+  const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
+  const o = await intruder.call('POST', '/api/me/passkeys/options', {});
+  assert.equal((await intruder.call('POST', '/api/me/passkeys', { response: key.register(o.data) })).status, 201);
+  await browser().call('POST', '/api/auth/forgot', { email });
+  const { link } = await mailN(email, 'reset', 1);
+  const NEW = 'only the owner knows';
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token: tokenIn(link), password: NEW, confirm: NEW })).status, 200);
+  const again = browser();
+  const p = await again.call('POST', '/api/auth/passkey/options', {});
+  assert.equal((await again.call('POST', '/api/auth/passkey/verify', { response: key.assert(p.data) })).status, 401);
+  assert.match((await mailN(email, 'passwordChanged', 1)).text, /passkey was removed/);
+});
+
+await check('two assertions verified at once never take the counter back', async () => {
+  const email = 'race@example.com';
+  const b = await account(email);
+  const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
+  const o = await b.call('POST', '/api/me/passkeys/options', {});
+  assert.equal((await b.call('POST', '/api/me/passkeys', { response: key.register(o.data) })).status, 201);
+  const x = browser();
+  const y = browser();
+  const [ox, oy] = [await x.call('POST', '/api/auth/passkey/options', {}), await y.call('POST', '/api/auth/passkey/options', {})];
+  await Promise.all([
+    x.call('POST', '/api/auth/passkey/verify', { response: key.assert(ox.data, { counter: 100 }) }),
+    y.call('POST', '/api/auth/passkey/verify', { response: key.assert(oy.data, { counter: 50 }) }),
+  ]);
+  const stored = db.prepare('SELECT counter FROM passkeys WHERE user_id = (SELECT id FROM users WHERE email = ?)').get(email).counter;
+  assert.equal(stored, 100);
+});
+
 await check("one account cannot see, rename or remove another's passkey", async () => {
   const a = browser();
   await a.call('POST', '/api/auth/signin', { email: 'keys@example.com', password: PW });
