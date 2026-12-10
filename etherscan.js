@@ -304,6 +304,14 @@ const ts = (ms) => Math.floor(ms / 1000);
 // once per process. And a wallet's transfers over a window are kept for two
 // minutes: the four stages of a trade mostly search the same days, and
 // finding all four was twelve calls where it is now about five.
+//
+// What is kept of a wallet or a transaction is kept per account (`scope`, the
+// trade's owner), never shared between accounts: two accounts can save the
+// same address, and a search or a check served from another account's read
+// answered in milliseconds and asked nothing, where one never made took the
+// calls - which told an account that someone else holds that wallet, which
+// days of it they search and which transactions they have checked. A block
+// for a time is the chain's alone and stays shared.
 const blocks = new Map();
 const transfers = new Map();
 const TRANSFERS_MS = 120_000;
@@ -318,10 +326,10 @@ async function blockAt(chainid, ms, closest, key) {
   return n;
 }
 
-async function transfersBetween(chainid, address, fromMs, toMs, key) {
+async function transfersBetween(chainid, address, fromMs, toMs, key, scope) {
   const startblock = await blockAt(chainid, fromMs, 'after', key);
   const endblock = await blockAt(chainid, toMs, 'before', key);
-  const k = `${chainid}:${lower(address)}:${startblock}:${endblock}`;
+  const k = `${scope ?? ''}:${chainid}:${lower(address)}:${startblock}:${endblock}`;
   const kept = transfers.get(k);
   if (kept && Date.now() - kept.at < TRANSFERS_MS) return kept.rows;
   const out = [];
@@ -346,15 +354,16 @@ async function transfersBetween(chainid, address, fromMs, toMs, key) {
  * day: a day read an hour or more after it ended never changes, so it is read
  * once per process; any other read is kept two minutes, as Etherscan's
  * answers are. A trade's
- * four stages, searched one after another, share their days.
+ * four stages, searched one after another, share their days. Per account
+ * (`scope`), as Etherscan's are.
  */
 const nodeDays = new Map();
 
-async function nodeRows(network, address, fromMs, toMs) {
+async function nodeRows(network, address, fromMs, toMs, scope) {
   const contracts = [...new Set([...Object.values(STABLE[network] ?? {}), ...Object.values(ASSET_TOKEN[network] ?? {})].flat())];
   const rows = [];
   for (let day = Math.floor(fromMs / DAY) * DAY; day <= toMs; day += DAY) {
-    const k = `${network}:${lower(address)}:${day}`;
+    const k = `${scope ?? ''}:${network}:${lower(address)}:${day}`;
     const kept = nodeDays.get(k);
     let dayRows;
     // Kept for good only if it was read once the day had settled. Judged by
@@ -376,16 +385,17 @@ async function nodeRows(network, address, fromMs, toMs) {
  * A Solana wallet's rows over a window, kept two minutes as Etherscan's
  * answers are: a trade's four stages mostly search the same days, and each
  * listing of the wallet's signatures is a call of its own. The transactions
- * themselves are kept for good (solana.js).
+ * themselves are kept for good (solana.js). Per account (`scope`), as
+ * Etherscan's are.
  */
 const solanaWindows = new Map();
 
 /** `{ rows, unread }`, as `solanaRows` answers. */
-async function solanaWindow(address, fromMs, toMs) {
-  const k = `${address}:${fromMs}:${toMs}`;
+async function solanaWindow(address, fromMs, toMs, scope) {
+  const k = `${scope ?? ''}:${address}:${fromMs}:${toMs}`;
   const kept = solanaWindows.get(k);
   if (kept && Date.now() - kept.at < TRANSFERS_MS) return kept.read;
-  const read = await solanaRows(address, fromMs, toMs);
+  const read = await solanaRows(address, fromMs, toMs, scope);
   for (const [old, v] of solanaWindows) if (Date.now() - v.at >= TRANSFERS_MS) solanaWindows.delete(old);
   solanaWindows.set(k, { at: Date.now(), read });
   return read;
@@ -694,13 +704,15 @@ export async function findStageTx(t, stage, wallet, claimed = new Set(), own = {
   if (refused && refused.until > Date.now()) return { found: false, reason: refused.reason, kind: 'unsupported' };
   const { from, to } = windowOf(t, stage);
   try {
-    const read = solana ? await solanaWindow(wallet.address, from, to) : null;
+    // Kept per account: the trade's owner (see `blocks`).
+    const scope = t.user_id;
+    const read = solana ? await solanaWindow(wallet.address, from, to, scope) : null;
     const unread = read?.unread ?? [];
     const rows = read
       ? read.rows
       : node
-        ? await nodeRows(network, wallet.address, from, to)
-        : await transfersBetween(chain.chainId, wallet.address, from, to, key);
+        ? await nodeRows(network, wallet.address, from, to, scope)
+        : await transfersBetween(chain.chainId, wallet.address, from, to, key, scope);
     const best = pick(rows, t, stage, wallet, claimed, own, elsewhere, swaps);
     if (best) {
       return { found: true, hash: best.hash, at: new Date(best.at).toISOString(), amount: best.amount, others: best.others };
@@ -765,14 +777,14 @@ const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a
  * could not be asked. From Etherscan's proxy calls, or the chain's node where
  * one is set.
  */
-export async function txTransfers(network, hash, address = null) {
+export async function txTransfers(network, hash, address = null, scope = null) {
   const chain = NETWORK_META[network];
   // Solana's rows are the wallet's own changes (solana.js), so its address is
   // needed to read them.
   if (isSolana(network)) {
     if (!solanaNode().url) return { reason: solanaNode().reason, kind: 'setup' };
     try {
-      const tx = await solanaTx(hash, address);
+      const tx = await solanaTx(hash, address, scope);
       return tx ? { ok: tx.ok, at: tx.at, transfers: tx.rows } : { missing: true };
     } catch (err) {
       return err instanceof SolanaError
@@ -1032,14 +1044,22 @@ export function stageFigures(t, stage, wallet, tx) {
 // or one from a node) once, and a check after an edit, or Get onchain data run
 // again, asks nothing. Only a transaction read is kept: "no such transaction"
 // may be one not mined yet, and a failure is asked again. Oldest out first.
+//
+// Kept per account (`scope`, the owner of the trade it was read for), as the
+// searches' reads are (see `blocks`): shared, a check of a hash another
+// account had checked on the same address answered in 2 ms with no call made,
+// and that account's searched hash outlived an edit (`matchesChain`) that
+// would otherwise have dropped it - either way, word of another account's
+// wallet and its transactions.
 const TX_CACHE = new Map();
 const TX_CACHE_MAX = 5000;
 const txReads = new Map();
-const txKey = (network, hash, address) => `${network}:${foldFor(network)(hash)}:${foldFor(network)(address ?? '')}`;
+const txKey = (network, hash, address, scope) =>
+  `${scope ?? ''}:${network}:${foldFor(network)(hash)}:${foldFor(network)(address ?? '')}`;
 
-/** A transaction already read by `readTx`, or null: nothing is asked. */
-export function cachedTx(network, hash, address) {
-  return TX_CACHE.get(txKey(network, hash, address)) ?? null;
+/** A transaction already read by `readTx` for `scope`, or null: nothing is asked. */
+export function cachedTx(network, hash, address, scope = null) {
+  return TX_CACHE.get(txKey(network, hash, address, scope)) ?? null;
 }
 
 /**
@@ -1047,12 +1067,12 @@ export function cachedTx(network, hash, address) {
  * are the wallet's own changes), and one read at a time per transaction: two
  * cards checking it together wait for the same answer.
  */
-export function readTx(network, hash, address) {
-  const key = txKey(network, hash, address);
+export function readTx(network, hash, address, scope = null) {
+  const key = txKey(network, hash, address, scope);
   if (TX_CACHE.has(key)) return Promise.resolve(TX_CACHE.get(key));
   let run = txReads.get(key);
   if (!run) {
-    run = txTransfers(network, hash, address)
+    run = txTransfers(network, hash, address, scope)
       .then((tx) => {
         if (tx?.transfers) {
           if (TX_CACHE.size >= TX_CACHE_MAX) TX_CACHE.delete(TX_CACHE.keys().next().value);
@@ -1075,7 +1095,7 @@ export function readTx(network, hash, address) {
  * the hash as any other does.
  */
 export function matchesChain(t, stage, wallet, hash, fields) {
-  const tx = cachedTx(networkOf(wallet), hash, wallet.address);
+  const tx = cachedTx(networkOf(wallet), hash, wallet.address, t.user_id);
   if (!tx || !tx.ok || !withinStageDays(t, stage, tx.at)) return false;
   const figures = stageFigures(t, stage, wallet, tx);
   return fields.every((k) => {

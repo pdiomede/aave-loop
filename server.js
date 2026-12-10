@@ -2038,7 +2038,7 @@ app.get('/api/trades/:id/tx/:stage/check', async (req, res, next) => {
     const network = networkOf(wallet);
     const label = NETWORK_META[network].label;
     const { hash } = stored;
-    const tx = await oneAtATime(req.user.id, () => readTx(network, hash, wallet.address));
+    const tx = await oneAtATime(req.user.id, () => readTx(network, hash, wallet.address, req.user.id));
     if (tx?.reason) return res.json({ checked: false, hash, reason: tx.reason, ...(tx.kind ? { kind: tx.kind } : {}) });
     if (tx?.missing) {
       return res.json({

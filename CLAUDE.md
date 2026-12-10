@@ -358,7 +358,10 @@ rest out again after a restart; the one in flight may be answered twice.
 Since 4.0.0 every reader signs in, and **every row is one account's**. Only `trades` and
 `wallets` carry `user_id`; `alerts` and `stage_tx` hang off a trade and are its
 owner's; `fx_rates`, `market_price` and `market_close` are shared market data, and the
-caches in `etherscan.js` and `solana.js` hold public chain data. Triggers in db.js
+caches in `etherscan.js` and `solana.js` hold public chain data - but what is kept of a
+wallet or a transaction is kept per account (`scope`, the trade's owner), since a read
+served from another account's said that someone else holds the address; only a block
+for a time is shared. Triggers in db.js
 (`OWNER_TRIGGERS`, made again on every start) refuse a trade or wallet with no owner,
 any change of owner but NULL to an id, and a trade naming another owner's wallet:
 `user_id` is a column added nullable for the rows from before, so the triggers are what
@@ -733,7 +736,7 @@ a matching rule was tightened are never looked at again. `scripts/check-server.m
 
 Onchain Data checks a stored hash against its stage as the audit does, on the page:
 `GET /api/trades/:id/tx/:stage/check` reads the transaction once for the process
-(`readTx`, cached by chain, hash and wallet; nothing is cached that was not read) and
+(`readTx`, cached by account, chain, hash and wallet; nothing is cached that was not read) and
 answers `auditStage`'s notes other than the figures (`issues`), and `stageFigures`: the
 amount (the coin, or a short loan's asset) and a swap's quantity as the chain moved them,
 to the cent or the asset's places, `differs` past one of the last place - not the search's

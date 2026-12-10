@@ -2754,6 +2754,59 @@ await check('a stage is checked against its transaction: a match, a typo with th
   await api('DELETE', `/api/trades/${t.id}`);
 });
 
+await check("another account's reads of the same wallet are never served from mine: its search and check ask for themselves", async () => {
+  // Two accounts can save one address. Kept for every account, a search or a
+  // check of what the other had read answered in 2 ms with no call made,
+  // where one never made took the calls: word that someone else holds that
+  // wallet and checked that transaction. And their searched hash outlived an
+  // edit to the chain's figure on the strength of a check only I had made.
+  const [day] = ['2026-04-14'];
+  const T = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+  const pad = (a) => `0x${'0'.repeat(24)}${a.slice(2).toLowerCase()}`;
+  const leg = (contract, from, to, amount, dec = 6) => ({
+    address: contract, topics: [T, pad(from), pad(to)], data: `0x${BigInt(Math.round(amount * 10 ** dec)).toString(16)}`,
+  });
+  const at = `${day}T10:00:00Z`;
+  mock.es.rows = [xfer(601, at, EURC_C, POOL, SCAN, 30010)];
+  mock.es.receipts = {
+    [hashOf(601)]: { status: '0x1', blockNumber: `0x${Math.floor(Date.parse(at) / 12000).toString(16)}`, logs: [leg(EURC_C, POOL, SCAN, 30010)] },
+  };
+  const theirs = { as: (await signUp('chain-reader@example.com', { name: 'Reader' })).cookie };
+  const theirWallet = (await api('POST', '/api/wallets', { name: 'Same', address: SCAN }, theirs)).data;
+  const loan = borrow({ borrow_date: day, borrow_currency: 'EURC' });
+  const t = (await api('POST', '/api/trades', { ...loan, wallet_id: scanWallet.id })).data;
+  const u = (await api('POST', '/api/trades', { ...loan, wallet_id: theirWallet.id }, theirs)).data;
+
+  assert.equal((await find(t.id, 'borrow')).data.hash, hashOf(601));
+  let before = mock.es.calls;
+  const found = await api('POST', `/api/trades/${u.id}/tx/borrow/find`, {}, theirs);
+  assert.equal(found.data.hash, hashOf(601), JSON.stringify(found.data));
+  assert.ok(mock.es.calls > before, 'their search read the wallet itself, not my read of it');
+
+  // I check the hash; they bring their loan to the chain's figure without
+  // having checked it: unread by them, so the edit drops their hash, as any
+  // edit does (and mine, read, keeps mine).
+  assert.equal((await api('GET', `/api/trades/${t.id}/tx/borrow/check`)).data.checked, true);
+  const edit = await api('PATCH', `/api/trades/${u.id}`, { borrow_amount: '30010', base: { borrow_amount: 30000 } }, theirs);
+  assert.equal(edit.status, 200, JSON.stringify(edit.data));
+  assert.equal((await api('GET', '/api/stage-txs', undefined, theirs)).data[u.id]?.borrow, undefined, 'not kept on my read');
+  assert.equal((await api('PATCH', `/api/trades/${t.id}`, { borrow_amount: '30010', base: { borrow_amount: 30000 } })).status, 200);
+  assert.equal((await api('GET', '/api/stage-txs')).data[t.id]?.borrow?.hash, hashOf(601), 'mine, read, is kept');
+
+  // Their check of the same transaction asks Etherscan, as one nobody made does.
+  assert.equal((await api('PUT', `/api/trades/${u.id}/tx/borrow`, { hash: hashOf(601) }, theirs)).status, 200);
+  before = mock.es.calls;
+  const checked = await api('GET', `/api/trades/${u.id}/tx/borrow/check`, undefined, theirs);
+  assert.equal(checked.data.checked, true, JSON.stringify(checked.data));
+  assert.ok(mock.es.calls > before, 'their check read the transaction itself');
+
+  mock.es.rows = [];
+  mock.es.receipts = {};
+  await api('DELETE', `/api/trades/${t.id}`);
+  await api('DELETE', `/api/trades/${u.id}`, undefined, theirs);
+  await api('DELETE', `/api/wallets/${theirWallet.id}`, undefined, theirs);
+});
+
 // Base58, for Solana signatures and mints in the checks below.
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 function b58(bytes) {

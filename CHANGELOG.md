@@ -114,6 +114,10 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **The ledger's page asks for a sign-in however its path is spelt:** `/%69ndex.html` and `/./index.html` served its shell to anyone (no figures, which come from the gated API).
 - **Log out that gets no answer, or a server failure, says you are still signed in** and stays; it went to the sign-in page as if done, and the session lived on for the next reader of the browser.
 
+#### Wallets tab
+
+- **A search or check of a wallet another account also saved reads the chain for itself.** It was answered at once from that account's read, which told the second account that someone else holds the address and which of its transactions they had checked; an edit could also keep a searched hash on the other account's check.
+
 #### Server, scripts and docs
 
 - **The sign-in, sign-up, mail and passkey limits count an IPv6 address by its /64.** Counted per address, a server sending from a new address of its /64 each time guessed passwords with no limit at all; Cloudflare passes IPv6 clients on as they are.

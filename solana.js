@@ -142,15 +142,19 @@ function rpcOnce(node, method, params) {
 }
 
 // A transaction never changes once it is in a block: each is fetched once
-// per process. Bounded, oldest out first.
+// per process and account (`scope`). Bounded, oldest out first. Per account
+// because kept for all of them, one account's search or check was answered at
+// once from a transaction another had read, which told it someone else holds
+// that transaction's wallet (etherscan.js's `blocks` says the same of its own).
 const txCache = new Map();
 const TX_CACHE_MAX = 5000;
 
-async function transaction(signature) {
-  if (txCache.has(signature)) return txCache.get(signature);
+async function transaction(signature, scope = null) {
+  const k = `${scope ?? ''}:${signature}`;
+  if (txCache.has(k)) return txCache.get(k);
   const tx = await rpc('getTransaction', [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: TX_VERSION, commitment: 'confirmed' }]);
   if (tx) {
-    txCache.set(signature, tx);
+    txCache.set(k, tx);
     if (txCache.size > TX_CACHE_MAX) txCache.delete(txCache.keys().next().value);
   }
   return tx;
@@ -258,7 +262,7 @@ export function rowsOf(tx, signature, address) {
  * node would not return for their version: skipped, so the rest still
  * match, and named, since one may be the very transaction searched for.
  */
-export async function solanaRows(address, fromMs, toMs) {
+export async function solanaRows(address, fromMs, toMs, scope = null) {
   const sigs = [];
   let before;
   for (let page = 0; ; page += 1) {
@@ -283,7 +287,7 @@ export async function solanaRows(address, fromMs, toMs) {
   for (const sig of sigs.reverse()) {
     let tx;
     try {
-      tx = await transaction(sig);
+      tx = await transaction(sig, scope);
     } catch (err) {
       if (!(err instanceof SolanaError) || err.kind !== 'version') throw err;
       unread.push({ signature: sig, version: err.version });
@@ -298,8 +302,8 @@ export async function solanaRows(address, fromMs, toMs) {
  * A stored signature's transaction, for the audit: `{ ok, at, rows }`, or
  * null when the node knows no such transaction.
  */
-export async function solanaTx(signature, address) {
-  const tx = await transaction(signature);
+export async function solanaTx(signature, address, scope = null) {
+  const tx = await transaction(signature, scope);
   if (!tx) return null;
   return { ok: tx.meta?.err == null, at: (tx.blockTime ?? 0) * 1000, rows: rowsOf(tx, signature, address) };
 }
