@@ -175,13 +175,30 @@ function wireMenu() {
       close({ focus: false });
       signOut();
     } else {
-      // The link's own #account does the rest, through app.js's hashchange.
+      // The link's own hash (#wallets, #account) does the rest, through
+      // app.js's hashchange; a Cmd-click still opens it in a new tab.
       close({ focus: false });
     }
   });
   document.addEventListener('pointerdown', (e) => {
     if (!menu.hidden && !e.target.closest('#account')) close({ focus: false });
   });
+}
+
+/**
+ * Says which of the menu's views is showing, as the nav's underline does for
+ * its own: the item gets aria-current and the account button reads active.
+ * Without it, nothing in the header said where Wallets or Settings was.
+ */
+export function markAccountView(view) {
+  let any = false;
+  for (const item of document.querySelectorAll('#account-menu a[data-account-item]')) {
+    const current = item.getAttribute('href') === `#${view}`;
+    any ||= current;
+    if (current) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+  document.getElementById('account-button')?.classList.toggle('is-active', any);
 }
 
 /* -------------------------------------------------------------- Settings */

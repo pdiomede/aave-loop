@@ -535,7 +535,9 @@ other callers and the checks.
 
 ### Wallets
 
-The Wallets tab (`#wallets`; `#settings`, its first name, is an alias) keeps the
+The Wallets tab (`#wallets`; `#settings`, its first name, is an alias), reached from
+the account menu beside Settings rather than the nav (`markAccountView` in
+public/account.js gives the account button the active state there), keeps the
 wallets trades are run from in `wallets` (db.js): a required name, unique in any case,
 and an address, unique per `network`: Ethereum, Base, Arbitrum, Optimism or Solana
 (`NETWORKS` / `NETWORK_META` in `lib/address.js`, with each EVM chain's `chainId` and

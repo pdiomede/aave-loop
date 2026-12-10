@@ -46,7 +46,7 @@ import {
   statusLabel,
 } from '/lib/calc.js';
 import { tradesCsv, csvFileName } from '/lib/csv.js';
-import { initAccount, renderAccountView, leaveAccountView, wireAccountView, accountId } from '/account.js';
+import { initAccount, renderAccountView, leaveAccountView, wireAccountView, accountId, markAccountView } from '/account.js';
 import { statementPdf, statementFileName, closedTrades } from '/lib/statement.js';
 import {
   EARLIEST_DATE,
@@ -329,7 +329,7 @@ const TIPS = {
       'The Total is the average over all of them, not a sum.',
   },
   wallet: {
-    wallet: 'The wallet the trade was run from, as named on the Wallets tab. A trade that names none has its own row.',
+    wallet: 'The wallet the trade was run from, as named under Wallets, in the account menu. A trade that names none has its own row.',
     closed: 'Trades from this wallet, sold and repaid.',
     open: 'Trades from this wallet not yet repaid.',
     borrowed:
@@ -2296,7 +2296,7 @@ function borrowFields(t = {}, { platform = false } = {}) {
       : ''
   }${
     wallets.length > 1
-      ? field({ name: 'wallet_id', label: 'Wallet', tip: 'The wallet the loop was run from, one of those on the Wallets tab. Optional.', value: t.wallet_id == null ? '' : String(t.wallet_id), options: wallets, required: false })
+      ? field({ name: 'wallet_id', label: 'Wallet', tip: 'The wallet the loop was run from, one of those under Wallets, in the account menu. Optional.', value: t.wallet_id == null ? '' : String(t.wallet_id), options: wallets, required: false })
       : ''
   }${
     platform
@@ -7813,6 +7813,8 @@ function setView(view, { updateHash = true } = {}) {
     if (current) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  // Wallets and Settings are reached from the account menu, not the nav.
+  markAccountView(state.view);
 
   // A move to another view is an entry of its own, so Back returns to the view
   // before it and Forward comes back: written over with `replaceState`, Back
@@ -7947,7 +7949,8 @@ function wire() {
     const leaving = next !== state.view ? document.getElementById(`view-${state.view}`) : null;
     const hadFocus = Boolean(leaving?.contains(document.activeElement));
     setView(next, { updateHash: false });
-    if (hadFocus) document.querySelector('.nav__link[aria-current="page"]')?.focus();
+    // Wallets and Settings have no nav link: their place is the account button.
+    if (hadFocus) (document.querySelector('.nav__link[aria-current="page"]') ?? document.getElementById('account-button'))?.focus();
   });
 
   // The ticker stops asking while the tab is hidden, and on the way back asks

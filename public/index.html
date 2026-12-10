@@ -33,7 +33,6 @@
           <a class="nav__link is-active" href="#trades" data-view="trades" aria-current="page">Trades</a>
           <a class="nav__link" href="#stats" data-view="stats">Stats</a>
           <a class="nav__link" href="#alerts" data-view="alerts">Alerts</a>
-          <a class="nav__link" href="#wallets" data-view="wallets">Wallets</a>
         </nav>
         <!--
           What BTC, ETH, SOL and PSOL cost, a row each, written from JS. In the header rather than in the hero
@@ -46,7 +45,9 @@
           <span class="sr-only">Switch theme</span>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true" id="theme-icon"></svg>
         </button>
-        <!-- The signed-in reader's menu (public/account.js): who, Settings, Log out. -->
+        <!-- The signed-in reader's menu (public/account.js): who, Wallets, Settings,
+             Log out. Wallets lives here rather than in the nav: the nav holds
+             the ledger's views, this menu what belongs to the reader. -->
         <div class="account" id="account">
           <button class="btn btn--icon" id="account-button" type="button" title="Account" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
             <span class="sr-only">Account</span>
@@ -59,6 +60,7 @@
               <div class="account__name" id="account-name"></div>
               <div class="account__email" id="account-email"></div>
             </div>
+            <a class="account__item" role="menuitem" href="#wallets" data-account-item="wallets" tabindex="-1">Wallets</a>
             <a class="account__item" role="menuitem" href="#account" data-account-item="settings" tabindex="-1">Settings</a>
             <button class="account__item" role="menuitem" type="button" data-account-item="signout" tabindex="-1">Log out</button>
           </div>
@@ -199,8 +201,8 @@
           </section>
         </section>
 
-        <!-- Settings (public/account.js): reached from the account menu, not
-             the nav. `#account`, since `#settings` is an old name of Wallets. -->
+        <!-- Settings (public/account.js): reached from the account menu, as
+             Wallets is. `#account`, since `#settings` is an old name of Wallets. -->
         <section id="view-account" hidden>
           <div class="toolbar">
             <h2 class="toolbar__title">Settings</h2>

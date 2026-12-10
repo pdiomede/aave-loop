@@ -13,7 +13,7 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 #### All tabs
 
 - **Sign in** at `/login`, with email and password (Remember me for 30 days) or a passkey. Sign-up, behind `REGISTRATION_ENABLED` and off by default, confirms the address by email; **Forgot password** mails a reset link. Every link works once and carries its token in the fragment, never in a server log.
-- **An account menu** after the theme switch: name, email, Settings, Log out.
+- **An account menu** after the theme switch: name, email, Wallets, Settings, Log out.
 - **Settings** (`#account`): the name; the password; passkeys (add, rename, remove); Telegram chats; and the devices signed in, each of which can be signed out. Adding or removing a passkey, making a Telegram link code or choosing the alerts chat asks for proof from the last ten minutes. A password reset signs every device out and removes the passkeys and linked chats; the owner is mailed when a passkey or a chat is added.
 - **Each account's data is its own.** Trades, wallets, alerts, hashes, Stats, the CSV and the Statement read one account's rows; another account's ids answer 404. Two accounts may save the same wallet and paste the same hash.
 - **A tab open under one account reloads** when another signs in or out in the same browser, and its requests are refused meanwhile, so it never writes into the other's ledger.
@@ -38,6 +38,10 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **`audit-hashes.mjs --user`** checks one account's hashes.
 
 ### Changed
+
+#### Wallets tab
+
+- **Wallets moved from the nav to the account menu**, beside Settings; the nav keeps Trades, Stats and Alerts. `#wallets` and `#settings` still open it, and the account button is highlighted while it shows.
 
 #### Server, scripts and docs
 
