@@ -1,0 +1,661 @@
+#!/usr/bin/env node
+/**
+ * Checks for accounts: signing up and in, sessions, passwords, passkeys, the
+ * scripts that make and claim accounts, and that one account never reaches
+ * another's rows. `npm run check` runs it after scripts/check-server.mjs.
+ *
+ * As there, nothing touches the network or data/myaave.db: the server runs as
+ * a child on a free port against a database in a temporary directory, mails
+ * are written to a folder (ETHROUNDTRIP_MAIL_DIR) and read back from it, and
+ * passkeys come from a software authenticator (scripts/webauthn-soft.mjs).
+ * The server reads the client's address from X-Forwarded-For (it trusts
+ * loopback, as behind nginx), so each check that counts tries comes from an
+ * address of its own and no check spends another's allowance.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import { softPasskey } from './webauthn-soft.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ethroundtrip-auth-'));
+const say = (s) => process.stdout.write(`${s}\n`);
+const warn = (s) => process.stderr.write(`${s}\n`);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let passed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+  } catch (err) {
+    warn(`FAIL ${name}\n  ${String(err.stack || err.message).split('\n').slice(0, 6).join('\n  ')}`);
+    process.exitCode = 1;
+  }
+}
+
+const freePort = () =>
+  new Promise((resolve) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
+// Nothing from the developer's own setup may leak in (see check-server.mjs).
+const isolated = {
+  ...Object.fromEntries(Object.keys(process.env).filter((k) => k.startsWith('MYAAVE_') || k.startsWith('ETHROUNDTRIP_')).map((k) => [k, ''])),
+  ETHROUNDTRIP_FX_OFFLINE: '1',
+  ETHROUNDTRIP_ETH_OFFLINE: '1',
+  ETHROUNDTRIP_BOT_OFF: '1',
+  ETHROUNDTRIP_ETH_PRICE: '3000',
+  ETHROUNDTRIP_ALERT_POLL_MS: '3600000',
+  TELEGRAM_BOT_TOKEN: '',
+  TELEGRAM_CHAT_ID: '',
+  TELEGRAM_OWNER_ID: '',
+  GMAIL_USER: '',
+  GMAIL_APP_PASSWORD: '',
+  APP_BASE_URL: '',
+  ETHERSCAN_API_KEY: '',
+  HELIUS_API_KEY: '',
+  SOLANA_RPC_URL: '',
+  BASE_RPC_URL: '',
+  OPTIMISM_RPC_URL: 'http://127.0.0.1:9/rpc',
+};
+
+const mailDir = path.join(tmp, 'mail');
+const dbFile = path.join(tmp, 'auth.db');
+const openConfig = path.join(tmp, 'open.env');
+fs.writeFileSync(openConfig, 'REGISTRATION_ENABLED=true\n');
+const closedConfig = path.join(tmp, 'closed.env');
+fs.writeFileSync(closedConfig, '# sign-up left as it starts: closed\n');
+
+async function startServer(env) {
+  const port = await freePort();
+  const child = spawn(process.execPath, ['server.js'], {
+    cwd: root,
+    env: { ...process.env, ...isolated, PORT: String(port), ...env },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let err = '';
+  child.stderr.on('data', (d) => (err += d));
+  const base = `http://localhost:${port}`;
+  for (let i = 0; i < 80; i += 1) {
+    try {
+      if ((await fetch(`${base}/api/version`)).ok) return { child, base, port, err: () => err };
+    } catch {
+      /* not listening yet */
+    }
+    await wait(100);
+  }
+  child.kill();
+  throw new Error(`The server did not start:\n${err}`);
+}
+
+const env = { ETHROUNDTRIP_DB: dbFile, ETHROUNDTRIP_CONFIG: openConfig, ETHROUNDTRIP_MAIL_DIR: mailDir };
+const srv = await startServer(env);
+const BASE = srv.base;
+const ORIGIN = BASE;
+const db = new Database(dbFile);
+db.pragma('busy_timeout = 5000');
+
+/**
+ * A browser: its own cookie, from its own address. `call` answers status,
+ * body and the raw Set-Cookie, and keeps the cookie as a browser would.
+ */
+let ipSeq = 0;
+function browser(ip = `10.0.0.${++ipSeq}`) {
+  const b = { ip, cookie: '' };
+  b.call = async (method, url, body, headers = {}) => {
+    const res = await fetch(BASE + url, {
+      method,
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': b.ip,
+        ...(b.cookie ? { Cookie: b.cookie } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      const pair = setCookie.split(';')[0];
+      b.cookie = /=$/.test(pair) || /Max-Age=0/i.test(setCookie) ? '' : pair;
+    }
+    const text = await res.text();
+    let data = text;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
+    return { status: res.status, data, setCookie, location: res.headers.get('location') };
+  };
+  return b;
+}
+
+/** The mails written so far to `to`, of `kind`, oldest first. */
+function mailsTo(to, kind) {
+  if (!fs.existsSync(mailDir)) return [];
+  return fs
+    .readdirSync(mailDir)
+    .sort()
+    .map((f) => JSON.parse(fs.readFileSync(path.join(mailDir, f), 'utf8')))
+    .filter((m) => m.to === to && (!kind || m.kind === kind));
+}
+
+/** Waits for the `n`th mail of `kind` to `to` (mails go out in the background). */
+async function mailN(to, kind, n) {
+  for (let i = 0; i < 40; i += 1) {
+    const all = mailsTo(to, kind);
+    if (all.length >= n) return all[n - 1];
+    await wait(50);
+  }
+  throw new Error(`No mail number ${n} of kind ${kind} to ${to}; there are ${mailsTo(to).map((m) => m.kind).join(', ') || 'none'}`);
+}
+
+const tokenIn = (link) => link.split(/#(?:verify|reset|setup)=/)[1];
+const PW = 'correct horse battery';
+
+/** Signs `email` up and confirms it; answers the confirmed browser. */
+async function account(email, name = email.split('@')[0]) {
+  const b = browser();
+  const r = await b.call('POST', '/api/auth/register', { name, email, password: PW, confirm: PW });
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  const mail = await mailN(email, 'verify', mailsTo(email, 'verify').length || 1);
+  const v = await b.call('POST', '/api/auth/verify', { token: tokenIn(mail.link), password: PW });
+  assert.equal(v.status, 200, JSON.stringify(v.data));
+  assert.ok(b.cookie, 'confirming signs the reader in');
+  return b;
+}
+
+/* -------------------------------------------------------------- the gate */
+
+await check('every API route but the version and sign-in answers 401 without a session', async () => {
+  const b = browser();
+  for (const url of ['/api/trades', '/api/wallets', '/api/alerts', '/api/summary', '/api/stage-txs', '/api/me', '/api/me/passkeys', '/api/me/telegram']) {
+    const r = await b.call('GET', url);
+    assert.equal(r.status, 401, url);
+    assert.equal(r.data.auth, true, `${url} says it wants a sign-in, so the page goes to /login`);
+  }
+  assert.equal((await b.call('GET', '/api/version')).status, 200);
+  const page = await b.call('GET', '/app');
+  assert.equal(page.status, 302);
+  assert.match(page.location, /^\/login/);
+});
+
+await check('a request another site sends with the cookie is refused', async () => {
+  const a = await account('gate@example.com');
+  const r = await a.call('POST', '/api/wallets', { name: 'x', address: '0x00000000000000000000000000000000000000a1', network: 'ethereum' }, {
+    Origin: 'https://evil.example',
+  });
+  assert.equal(r.status, 403);
+  const s = await a.call('DELETE', '/api/alerts', undefined, { 'Sec-Fetch-Site': 'cross-site' });
+  assert.equal(s.status, 403);
+});
+
+/* -------------------------------------------------------------- sign-up */
+
+await check('sign-up is closed unless REGISTRATION_ENABLED says so', async () => {
+  const closed = await startServer({ ...env, ETHROUNDTRIP_DB: path.join(tmp, 'closed.db'), ETHROUNDTRIP_CONFIG: closedConfig });
+  try {
+    const res = await fetch(`${closed.base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'N', email: 'closed@example.com', password: PW, confirm: PW }),
+    });
+    assert.equal(res.status, 403);
+    assert.equal((await (await fetch(`${closed.base}/api/auth/state`)).json()).registration, false);
+  } finally {
+    closed.child.kill();
+  }
+});
+
+await check('an account signs in only once its email is confirmed, and the link works once', async () => {
+  const email = 'ann@example.com';
+  const b = browser();
+  assert.equal((await b.call('POST', '/api/auth/register', { name: 'Ann', email, password: PW, confirm: PW })).status, 202);
+  const early = await b.call('POST', '/api/auth/signin', { email, password: PW });
+  assert.equal(early.status, 403);
+  assert.equal(early.data.unverified, true);
+  assert.ok(!b.cookie, 'no session before the email is confirmed');
+  const { link } = await mailN(email, 'verify', 1);
+  assert.ok(link.includes('/login#verify='), 'the token travels in the fragment, which never reaches a log');
+  const token = tokenIn(link);
+  // A wrong password does not spend the link.
+  assert.equal((await b.call('POST', '/api/auth/verify', { token, password: 'not the one at all' })).status, 400);
+  const ok = await b.call('POST', '/api/auth/verify', { token, password: PW });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.email, email);
+  assert.equal((await b.call('GET', '/api/me')).data.email, email);
+  assert.equal((await browser().call('POST', '/api/auth/verify', { token, password: PW })).status, 400, 'a link opens once');
+});
+
+await check("a stranger's sign-up with someone's address never sets their password", async () => {
+  // Registered first by an attacker with their own password; the owner signs
+  // up after them. Each link opens only with its own sign-up's password.
+  const email = 'victim@example.com';
+  const attacker = browser();
+  const owner = browser();
+  await attacker.call('POST', '/api/auth/register', { name: 'Eve', email, password: 'attacker password 1', confirm: 'attacker password 1' });
+  await owner.call('POST', '/api/auth/register', { name: 'Vic', email, password: PW, confirm: PW });
+  const first = await mailN(email, 'verify', 1);
+  const second = await mailN(email, 'verify', 2);
+  // The owner opens the link the attacker's sign-up sent: their password does not fit it.
+  assert.equal((await owner.call('POST', '/api/auth/verify', { token: tokenIn(first.link), password: PW })).status, 400);
+  assert.equal((await owner.call('POST', '/api/auth/verify', { token: tokenIn(second.link), password: PW })).status, 200);
+  // The attacker's link is void now, and their password opens nothing.
+  assert.equal((await attacker.call('POST', '/api/auth/verify', { token: tokenIn(first.link), password: 'attacker password 1' })).status, 400);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: 'attacker password 1' })).status, 401);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: PW })).status, 200);
+});
+
+await check('signing up with an address that has an account answers the same, and mails its owner instead', async () => {
+  const email = 'ann@example.com';
+  const before = mailsTo(email, 'verify').length;
+  const r = await browser().call('POST', '/api/auth/register', { name: 'Ann', email, password: 'other password 2', confirm: 'other password 2' });
+  const fresh = await browser().call('POST', '/api/auth/register', { name: 'New', email: 'fresh@example.com', password: PW, confirm: PW });
+  assert.equal(r.status, fresh.status);
+  assert.deepEqual(r.data, fresh.data);
+  await mailN(email, 'already', 1);
+  assert.equal(mailsTo(email, 'verify').length, before, 'no link that could change the password');
+});
+
+/* -------------------------------------------------------------- sign-in */
+
+await check('a failed sign-in reads the same for a known and an unknown address', async () => {
+  const known = await browser().call('POST', '/api/auth/signin', { email: 'ann@example.com', password: 'wrong password 9' });
+  const unknown = await browser().call('POST', '/api/auth/signin', { email: 'nobody@example.com', password: 'wrong password 9' });
+  assert.equal(known.status, 401);
+  assert.equal(unknown.status, 401);
+  assert.deepEqual(known.data, unknown.data);
+});
+
+await check('the session cookie is HttpOnly and SameSite=Lax; Remember me alone makes it last', async () => {
+  const short = browser();
+  const s = await short.call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW });
+  assert.equal(s.status, 200);
+  assert.match(s.setCookie, /^ert_sid=[\w-]{20,};/);
+  assert.match(s.setCookie, /HttpOnly/);
+  assert.match(s.setCookie, /SameSite=Lax/);
+  assert.match(s.setCookie, /Path=\//);
+  assert.doesNotMatch(s.setCookie, /Max-Age/, 'without Remember me the browser drops it on closing');
+  const long = await browser().call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW, remember: true });
+  assert.match(long.setCookie, /Max-Age=2592000/);
+});
+
+await check('a remembered session that slides is sent its cookie again, so the browser keeps it as long', async () => {
+  const b = browser();
+  await b.call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW, remember: true });
+  const token = b.cookie.split('=')[1];
+  const { createHash } = await import('node:crypto');
+  const hash = createHash('sha256').update(token).digest('hex');
+  const row = db.prepare('SELECT id FROM sessions WHERE token_hash = ?').get(hash);
+  assert.ok(row, 'the session is stored by the hash of its token, never the token');
+  const old = new Date(Date.now() - 20 * 24 * 3600 * 1000).toISOString();
+  const soon = new Date(Date.now() + 10 * 24 * 3600 * 1000).toISOString();
+  db.prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(old, soon, row.id);
+  const r = await b.call('GET', '/api/me');
+  assert.equal(r.status, 200);
+  assert.match(r.setCookie ?? '', /Max-Age=259\d{4}/, 'the cookie is renewed for 30 days from now');
+  const ends = db.prepare('SELECT expires_at FROM sessions WHERE id = ?').get(row.id).expires_at;
+  assert.ok(Date.parse(ends) > Date.now() + 29 * 24 * 3600 * 1000);
+});
+
+await check('wrong passwords are limited per address and IP, and never keep the owner out from elsewhere', async () => {
+  const email = 'ann@example.com';
+  const pest = browser();
+  for (let i = 0; i < 8; i += 1) assert.equal((await pest.call('POST', '/api/auth/signin', { email, password: `guess number ${i}` })).status, 401);
+  assert.equal((await pest.call('POST', '/api/auth/signin', { email, password: PW })).status, 429, 'the ninth try from there waits, right or wrong');
+  // Eight more from eight other addresses: the owner, from their own, is let in.
+  for (let i = 0; i < 9; i += 1) await browser().call('POST', '/api/auth/signin', { email, password: `elsewhere ${i}` });
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: PW })).status, 200);
+});
+
+await check('an expired session is refused', async () => {
+  const b = browser();
+  await b.call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW });
+  const before = db.prepare('SELECT MAX(id) AS id FROM sessions').get().id;
+  db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), before);
+  assert.equal((await b.call('GET', '/api/me')).status, 401);
+});
+
+await check('a page drawn for one account cannot write as another that signed in on the same browser since', async () => {
+  // One browser, two tabs: the first was drawn for Ann, then Bea signed in
+  // in the second, which replaced the cookie both tabs send.
+  const tab = browser();
+  const ann = (await tab.call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW })).data.user;
+  await account('bea@example.com', 'Bea');
+  await tab.call('POST', '/api/auth/signin', { email: 'bea@example.com', password: PW });
+  const r = await tab.call('PATCH', '/api/me', { name: 'Ann' }, { 'X-Account': String(ann.id) });
+  assert.equal(r.status, 401);
+  assert.equal(r.data.switched, true, 'the page reloads as whoever is signed in now');
+  assert.equal((await tab.call('GET', '/api/me')).data.name, 'Bea', "Bea's account was not renamed from Ann's page");
+  const t = await tab.call('POST', '/api/trades', { borrow_date: '2026-09-01', borrow_amount: '1000', borrow_currency: 'USDC', borrow_apr: '4', platform: 'aave', side: 'long' }, { 'X-Account': String(ann.id) });
+  assert.equal(t.status, 401);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM trades t JOIN users u ON u.id = t.user_id WHERE u.email = 'bea@example.com'").get().n, 0);
+});
+
+/* ------------------------------------------------------------- sessions */
+
+await check('sessions are listed with this one marked, and signing the others out ends them', async () => {
+  const one = browser();
+  const two = browser();
+  await one.call('POST', '/api/auth/signin', { email: 'fresh-s@example.com', password: PW });
+  const acct = await account('sess@example.com');
+  await one.call('POST', '/api/auth/signin', { email: 'sess@example.com', password: PW });
+  await two.call('POST', '/api/auth/signin', { email: 'sess@example.com', password: PW });
+  const list = (await one.call('GET', '/api/me/sessions')).data;
+  assert.equal(list.length, 3);
+  assert.equal(list.filter((s) => s.current).length, 1);
+  assert.equal((await one.call('DELETE', '/api/me/sessions')).data.revoked, 2);
+  assert.equal((await two.call('GET', '/api/me')).status, 401);
+  assert.equal((await acct.call('GET', '/api/me')).status, 401);
+  assert.equal((await one.call('GET', '/api/me')).status, 200);
+  // Another account's session id is no session of this one.
+  const otherId = db.prepare("SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'ann@example.com' AND s.revoked_at IS NULL").get().id;
+  assert.equal((await one.call('DELETE', `/api/me/sessions/${otherId}`)).status, 404);
+  assert.equal(db.prepare('SELECT revoked_at FROM sessions WHERE id = ?').get(otherId).revoked_at, null);
+  // Signing out ends the session on the server, not only the cookie.
+  const cookie = one.cookie;
+  assert.equal((await one.call('POST', '/api/auth/signout', {})).status, 204);
+  assert.equal((await fetch(`${BASE}/api/me`, { headers: { Cookie: cookie } })).status, 401);
+});
+
+/* ------------------------------------------------------------ passwords */
+
+await check('a password change needs the current one, ends the other sessions and mails the owner', async () => {
+  const email = 'pw@example.com';
+  const here = await account(email);
+  const there = browser();
+  await there.call('POST', '/api/auth/signin', { email, password: PW });
+  const NEW = 'a brand new passphrase';
+  assert.equal((await here.call('POST', '/api/me/password', { current: 'not it at all', password: NEW, confirm: NEW })).status, 400);
+  assert.equal((await here.call('POST', '/api/me/password', { current: PW, password: NEW, confirm: NEW })).status, 200);
+  assert.equal((await here.call('GET', '/api/me')).status, 200, 'this session stays');
+  assert.equal((await there.call('GET', '/api/me')).status, 401, 'every other one ends');
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: PW })).status, 401);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: NEW })).status, 200);
+  await mailN(email, 'passwordChanged', 1);
+});
+
+await check('forgot password answers the same for any address; a reset link works once and ends every session', async () => {
+  const email = 'reset@example.com';
+  const signedIn = await account(email);
+  const known = await browser().call('POST', '/api/auth/forgot', { email });
+  const unknown = await browser().call('POST', '/api/auth/forgot', { email: 'ghost@example.com' });
+  assert.equal(known.status, 202);
+  assert.deepEqual(known.data, unknown.data);
+  const { link } = await mailN(email, 'reset', 1);
+  await wait(100);
+  assert.equal(mailsTo('ghost@example.com').length, 0);
+  const NEW = 'reset to this phrase';
+  const token = tokenIn(link);
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token, password: NEW, confirm: NEW })).status, 200);
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token, password: NEW, confirm: NEW })).status, 400);
+  assert.equal((await signedIn.call('GET', '/api/me')).status, 401, 'whoever had the old password is out');
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: NEW })).status, 200);
+});
+
+await check('mails to one address are capped, and the answer never says so', async () => {
+  const email = 'cap@example.com';
+  await account(email);
+  const replies = [];
+  for (let i = 0; i < 6; i += 1) replies.push(await browser().call('POST', '/api/auth/forgot', { email }));
+  assert.ok(replies.every((r) => r.status === 202 && r.data.message === replies[0].data.message));
+  await wait(200);
+  assert.equal(mailsTo(email, 'reset').length, 3);
+});
+
+/* ---------------------------------------------------------------- scripts */
+
+const script = (name, args, extra = {}) =>
+  spawnSync(process.execPath, [`scripts/${name}`, ...args], {
+    cwd: root,
+    env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: dbFile, ETHROUNDTRIP_CONFIG: openConfig, APP_BASE_URL: BASE, ...extra },
+    encoding: 'utf8',
+  });
+
+await check('account.mjs makes an account whose one-time link chooses its password and confirms it', async () => {
+  const made = script('account.mjs', ['create', '--email', 'Made@Example.com', '--name', 'Made by hand']);
+  assert.equal(made.status, 0, made.stderr);
+  const token = tokenIn(made.stdout.trim().split('\n').pop());
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'made@example.com', password: PW })).status, 401, 'no password yet');
+  // A newer link voids the older one.
+  const again = script('account.mjs', ['setup-link', '--email', 'made@example.com']);
+  const newer = tokenIn(again.stdout.trim().split('\n').pop());
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token, password: PW, confirm: PW })).status, 400);
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token: newer, password: PW, confirm: PW })).status, 200);
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token: newer, password: PW, confirm: PW })).status, 400);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'made@example.com', password: PW })).status, 200);
+});
+
+await check('account.mjs disable signs an account out everywhere and keeps it out; enable lets it back', async () => {
+  const b = await account('off@example.com');
+  const off = script('account.mjs', ['disable', '--email', 'off@example.com']);
+  assert.equal(off.status, 0, off.stderr);
+  assert.equal((await b.call('GET', '/api/me')).status, 401);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'off@example.com', password: PW })).status, 403);
+  assert.equal(script('account.mjs', ['enable', '--email', 'off@example.com']).status, 0);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'off@example.com', password: PW })).status, 200);
+});
+
+/* ---------------------------------------------------------------- passkeys */
+
+await check('a passkey is added only with recent proof, signs in with no email, and cannot be replayed or used elsewhere', async () => {
+  const email = 'keys@example.com';
+  const b = await account(email);
+  const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
+  // Not recent: the server asks the reader to prove it is them.
+  db.prepare("UPDATE sessions SET reauth_at = '2026-01-01T00:00:00.000Z' WHERE user_id = (SELECT id FROM users WHERE email = ?)").run(email);
+  const stale = await b.call('POST', '/api/me/passkeys/options', {});
+  assert.equal(stale.status, 403);
+  assert.equal(stale.data.reauth, true);
+  assert.equal((await b.call('POST', '/api/me/reauth', { password: 'not my password' })).status, 401);
+  assert.equal((await b.call('POST', '/api/me/reauth', { password: PW })).status, 200);
+  const options = await b.call('POST', '/api/me/passkeys/options', {});
+  assert.equal(options.status, 200);
+  const added = await b.call('POST', '/api/me/passkeys', { response: key.register(options.data), name: 'Soft key' });
+  assert.equal(added.status, 201, JSON.stringify(added.data));
+  assert.equal(added.data.length, 1);
+  await mailN(email, 'passkeyAdded', 1);
+  // Its challenge is spent: the same registration again is refused.
+  const again = await b.call('POST', '/api/me/passkeys', { response: key.register(options.data) });
+  assert.ok(again.status >= 400 && again.status < 500, `answered ${again.status}`);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = (SELECT id FROM users WHERE email = ?)').get(email).n, 1);
+
+  const other = browser();
+  const o = await other.call('POST', '/api/auth/passkey/options', {});
+  const assertion = key.assert(o.data);
+  const signin = await other.call('POST', '/api/auth/passkey/verify', { response: assertion, remember: true });
+  assert.equal(signin.status, 200, JSON.stringify(signin.data));
+  assert.equal((await other.call('GET', '/api/me')).data.email, email);
+  assert.equal((await other.call('GET', '/api/me')).data.recentAuth, true, 'a passkey sign-in counts as proof');
+  // Replayed, from another origin, with the counter gone back, without user verification.
+  assert.equal((await browser().call('POST', '/api/auth/passkey/verify', { response: assertion })).status, 401);
+  const evil = browser();
+  let p = await evil.call('POST', '/api/auth/passkey/options', {});
+  assert.equal((await evil.call('POST', '/api/auth/passkey/verify', { response: key.assert(p.data, { origin: 'https://evil.example' }) })).status, 401);
+  p = await evil.call('POST', '/api/auth/passkey/options', {});
+  assert.equal((await evil.call('POST', '/api/auth/passkey/verify', { response: key.assert(p.data, { counter: 1 }) })).status, 401);
+  p = await evil.call('POST', '/api/auth/passkey/options', {});
+  assert.equal((await evil.call('POST', '/api/auth/passkey/verify', { response: key.assert(p.data, { flags: 0x01 }) })).status, 401);
+  assert.ok(!evil.cookie);
+});
+
+await check("one account cannot see, rename or remove another's passkey", async () => {
+  const a = browser();
+  await a.call('POST', '/api/auth/signin', { email: 'keys@example.com', password: PW });
+  const id = (await a.call('GET', '/api/me/passkeys')).data[0].id;
+  const b = await account('nokeys@example.com');
+  assert.deepEqual((await b.call('GET', '/api/me/passkeys')).data, []);
+  assert.equal((await b.call('PATCH', `/api/me/passkeys/${id}`, { name: 'mine now' })).status, 404);
+  assert.equal((await b.call('DELETE', `/api/me/passkeys/${id}`)).status, 404);
+  assert.equal(db.prepare('SELECT name FROM passkeys WHERE id = ?').get(id).name, 'Soft key');
+  // Removing it needs proof too, and then it signs in no more.
+  db.prepare("UPDATE sessions SET reauth_at = '2026-01-01T00:00:00.000Z'").run();
+  assert.equal((await a.call('DELETE', `/api/me/passkeys/${id}`)).status, 403);
+  await a.call('POST', '/api/me/reauth', { password: PW });
+  assert.equal((await a.call('DELETE', `/api/me/passkeys/${id}`)).status, 200);
+  await mailN('keys@example.com', 'passkeyRemoved', 1);
+});
+
+/* --------------------------------------------------- one account, one ledger */
+
+const WALLET = '0x00000000000000000000000000000000000000a1';
+const HASH = `0x${'ab'.repeat(32)}`;
+const trade = {
+  borrow_date: '2026-09-01',
+  borrow_amount: '30000',
+  borrow_currency: 'USDC',
+  borrow_apr: '4',
+  platform: 'aave',
+  side: 'long',
+};
+const purchase = { asset: 'eth', buy_date: '2026-09-01', buy_amount: '30000', buy_eth: '10', buy_gas_usd: '3' };
+
+async function ledgerOf(b) {
+  const w = await b.call('POST', '/api/wallets', { name: 'Main', address: WALLET, network: 'ethereum' });
+  assert.equal(w.status, 201, JSON.stringify(w.data));
+  const t = await b.call('POST', '/api/trades', { ...trade, wallet_id: w.data.id });
+  assert.equal(t.status, 201, JSON.stringify(t.data));
+  const held = await b.call('PATCH', `/api/trades/${t.data.id}`, purchase);
+  assert.equal(held.status, 200, JSON.stringify(held.data));
+  const alert = await b.call('PUT', `/api/trades/${t.data.id}/alert`, { goal_price: '3500', market: 'ETH' });
+  assert.equal(alert.status, 200, JSON.stringify(alert.data));
+  const pasted = await b.call('PUT', `/api/trades/${t.data.id}/tx/buy`, { hash: HASH });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.data));
+  return { wallet: w.data.id, trade: t.data.id, alert: alert.data.id ?? alert.data.alert?.id };
+}
+
+await check("every route answers 404 for another account's rows, and lists show only one's own", async () => {
+  const a = await account('alice@example.com');
+  const b = await account('bob@example.com');
+  // The same wallet, name and hash on both: unique per account, not across the ledger.
+  const A = await ledgerOf(a);
+  const B = await ledgerOf(b);
+  assert.notEqual(A.trade, B.trade);
+  const aAlert = db.prepare("SELECT id FROM alerts WHERE trade_id = ? AND status = 'armed'").get(A.trade).id;
+
+  const own = (await b.call('GET', '/api/trades?derived=0')).data;
+  assert.deepEqual(own.map((t) => t.id), [B.trade]);
+  assert.deepEqual((await b.call('GET', '/api/wallets')).data.wallets.map((w) => w.id), [B.wallet]);
+  assert.ok((await b.call('GET', '/api/alerts/log')).data.alerts.every((r) => r.trade_id !== A.trade));
+  // Keyed by trade: one's own trade alone, though both hold the same hash.
+  assert.deepEqual(Object.keys((await b.call('GET', '/api/stage-txs')).data), [String(B.trade)]);
+
+  const refused = [
+    ['GET', `/api/trades/${A.trade}/alert/preview?goal_price=3500`],
+    ['PATCH', `/api/trades/${A.trade}`, { borrow_apr: '5' }],
+    ['DELETE', `/api/trades/${A.trade}`],
+    ['PUT', `/api/trades/${A.trade}/alert`, { goal_price: '3600', market: 'ETH' }],
+    ['DELETE', `/api/alerts/${aAlert}`],
+    ['PUT', `/api/trades/${A.trade}/tx/buy`, { hash: HASH }],
+    ['DELETE', `/api/trades/${A.trade}/tx/buy`],
+    ['POST', `/api/trades/${A.trade}/tx/buy/find`, {}],
+    ['GET', `/api/trades/${A.trade}/tx/buy/check`],
+    ['PATCH', `/api/wallets/${A.wallet}`, { name: 'Taken' }],
+    ['DELETE', `/api/wallets/${A.wallet}`],
+  ];
+  for (const [method, url, body] of refused) {
+    const r = await b.call(method, url, body);
+    assert.equal(r.status, 404, `${method} ${url} answered ${r.status} ${JSON.stringify(r.data)}`);
+  }
+  // A trade of one's own cannot name another account's wallet.
+  const borrowed = await b.call('PATCH', `/api/trades/${B.trade}`, { wallet_id: A.wallet });
+  assert.equal(borrowed.status, 400);
+  // Delete all alerts deletes one's own alone.
+  await b.call('DELETE', '/api/alerts');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE trade_id = ? AND status = 'armed'").get(A.trade).n, 1);
+  // A's rows are as they were.
+  const mine = (await a.call('GET', '/api/trades?derived=0')).data;
+  assert.equal(mine.length, 1);
+  assert.equal(String(mine[0].borrow_apr), '4');
+  assert.equal(mine[0].wallet_id, A.wallet);
+});
+
+/* ------------------------------------------------------------- the claim */
+
+await check('claim-legacy gives the ownerless rows to one account, a dry run writes nothing, and a rerun is a no-op', async () => {
+  const legacy = path.join(tmp, 'legacy.db');
+  const cfg = path.join(tmp, 'legacy.env');
+  fs.writeFileSync(cfg, 'TELEGRAM_BOT_TOKEN=1:x\nTELEGRAM_CHAT_ID=-100\nTELEGRAM_OWNER_ID=77\n');
+  // A ledger with the schema up to date but rows from before accounts: the
+  // owner triggers are dropped to put them in, and db.js makes them again.
+  const made = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./db.js')"], {
+    cwd: root,
+    env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: legacy, ETHROUNDTRIP_CONFIG: cfg },
+    encoding: 'utf8',
+  });
+  assert.equal(made.status, 0, made.stderr);
+  const l = new Database(legacy);
+  for (const t of l.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()) l.exec(`DROP TRIGGER ${t.name}`);
+  const now = new Date().toISOString();
+  const other = l.prepare("INSERT INTO users (name, email, created_at, updated_at) VALUES ('Other', 'other@example.com', ?, ?)").run(now, now).lastInsertRowid;
+  const wallet = l.prepare("INSERT INTO wallets (name, address, network, created_at, updated_at) VALUES ('Old', ?, 'ethereum', ?, ?)").run(WALLET, now, now).lastInsertRowid;
+  const insertTrade = l.prepare(
+    "INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, wallet_id, user_id, created_at, updated_at) VALUES ('2026-01-05', 1000, 'USDC', 4, 'aave', ?, ?, ?, ?)",
+  );
+  insertTrade.run(wallet, null, now, now);
+  insertTrade.run(wallet, null, now, now);
+  const others = insertTrade.run(null, other, now, now).lastInsertRowid;
+  l.prepare("UPDATE bot_state SET watch = 1, watch_chat = '77' WHERE id = 1").run();
+  if (!l.prepare('SELECT 1 FROM bot_state WHERE id = 1').get()) {
+    l.prepare("INSERT INTO bot_state (id, watch, watch_chat, updated_at) VALUES (1, 1, '77', ?)").run(now);
+  }
+  l.close();
+
+  const run = (...args) => script('claim-legacy.mjs', ['--email', 'owner@example.com', '--name', 'Owner', ...args], { ETHROUNDTRIP_DB: legacy, ETHROUNDTRIP_CONFIG: cfg });
+  const dry = run();
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /2 trades, 1 wallet/);
+  assert.match(dry.stdout, /Dry run/);
+  const look = new Database(legacy, { readonly: true });
+  assert.equal(look.prepare('SELECT COUNT(*) AS n FROM users').get().n, 1, 'the dry run made no account');
+  assert.equal(look.prepare('SELECT COUNT(*) AS n FROM trades WHERE user_id IS NULL').get().n, 2);
+
+  const applied = run('--apply');
+  assert.equal(applied.status, 0, applied.stderr);
+  const owner = look.prepare("SELECT * FROM users WHERE email = 'owner@example.com'").get();
+  assert.ok(owner && owner.password_hash === null && owner.email_verified_at === null, 'made with no password, to be opened by a setup link');
+  assert.equal(look.prepare('SELECT COUNT(*) AS n FROM trades WHERE user_id = ?').get(owner.id).n, 2);
+  assert.equal(look.prepare('SELECT user_id FROM trades WHERE id = ?').get(others).user_id, other, "another account's trade stays its own");
+  assert.equal(look.prepare('SELECT user_id FROM wallets WHERE id = ?').get(wallet).user_id, owner.id);
+  const links = look.prepare('SELECT chat_id, alerts FROM telegram_links WHERE user_id = ? ORDER BY chat_id').all(owner.id);
+  assert.deepEqual(links.map((x) => [x.chat_id, x.alerts]), [['-100', 1], ['77', 0]]);
+  assert.equal(look.prepare('SELECT COUNT(*) AS n FROM telegram_watch').get().n, 1, '/watch carried across');
+  assert.equal(look.prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch, 0, 'and the old switch off, so nothing reports twice');
+
+  const rerun = run('--apply');
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.match(rerun.stdout, /0 trades, 0 wallets/);
+  assert.equal(look.prepare('SELECT COUNT(*) AS n FROM telegram_links').get().n, 2);
+  look.close();
+
+  // And from now on a row with no owner cannot be written.
+  const w = new Database(legacy);
+  assert.throws(
+    () => w.prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, created_at, updated_at) VALUES ('2026-01-05', 1, 'USDC', 4, ?, ?)").run(now, now),
+    /needs an owner/,
+  );
+  assert.throws(() => w.prepare('UPDATE trades SET user_id = ? WHERE id = ?').run(owner.id, others), /cannot change/);
+  w.close();
+});
+
+/* ------------------------------------------------------------------ the end */
+
+db.close();
+srv.child.kill();
+await new Promise((r) => srv.child.once('exit', r));
+if (process.exitCode) warn(srv.err().split('\n').slice(-15).join('\n'));
+fs.rmSync(tmp, { recursive: true, force: true });
+
+if (process.exitCode) warn(`\n${passed} passed, some failed.`);
+else say(`ok - ${passed} account checks`);
+process.exit(process.exitCode ?? 0);

@@ -46,7 +46,7 @@ import {
   statusLabel,
 } from '/lib/calc.js';
 import { tradesCsv, csvFileName } from '/lib/csv.js';
-import { initAccount, renderAccountView, leaveAccountView, wireAccountView } from '/account.js';
+import { initAccount, renderAccountView, leaveAccountView, wireAccountView, accountId } from '/account.js';
 import { statementPdf, statementFileName, closedTrades } from '/lib/statement.js';
 import {
   EARLIEST_DATE,
@@ -1205,8 +1205,9 @@ const state = {
 /* --------------------------------------------------------------- api calls */
 
 async function api(path, options = {}) {
+  const who = accountId();
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(who == null ? {} : { 'X-Account': String(who) }) },
     // These are live figures. Never let the browser answer from its cache, or
     // the ledger can show numbers that were already superseded.
     cache: 'no-store',
@@ -1216,8 +1217,11 @@ async function api(path, options = {}) {
   const body = await res.json().catch(() => ({}));
   // Signed out underneath the page - the session expired, or was ended from
   // another device - so to sign-in, coming back to this view after.
-  if (res.status === 401 && body.auth) {
-    location.assign(`/login?next=${encodeURIComponent(location.pathname + location.hash)}`);
+  // Replaced, not assigned: Back to an entry of this page only came here again.
+  // Another account signed in on another tab: this page is that one's now.
+  if (res.status === 401 && body.switched) location.reload();
+  else if (res.status === 401 && body.auth) {
+    location.replace(`/login?next=${encodeURIComponent(location.pathname + location.hash)}`);
   }
   if (!res.ok) {
     const err = new Error(body.error || 'Request failed.');
@@ -7284,8 +7288,9 @@ function alertDialogBody(t, d, a) {
       ? // The bot works; this account has no chat for it yet, which the
         // reader fixes in Settings, not the server's owner in config.env.
         `<p class="modal__note"><span class="chip chip--warn">not linked</span>
-        No Telegram chat is linked to your account. The goal is still saved, and will be sent once you
-        <a href="#account" data-to-settings>link a chat in Settings</a>.</p>`
+        No Telegram chat is linked to your account. Save the goal as usual: it will be sent once you
+        <a href="/app#account" target="_blank" rel="noopener">link a chat in Settings</a> (opens in a new tab,
+        so what is typed here stays).</p>`
       : `<p class="modal__note"><span class="chip chip--warn">not connected</span>
         ${esc(cfg?.reason || 'Nothing is configured to send an alert.')}
         The goal is still saved, and will be sent once ${esc(cfg?.file || 'config.env')} is filled in.</p>`;
@@ -8219,13 +8224,6 @@ function wire() {
       return;
     }
 
-    // The window's link to Settings: the hash moves the view under it, and the
-    // window would otherwise stay open on top.
-    if (e.target.closest('[data-to-settings]')) {
-      closeAlertDialog();
-      return;
-    }
-
     const del = e.target.closest('[data-alert-delete]');
     if (del) {
       removeAlert(Number(del.dataset.alertDelete));
@@ -8786,11 +8784,9 @@ async function boot() {
   // Who is signed in, first: a different account from the last one here
   // means this page read that one's saved sort and filters, and starts over
   // without them. A 401 has already sent the page to sign in.
-  try {
-    if (!(await initAccount({ api, toast }))) return;
-  } catch (err) {
-    if (err.status === 401) return;
-  }
+  // A failure other than a 401 does not stop the ledger: initAccount keeps
+  // trying and the menu works meanwhile.
+  if (!(await initAccount({ api, toast }))) return;
   wireAccountView();
   wire();
   // Not awaited, for the same reason the ticker below is not: the number in

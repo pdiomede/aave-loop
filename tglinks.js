@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { db, prepare } from './db.js';
+import { escHtml } from './format.js';
 
 /**
  * Which Telegram chat belongs to which account, since 4.0.0.
@@ -141,7 +142,9 @@ export function useLinkCode(code, chat) {
       ok: true,
       userId: row.user_id,
       text:
-        `Linked to ${owner.name}'s ETH Roundtrip account.` +
+        // Escaped: the reply goes out as HTML, and a name with < or & made Telegram
+        // refuse the whole confirmation.
+        `Linked to ${escHtml(owner.name)}'s ETH Roundtrip account.` +
         (hasAlerts ? ' Commands are answered here; alerts go to the chat chosen in Settings.' : ' Price alerts will arrive here.') +
         (kind && kind !== 'private' ? ' Anyone in this group can ask the bot for this account\'s positions.' : ''),
     };

@@ -48,7 +48,26 @@ function forgetSavedChoices() {
  */
 export async function initAccount(helpers) {
   ({ api, toast } = helpers);
-  me = await api('/api/me');
+  // Wired first: a boot whose /api/me failed left a menu that never opened,
+  // with no way to sign out.
+  wireMenu();
+  try {
+    me = await api('/api/me');
+  } catch (err) {
+    if (err.status === 401) return false;
+    // Asked again until it answers; the ledger is drawn meanwhile.
+    document.getElementById('account-name').textContent = 'Account';
+    document.getElementById('account-email').textContent = 'Could not read your account. Trying again.';
+    setTimeout(() => initAccount(helpers).then((fine) => fine && toast('Account read again.')), 10_000);
+    return true;
+  }
+  return adopt();
+}
+
+/** The account this page was drawn for, sent with every request (app.js). */
+export const accountId = () => me?.id ?? null;
+
+function adopt() {
   let last = null;
   try {
     last = localStorage.getItem('ethroundtrip-user');
@@ -71,9 +90,21 @@ export async function initAccount(helpers) {
     /* ignore */
   }
   drawWho();
-  wireMenu();
+  // Another tab signing in or out changes the stored reader: this page then
+  // starts over as whoever is signed in now (or goes to sign in), rather
+  // than go on writing its saved choices for the next reader to inherit.
+  if (!watchingStorage) {
+    watchingStorage = true;
+    window.addEventListener('storage', (e) => {
+      if ((e.key === 'ethroundtrip-user' || e.key === null) && e.newValue !== String(me?.id)) location.reload();
+    });
+  }
+  if (drawnAccountView()) card('profile');
   return true;
 }
+
+let watchingStorage = false;
+let menuWired = false;
 
 function drawWho() {
   document.getElementById('account-name').textContent = me?.name ?? '';
@@ -93,6 +124,8 @@ async function signOut() {
 /* ------------------------------------------------------------------ menu */
 
 function wireMenu() {
+  if (menuWired) return;
+  menuWired = true;
   const button = document.getElementById('account-button');
   const menu = document.getElementById('account-menu');
   const items = () => [...menu.querySelectorAll('[role="menuitem"]')];
@@ -176,12 +209,17 @@ export function renderAccountView() {
     </section>`,
   ).join('');
   for (const [key] of CARDS) card(key);
+  // A code asked for on an earlier visit is watched again: left unwatched it
+  // stayed on screen after its chat was linked, and past its ten minutes.
+  if (state.code) watchCode();
   loadPasskeys();
   loadTelegram();
   loadSessions();
 }
 
 /** Called when the view is left, so the next visit reads everything again. */
+const drawnAccountView = () => drawn && document.getElementById('acct-profile');
+
 export function leaveAccountView() {
   drawn = false;
   state.renaming = null;

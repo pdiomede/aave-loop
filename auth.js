@@ -327,6 +327,14 @@ export function sessionOf(req, res = null) {
 export function requireUser(req, res, next) {
   const row = sessionOf(req, res);
   if (!row) return res.status(401).json({ error: 'Sign in to continue.', auth: true });
+  // The page says which account it was drawn for. A tab left open under one
+  // account, after another signed in elsewhere in the same browser, sent the
+  // new cookie with the old page's edits: one renamed the other's account,
+  // and a trade saved there would have gone into the other's ledger.
+  const drawnFor = req.get('X-Account');
+  if (drawnFor && drawnFor !== String(row.id)) {
+    return res.status(401).json({ error: 'Another account signed in on this browser.', auth: true, switched: true });
+  }
   req.user = { id: row.id, name: row.name, email: row.email };
   req.sessionId = row.session_id;
   req.reauthAt = row.reauth_at;
