@@ -3596,6 +3596,44 @@ await check('an owed alert resent with no fresh price is written at the price it
   assert.doesNotMatch(mock.sent[0], /now/);
 });
 
+await check("an owed alert resent with no fresh price takes a euro loan's rate on the day its goal was reached", async () => {
+  prepare(`UPDATE alerts SET status = 'closed' WHERE status = 'armed'`).run();
+  // 10,000 EURC borrowed and spent at 1.10 for 4 ETH ten days ago; the goal
+  // reached at 2,540 five days ago, at 1.10 that day; today the euro is 1.25.
+  const day = (n) => new Date(Date.parse(today) - n * 86_400_000).toISOString().slice(0, 10);
+  const now = new Date().toISOString();
+  const id = prepare(`
+    INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, borrow_fx, borrow_fx_date, borrow_gas_usd,
+                        buy_date, buy_amount, buy_eth, buy_fx, buy_fx_date, buy_gas_usd, user_id, created_at, updated_at)
+    VALUES (@d, 10000, 'EURC', 0, 1.1, @d, 0, @d, 10000, 4, 1.1, @d, 0, @owner, @now, @now)
+  `).run({ d: day(10), now, owner: OWNER }).lastInsertRowid;
+  const kept = prepare("SELECT * FROM fx_rates WHERE base = 'EUR' AND date IN (?, ?)").all(day(5), today);
+  const rate = prepare(
+    "INSERT OR REPLACE INTO fx_rates (base, quote, date, rate, rate_date, source, fetched_at) VALUES ('EUR', 'USD', ?, ?, ?, 'ecb', ?)",
+  );
+  rate.run(day(5), 1.1, day(5), now);
+  rate.run(today, 1.25, today, now);
+  const a = saveAlert(prepare('SELECT * FROM trades WHERE id = ?').get(id), 2550, 2600);
+  prepare('UPDATE alerts SET fired_at = ?, fired_price = 2540 WHERE id = ?').run(`${day(5)}T12:00:00.000Z`, a.id);
+  mock.price = null;
+  await wait(2100);
+  mock.sent.length = 0;
+  await runAlertSweep();
+  mock.price = 3000;
+  const text = mock.sent[0] ?? '';
+  assert.equal(getAlertById(a.id).status, 'fired');
+  // 4 ETH at 2,540 is $10,160.00, less the $11,000.00 spent at 1.10: -$840.00.
+  // At today's 1.25 it read -$2,340.00, "(EURC at 1.2500 today ...)", beside
+  // "Worth then".
+  assert.match(text, /\nWorth then: \$10,160\.00\n/);
+  assert.match(text, /Gain \(\$\): -\$840\.00 after \$0\.00 interest and \$0\.00 fees \(EURC at 1\.1000 on /, text);
+  assert.doesNotMatch(text, /today|1\.2500/, text);
+  prepare('DELETE FROM alerts WHERE trade_id = ?').run(id);
+  prepare('DELETE FROM trades WHERE id = ?').run(id);
+  prepare("DELETE FROM fx_rates WHERE base = 'EUR' AND date IN (?, ?)").run(day(5), today);
+  for (const r of kept) rate.run(r.date, r.rate, r.rate_date, r.fetched_at);
+});
+
 // Last of the sweeps: it leaves the poller stopped.
 await check('once shutdown begins, the sweep claims nothing more', async () => {
   const { stopAlertPoller } = await import('../alerts.js');

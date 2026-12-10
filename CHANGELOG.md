@@ -73,6 +73,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 #### Telegram bot
 
 - **A bare `/start` from a chat not linked yet is told how to link it** even after other commands; only a chat's first message of the run was.
+- **An alert sent late, at the price its goal was reached at, takes a euro loan's rate from that day too**, and names the day: it took today's, so a goal reached at 1.10 and sent at 1.25 read -$2,340.00, not -$840.00.
 - **A chat unlinked while the bot was answering it gets nothing more of the account:** each chat's link was read once per batch, so a `/holding` after the unlink still sent the positions. A `/watch` report no longer goes to an account switched off during the same round.
 
 #### Server, scripts and docs

@@ -390,8 +390,19 @@ export function deleteAllAlerts(userId, through = null) {
  */
 /**
  * `fxNow` is today's rate per borrowed coin, so a euro trade's gain reads the
- * same here as in /holding and on the page (see `estimatedGainUsd`).
+ * same here as in /holding and on the page (see `estimatedGainUsd`) - or, for
+ * a message written 'then', the rate of the day its goal was reached.
  */
+/**
+ * The day a message is worked out on: the one its goal was reached on for a
+ * message written 'then', or undefined, which is today. `fire` asks this too,
+ * for the rate it passes, so the two cannot name different days.
+ */
+function messageDay(alert, when) {
+  const firedAt = when === 'then' && alert.fired_at ? new Date(alert.fired_at) : null;
+  return firedAt && !Number.isNaN(firedAt.getTime()) ? todayISO(firedAt) : undefined;
+}
+
 /**
  * `when` is 'now' for a message written at the price the sweep just fetched,
  * and 'then' for one owed since an earlier sweep and sent without a fresh
@@ -402,9 +413,10 @@ export function alertMessage(trade, alert, price, fxNow = {}, { when = 'now' } =
   // Written 'then', at the price its goal was reached at, it is worked out on
   // that day too: on today's, a short's "Owed then" carried interest to today
   // beside the price of days before.
-  const firedAt = when === 'then' && alert.fired_at ? new Date(alert.fired_at) : null;
-  const firedDay = firedAt && !Number.isNaN(firedAt.getTime()) ? todayISO(firedAt) : undefined;
+  const firedDay = messageDay(alert, when);
   const d = derive(trade, derivedOn(trade, firedDay));
+  // And `fxNow` is that day's rate (`fire`), so the line names the day.
+  const rateDay = firedDay ? `on ${fmtDate(firedDay)}` : 'today';
   const c = trade.borrow_currency;
   // The goal is a price of the market, BTC for a cbBTC trade; the quantity is
   // of the asset itself. The alert's own market when it has one, so a message
@@ -417,7 +429,7 @@ export function alertMessage(trade, alert, price, fxNow = {}, { when = 'now' } =
   const at =
     n2(price) === n2(alert.goal_price) ? '' : when === 'then' ? ` at $${n2(price)}` : ` - now $${n2(price)}`;
 
-  if (d.side === 'short') return shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at });
+  if (d.side === 'short') return shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at, rateDay });
 
   const lines = [
     // "Reached" either way. "Fell to" read as bad news on a goal set below
@@ -473,8 +485,8 @@ export function alertMessage(trade, alert, price, fxNow = {}, { when = 'now' } =
     const at = !marked
       ? ''
       : moved === null
-        ? ` (${c} at ${rate.toFixed(4)} today)`
-        : ` (${c} at ${rate.toFixed(4)} today, bought at ${trade.buy_fx.toFixed(4)}: ${signedUsd(moved)})`;
+        ? ` (${c} at ${rate.toFixed(4)} ${rateDay})`
+        : ` (${c} at ${rate.toFixed(4)} ${rateDay}, bought at ${trade.buy_fx.toFixed(4)}: ${signedUsd(moved)})`;
     // The same gain over what the asset cost, signed the way the dollars are.
     const pct = estimatedGainPct(trade, d, price, fxNow);
     if (pct !== null) value.push(`Gain (%): ${signedPct2(pct)}`);
@@ -492,7 +504,7 @@ export function alertMessage(trade, alert, price, fxNow = {}, { when = 'now' } =
  * the sale's dollars (at today's rate for a coin that is not a dollar, said
  * so) less the buy-back less the fees (`estimatedGainUsd`).
  */
-function shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at }) {
+function shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at, rateDay }) {
   const c = trade.borrow_currency;
   const lines = [
     `${market} reached your $${n2(alert.goal_price)} goal${at}`,
@@ -523,7 +535,7 @@ function shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at }) 
     const rate = estimateRate(trade, d, fxNow);
     const marked = rate !== null && !d.isUsdPegged;
     const proceeds = shortProceedsUsd(trade, d, rate);
-    const note = marked ? ` (${c} at ${rate.toFixed(4)} today: $${n2(proceeds)} received)` : '';
+    const note = marked ? ` (${c} at ${rate.toFixed(4)} ${rateDay}: $${n2(proceeds)} received)` : '';
     const pct = estimatedGainPct(trade, d, price, fxNow);
     if (pct !== null) value.push(`Gain (%): ${signedPct2(pct)}`);
     value.push(`Gain ($): ${signedUsd(gain)} after $${n2(cost)} to buy back${fees}${note}`);
@@ -665,7 +677,12 @@ async function fire(row, price, market, { when = 'now' } = {}) {
   // linked, nothing is claimed: the goal waits armed, as it did when the bot
   // had no chat at all, and goes out on the first sweep after one is linked.
   if (!alertChatOf(before.user_id)) return;
-  const today = isUsdPegged(before.borrow_currency) ? null : await resolveRate(before.borrow_currency, todayISO());
+  // The rate of the day the message is worked out on: for one sent 'then',
+  // the day its goal was reached. Today's beside that day's price and
+  // interest put a euro trade's Gain at neither day's figure, under "(EURC at
+  // 1.2000 today)" in a message that said "Worth then".
+  const day = messageDay(row, when) ?? todayISO();
+  const today = isUsdPegged(before.borrow_currency) ? null : await resolveRate(before.borrow_currency, day);
   const fxNow = Number.isFinite(today?.rate) ? { [before.borrow_currency]: today.rate } : {};
   if (stopping || !db.open) return;
 
