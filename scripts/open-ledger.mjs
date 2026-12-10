@@ -98,6 +98,8 @@ export function argsOf(argv, known) {
     }
     const [key, inline] = a.slice(2).split(/=(.*)/s);
     if (!Object.hasOwn(known, key)) fail(`Unknown argument "${a}". Try --help.`);
+    // Given twice, the last one silently won: --email a --email b acted on b.
+    if (Object.hasOwn(out, key)) fail(`--${key} is given twice. Give it once.`);
     if (known[key] === 'flag') {
       if (inline !== undefined) fail(`--${key} takes no value.`);
       out[key] = true;

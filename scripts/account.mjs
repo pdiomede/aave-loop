@@ -44,7 +44,14 @@ const { accountConfig } = await import('../config.js');
 
 const nowISO = () => new Date().toISOString();
 const base = accountConfig(Number(process.env.PORT) || 3000).baseUrl;
-const setupLink = (userId) => `${base}/login#setup=${issueToken(userId, 'setup')}`;
+// Without APP_BASE_URL a link names localhost on PORT or 3000, whatever port
+// the server is on; said, so a link that leads nowhere is not a surprise. Set,
+// the address does not depend on the port asked with.
+const baseSet = accountConfig(1).baseUrl === accountConfig(2).baseUrl;
+const setupLink = (userId) => {
+  if (!baseSet) console.error(`APP_BASE_URL is not set, so this link assumes the server is at ${base}. Set APP_BASE_URL (or PORT) to its address if it is not.`);
+  return `${base}/login#setup=${issueToken(userId, 'setup')}`;
+};
 
 function userOf() {
   if (!args.email) fail(`Give the account's address: --email you@example.com`);
@@ -78,7 +85,18 @@ switch (command) {
     }
     const now = nowISO();
     for (const u of users) {
-      const state = u.disabled_at ? 'switched off' : !u.email_verified_at ? 'not confirmed' : !u.password_hash ? 'no password' : 'active';
+      // An account made here or by the claim waits for its setup link; one
+      // with a password and no confirmation is a sign-up waiting for its mail.
+      // Both read "not confirmed", a claimed owner like a stranger's sign-up.
+      const state = u.disabled_at
+        ? 'switched off'
+        : !u.email_verified_at
+          ? u.password_hash
+            ? 'signed up, not confirmed'
+            : 'waiting for its setup link'
+          : !u.password_hash
+            ? 'no password'
+            : 'active';
       console.log(
         `#${u.id} ${u.email} (${u.name}) - ${state}; ` +
           `${pl(n('SELECT COUNT(*) AS n FROM trades WHERE user_id = ?', u.id), 'trade')}, ` +

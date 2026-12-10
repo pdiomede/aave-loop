@@ -6,6 +6,7 @@ import { db, prepare } from './db.js';
 import { accountConfig } from './config.js';
 import { setting } from './env.js';
 import { intervalMs } from './lib/calc.js';
+import { normalEmail } from './lib/input.js';
 import { sendMail } from './mail.js';
 
 /**
@@ -78,18 +79,8 @@ export const hashToken = (token) => crypto.createHash('sha256').update(String(to
 const nowISO = () => new Date().toISOString();
 const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
 
-/**
- * An email address as it is stored and compared: trimmed, NFC, lowercase.
- * Lowercasing the local part is not what the RFC allows, but it is what every
- * real mailbox does, and two accounts for Ana@ and ana@ would be one person
- * locked out of the other. Null when it does not look like an address.
- */
-export function normalEmail(raw) {
-  if (typeof raw !== 'string') return null;
-  const email = raw.trim().normalize('NFC').toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@.]+$/.test(email)) return null;
-  return email;
-}
+// The one reading of an address, shared with the scripts (lib/input.js).
+export { normalEmail };
 
 /** A display name: trimmed, one line, no control characters. */
 export function cleanName(raw) {

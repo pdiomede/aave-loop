@@ -83,6 +83,9 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **A passkey sign-in refused to a switched-off account no longer marks the passkey used**, and failed passkey sign-ins and proofs are logged in `auth_events` as password ones are.
 - **A signed-in reader's passkey calls are limited per account**, not with strangers' passkey sign-ins from the same address; only known transports are stored. Link codes are limited to ten tries an hour (`link:user` was never applied).
 - **The rate service's last problem, shown to every account, no longer names the day one account asked about.**
+- **`claim-legacy.mjs` stops on a config file it cannot read**, which read as one naming no chat; stores the group as "Telegram group" without `TELEGRAM_CHAT_NAME` (it was "your chat"); names the wallet a refused claim clashed on and no longer prints "Rows given to it" above the refusal; and takes `-h`.
+- **The scripts refuse a flag given twice** (`--email a --email b` acted on b). `audit-hashes.mjs --user` reads an address as the server does and `--user=` as the other scripts do.
+- **`account.mjs list` tells an account waiting for its setup link from a sign-up waiting for its mail**, and `setup-link` says when `APP_BASE_URL` is unset and the link's address is a guess.
 
 ### Removed
 

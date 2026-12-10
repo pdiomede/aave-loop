@@ -966,6 +966,7 @@ await check('claim-legacy gives the ownerless rows to one account, a dry run wri
   assert.equal(look.prepare('SELECT user_id FROM wallets WHERE id = ?').get(wallet).user_id, owner.id);
   const links = look.prepare('SELECT chat_id, alerts FROM telegram_links WHERE user_id = ? ORDER BY chat_id').all(owner.id);
   assert.deepEqual(links.map((x) => [x.chat_id, x.alerts]), [['-100', 1], ['77', 0]]);
+  assert.equal(look.prepare("SELECT title FROM telegram_links WHERE chat_id = '-100'").get().title, 'Telegram group', 'not config.js\'s "your chat"');
   assert.equal(look.prepare('SELECT COUNT(*) AS n FROM telegram_watch').get().n, 1, '/watch carried across');
   assert.equal(look.prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch, 0, 'and the old switch off, so nothing reports twice');
 
@@ -1037,6 +1038,57 @@ await check("the wallets rebuild never hands a deleted wallet's id out again, an
   const trade = l.prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, user_id, created_at, updated_at) VALUES ('2026-01-05', 1000, 'USDC', 4, 'aave', ?, ?, ?)").run(user, now, now).lastInsertRowid;
   assert.throws(() => l.prepare('UPDATE trades SET wallet_id = 999 WHERE id = ?').run(trade), /FOREIGN KEY/);
   l.close();
+});
+
+await check('the scripts refuse a config they cannot read, a flag given twice, and read an address as the server does', async () => {
+  // An unreadable config.env read as one naming no chat: the claim went on
+  // and linked nothing.
+  const locked = path.join(tmp, 'locked.env');
+  fs.writeFileSync(locked, 'TELEGRAM_CHAT_ID=-100\n');
+  fs.chmodSync(locked, 0o000);
+  const claim = script('claim-legacy.mjs', ['--email', 'owner@example.com'], { ETHROUNDTRIP_CONFIG: locked });
+  fs.chmodSync(locked, 0o600);
+  assert.equal(claim.status, 1, claim.stdout);
+  assert.match(claim.stderr, /cannot read it|could not be read/);
+  assert.equal(script('claim-legacy.mjs', ['-h']).status, 0, '-h is help, as for the audit');
+  // Given twice, the last one won.
+  const twice = script('account.mjs', ['setup-link', '--email', 'ann@example.com', '--email', 'made@example.com']);
+  assert.equal(twice.status, 1);
+  assert.match(twice.stderr, /given twice/);
+  // The audit finds an address typed decomposed, as the other scripts do,
+  // and reads --user= as they do.
+  assert.equal(script('account.mjs', ['create', '--email', 'jos\u00e9@example.com', '--name', 'Jose']).status, 0);
+  const audit = script('audit-hashes.mjs', ['--user', 'JOSE\u0301@example.com']);
+  assert.equal(audit.status, 0, audit.stderr);
+  assert.match(audit.stdout, /jos\u00e9@example\.com only/);
+  assert.match(script('audit-hashes.mjs', ['--user=']).stderr, /--user needs/);
+  // A claimed or made account waiting for its link is not a stranger's sign-up.
+  const list = script('account.mjs', ['list']).stdout;
+  assert.match(list, /jos\u00e9@example\.com \(Jose\) - waiting for its setup link/);
+  // Without APP_BASE_URL the link's address is said to be a guess.
+  const guess = script('account.mjs', ['setup-link', '--email', 'jos\u00e9@example.com'], { APP_BASE_URL: '' });
+  assert.match(guess.stderr, /APP_BASE_URL is not set/);
+});
+
+await check('a claim refused on a wallet clash names the wallet and does not say rows were given', async () => {
+  const legacy = path.join(tmp, 'clash.db');
+  const made = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./db.js')"], {
+    cwd: root,
+    env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: legacy, ETHROUNDTRIP_CONFIG: closedConfig },
+    encoding: 'utf8',
+  });
+  assert.equal(made.status, 0, made.stderr);
+  const l = new Database(legacy);
+  for (const t of l.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()) l.exec(`DROP TRIGGER ${t.name}`);
+  const now = new Date().toISOString();
+  const u = l.prepare("INSERT INTO users (name, email, created_at, updated_at) VALUES ('Owner', 'clash@example.com', ?, ?)").run(now, now).lastInsertRowid;
+  l.prepare("INSERT INTO wallets (user_id, name, address, network, created_at, updated_at) VALUES (?, 'Main', ?, 'ethereum', ?, ?)").run(u, WALLET, now, now);
+  l.prepare("INSERT INTO wallets (user_id, name, address, network, created_at, updated_at) VALUES (NULL, 'Old main', ?, 'ethereum', ?, ?)").run(WALLET, now, now);
+  l.close();
+  const r = script('claim-legacy.mjs', ['--email', 'clash@example.com', '--apply'], { ETHROUNDTRIP_DB: legacy, ETHROUNDTRIP_CONFIG: closedConfig });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /"Old main"/);
+  assert.doesNotMatch(r.stderr, /Rows given to it/);
 });
 
 /* ------------------------------------------------------------------ the end */

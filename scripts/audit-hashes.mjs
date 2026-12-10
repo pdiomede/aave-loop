@@ -34,24 +34,20 @@ import Database from 'better-sqlite3';
 import { setting } from '../env.js';
 import { auditStage, swapsOf, txTransfers } from '../etherscan.js';
 import { NETWORK_META, networkOf } from '../lib/address.js';
+import { normalEmail } from '../lib/input.js';
+import { argsOf, fail } from './open-ledger.mjs';
 
-const args = process.argv.slice(2);
-if (args.includes('--help') || args.includes('-h')) {
+// The other scripts' parser, so --user= and a flag given twice read as
+// they do there.
+const args = argsOf(process.argv.slice(2), { apply: 'flag', user: 'value', help: 'flag' });
+if (args.help || args._.includes('-h')) {
   console.log('Usage: node scripts/audit-hashes.mjs [--apply] [--user <email or id>]');
   process.exit(0);
 }
-let apply = false;
-let userArg = null;
-for (let i = 0; i < args.length; i++) {
-  const a = args[i];
-  if (a === '--apply') apply = true;
-  else if (a === '--user' && args[i + 1] && !args[i + 1].startsWith('--')) userArg = args[++i];
-  else if (a.startsWith('--user=') && a.length > 7) userArg = a.slice(7);
-  else {
-    console.error(a === '--user' ? '--user needs an email or an account id.' : `Unknown argument "${a}". Try --help.`);
-    process.exit(1);
-  }
-}
+if (args._.length) fail(`Unknown argument "${args._[0]}". Try --help.`);
+const apply = Boolean(args.apply);
+const userArg = args.user ?? null;
+if (userArg !== null && !userArg.trim()) fail('--user needs an email or an account id.');
 
 const dbFile = setting('DB') || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'myaave.db');
 if (!fs.existsSync(dbFile)) {
@@ -69,14 +65,15 @@ if (!hasTable) {
   process.exit(0);
 }
 
-// One account's trades, when asked: an id, or an address as stored (lowercase).
+// One account's trades, when asked: an id, or an address read as the server
+// reads one (normalEmail), so an address typed in another form is found.
 let userId = null;
 if (userArg !== null) {
   const hasUsers = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
   const u = hasUsers
     ? /^\d+$/.test(userArg)
       ? db.prepare('SELECT id, email FROM users WHERE id = ?').get(Number(userArg))
-      : db.prepare('SELECT id, email FROM users WHERE email = ?').get(userArg.trim().toLowerCase())
+      : db.prepare('SELECT id, email FROM users WHERE email = ?').get(normalEmail(userArg))
     : null;
   if (!u) {
     console.error(`No account "${userArg}". scripts/account.mjs list shows them.`);

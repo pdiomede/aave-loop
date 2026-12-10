@@ -27,16 +27,21 @@
 import { argsOf, fail, openLedger } from './open-ledger.mjs';
 
 const args = argsOf(process.argv.slice(2), { email: 'value', name: 'value', apply: 'flag', help: 'flag' });
-if (args.help) {
+if (args.help || args._.includes('-h')) {
   console.log('Usage: node scripts/claim-legacy.mjs --email <address> [--name "<name>"] [--apply]');
   process.exit(0);
 }
 if (args._.length) fail(`Unknown argument "${args._[0]}". Try --help.`);
 if (!args.email) fail('Give the owner\'s address: --email you@example.com');
 
+// A config.env that cannot be read reads as one that names no chat, and the
+// claim went on and linked nothing; stopped here, before the ledger is opened.
+const { telegramConfig } = await import('../config.js');
+const { file: configFile } = telegramConfig();
+if (configFile.problem) fail(`${configFile.problem} The claim links the chats it names, so nothing was done. (${configFile.path})`);
+
 const { db } = await openLedger('claim-legacy.mjs', { preview: !args.apply });
 const { normalEmail, cleanName } = await import('../auth.js');
-const { telegramConfig } = await import('../config.js');
 
 const email = normalEmail(args.email);
 if (!email) fail(`"${args.email}" is not an email address.`);
@@ -89,7 +94,16 @@ try {
         db.prepare('UPDATE wallets SET user_id = ? WHERE user_id IS NULL').run(user.id);
       } catch (err) {
         if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-          throw new Error(`A wallet with no owner has the same name or address as one ${email} already has. Rename or delete one of them first.`);
+          const clash = db
+            .prepare(`
+              SELECT o.name, o.address, o.network FROM wallets o
+               WHERE o.user_id IS NULL
+                 AND EXISTS (SELECT 1 FROM wallets m WHERE m.user_id = ?
+                              AND (m.name = o.name COLLATE NOCASE OR (m.network = o.network AND m.address = o.address)))
+               LIMIT 1`)
+            .get(user.id);
+          const which = clash ? `"${clash.name}" (${clash.address} on ${clash.network})` : 'A wallet with no owner';
+          throw new Error(`${which} has the same name or address as a wallet ${email} already has. Rename or delete one of them first.`);
         }
         throw err;
       }
@@ -103,7 +117,7 @@ try {
       // rerun linked again a group its owner had since unlinked, whose
       // members could then ask for the owner's positions once more.
       const claiming = made || n.trades + n.wallets > 0;
-      const { chatId, ownerId, chatName } = claiming ? telegramConfig() : {};
+      const { chatId, ownerId, chatName, chatNameSet } = claiming ? telegramConfig() : {};
       if (!claiming) report.push('Telegram: nothing was claimed, so no chat was linked.');
       const linkChat = (chat, title, wantAlerts) => {
         const held = db.prepare('SELECT * FROM telegram_links WHERE chat_id = ?').get(String(chat));
@@ -128,9 +142,17 @@ try {
       // already chose an alerts chat. If the group is another account's, the
       // private chat takes them, or the owner had none.
       const links = {};
-      if (chatId) links[chatId] = linkChat(chatId, String(chatName || 'Telegram group').slice(0, 80), true);
+      // TELEGRAM_CHAT_NAME when it is set: unset, telegramConfig() answers its
+      // own fallback ("your chat"), which became the group's stored title.
+      if (chatId) links[chatId] = linkChat(chatId, String((chatNameSet && chatName) || 'Telegram group').slice(0, 80), true);
       if (ownerId && ownerId !== chatId) links[ownerId] = linkChat(ownerId, 'Private chat', !links[chatId]);
-      if (claiming && !chatId && !ownerId) report.push('Telegram: config.env names no chat; link one later in Settings > Telegram.');
+      if (claiming && !chatId && !ownerId) {
+        report.push(
+          configFile.found
+            ? 'Telegram: config.env names no chat; link one later in Settings > Telegram.'
+            : `Telegram: no config file at ${configFile.path} (ETHROUNDTRIP_CONFIG), so no chat was linked; link one later in Settings > Telegram.`,
+        );
+      }
 
       // /watch, which was one switch for the whole bot, and its chat (the
       // group when none was stored).
@@ -173,7 +195,8 @@ try {
     })
     .immediate();
 } catch (err) {
-  if (err !== DRY) fail(`${report.join('\n')}${report.length ? '\n' : ''}Stopped: ${err.message}`);
+  // Only the account line: "Rows given to it" above a refusal read as done.
+  if (err !== DRY) fail(`${report.filter((l) => !l.startsWith('Rows given to it')).join('\n')}${report.length ? '\n' : ''}Stopped: ${err.message} Nothing was written.`);
 }
 
 console.log(report.join('\n'));

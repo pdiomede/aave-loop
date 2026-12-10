@@ -171,7 +171,19 @@ export function telegramConfig() {
       : `No ${name} yet, so the ledger cannot send an alert.`;
   }
 
-  return { configured: Boolean(token), token, chatId, ownerId, chatName, reason };
+  // `chatNameSet`: whether TELEGRAM_CHAT_NAME is set at all, apart from the
+  // fallback; `file`: the file's state, so a script can tell a config.env that
+  // names no chat from one it could not read or did not find.
+  return {
+    configured: Boolean(token),
+    token,
+    chatId,
+    ownerId,
+    chatName,
+    chatNameSet: Boolean(get('TELEGRAM_CHAT_NAME')),
+    reason,
+    file: { path: FILE, found: fileFound, problem: fileProblem },
+  };
 }
 
 /** One line at startup. Said once, so it is read rather than scrolled past. */
