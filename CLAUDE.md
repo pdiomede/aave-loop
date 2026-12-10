@@ -402,7 +402,9 @@ server.js); only `/api/version` and the sign-in routes are not.
   No session opens for a switched-off account by any route (`startSession`).
 - **No answer says whether an address has an account.** Sign-up always answers "check
   your inbox" (an existing address gets an "already registered" mail); forgot always
-  answers the same; a failed sign-in reads the same either way. Every sign-up keeps
+  answers the same; a failed sign-in reads the same either way. A server that can
+  send no mail at all (`canSendMail`: no `GMAIL_*`, no mail folder) answers sign-up,
+  forgot and resend 503 instead, alike for every address. Every sign-up keeps
   its password on a verify token, mailed or not, and a sign-in with it answers
   "confirm your email first" whether the address was free or taken (`newestSignup`).
   Mails to an address are capped (`mayMail`), counted only when sent and silent when

@@ -7,7 +7,7 @@
  * wholesale on a price wiped a half-typed password.
  */
 
-import { passkeysSupported, createPasskey, usePasskey, passkeyProblem } from '/webauthn.js';
+import { passkeysSupported, createPasskey, usePasskey, passkeyProblem, forgetOnDevice } from '/webauthn.js';
 
 let api;
 let toast;
@@ -141,7 +141,17 @@ async function signOut() {
     // and api() is reloading this page as that one. Its saved choices are not
     // this page's to forget.
     if (err.switched) return;
-    /* the cookie may already be gone; the sign-in page is the place either way */
+    // No answer, or the server failing: nothing was signed out, and the
+    // cookie, HttpOnly, is not the page's to drop. Gone to sign in anyway,
+    // the reader took it as done and walked away from a shared computer
+    // whose next reader was let straight back into the ledger.
+    if (!err.status || err.status >= 500) {
+      toast(`You are still signed in: ${err.status ? 'the server could not sign you out' : 'the server did not answer'}. Try again.`);
+      // Where Log out is reached from: the menu closed under the item.
+      document.getElementById('account-button')?.focus();
+      return;
+    }
+    /* a 4xx: the cookie may already be gone; the sign-in page is the place either way */
   }
   forgetSavedChoices();
   location.replace('/login');
@@ -417,12 +427,16 @@ const DRAW = {
     if (!list) return '<p class="muted">Reading your devices...</p>';
     if (list.error) return `<p class="form__error">${esc(list.error)}</p>`;
     const others = list.filter((s) => !s.current).length;
-    return `<ul class="acct-list">${list
+    // This device first, and in use now: its last use is written at most
+    // every five minutes (TOUCH_MS in auth.js), so the device being read on
+    // was listed under the others as "Last used" minutes ago.
+    const ordered = [...list.filter((s) => s.current), ...list.filter((s) => !s.current)];
+    return `<ul class="acct-list">${ordered
       .map(
         (s) => `<li class="acct-row" data-session="${s.id}">
         <div class="acct-row__main">
           <div class="acct-row__title">${esc(s.device)}${s.current ? ' <span class="chip">This device</span>' : ''}</div>
-          <div class="acct-row__meta">Last used ${esc(when(s.lastSeenAt))}${s.ip ? `, from ${esc(s.ip)}` : ''}; signed in ${esc(
+          <div class="acct-row__meta">${s.current ? 'In use now' : `Last used ${esc(when(s.lastSeenAt))}`}${s.ip ? `, from ${esc(s.ip)}` : ''}; signed in ${esc(
             when(s.createdAt),
           )}${s.remember ? ', remembered' : ''}</div>
         </div>
@@ -451,10 +465,14 @@ function card(key) {
   const keyOf = had && [...had.attributes].find((a) => a.name.startsWith('data-') && a.name !== 'data-hint');
   body.innerHTML = DRAW[key]();
   if (!had) return;
+  // The control itself, else the card's heading. Not the card's first
+  // control: once a device was signed out, its button gone, focus fell on
+  // the first one left, and when that was this device's own Sign out, one
+  // more Enter - a double press - signed the reader out of their session.
   const back =
     (keyOf && body.querySelector(`[${keyOf.name}="${CSS.escape(keyOf.value)}"]`)) ||
-    body.querySelector('button, a[href], input') ||
-    null;
+    (had.name && body.querySelector(`input[name="${CSS.escape(had.name)}"]`)) ||
+    document.getElementById(`acct-${key}-title`);
   back?.focus();
 }
 
@@ -702,12 +720,18 @@ const FORMS = {
     state.passkeys = await api(`/api/me/passkeys/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
     state.renaming = null;
     card('passkeys');
+    // Back on the row's own Rename, as Cancel leaves it.
+    document.querySelector(`[data-passkey-rename="${CSS.escape(id)}"]`)?.focus();
     toast('Passkey renamed.');
   },
   async profile(form) {
     const name = new FormData(form).get('name');
     me = { ...me, ...(await api('/api/me', { method: 'PATCH', body: JSON.stringify({ name }) })) };
     drawWho();
+    // The name as saved: the server trims it and drops what cannot be seen
+    // (cleanName), and the field went on showing what was typed - spaces, a
+    // zero-width character - as if that were the name.
+    form.elements.name.value = me.name;
     toast('Name saved.');
   },
   async password(form) {
@@ -760,25 +784,36 @@ export function wireAccountView() {
 
     if (t.matches('[data-passkey-add]')) {
       once('passkey-add', t, async () => {
+        let options;
+        let response;
         try {
           // The device first, straight after the click; the proof, if the
           // server asks for one, after it, and then the same answer is sent
           // again. Run whole again after the proof, the add asked the device
           // twice, and its prompt came after the window and two calls, which
           // Safari may refuse for want of a recent click.
-          const options = await api('/api/me/passkeys/options', { method: 'POST', body: '{}' });
-          let response;
+          options = await api('/api/me/passkeys/options', { method: 'POST', body: '{}' });
           try {
             response = await createPasskey(options);
           } catch (err) {
             throw new Error(passkeyProblem(err));
           }
           const list = await withReauth(() => api('/api/me/passkeys', { method: 'POST', body: JSON.stringify({ response }) }));
-          if (!list) return;
+          if (!list) {
+            // Confirm it is you closed: the device holds a passkey this
+            // account does not, and the card said nothing at all.
+            forgetOnDevice(options, response);
+            fail({ message: 'The passkey was not added: confirm it is you to add one.' });
+            return;
+          }
           state.passkeys = list;
           card('passkeys');
           toast('Passkey added. You can sign in with it now.');
         } catch (err) {
+          // Refused, so not kept here: the device lets it go too. Not on no
+          // answer or a server failure, which may have saved it, nor on "already
+          // saved" (409), which did.
+          if (response && err.status && err.status < 500 && err.status !== 409) forgetOnDevice(options, response);
           fail(err);
         }
       });

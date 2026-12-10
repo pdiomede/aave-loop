@@ -1279,6 +1279,37 @@ await check('a sign-up never confirmed is forgotten once its links are long gone
   assert.ok(db.prepare("SELECT 1 FROM users WHERE email = 'stale@example.com'").get());
 });
 
+/* --------------------------------------------- Settings and sign-in hunt */
+
+await check('a server that can send no email says so, rather than promise a link that never comes', async () => {
+  // No GMAIL_* (isolated blanks them) and no mail folder: Forgot password and
+  // sign-up answered "an email is on its way" all the same.
+  const dark = await startServer({ ETHROUNDTRIP_DB: path.join(tmp, 'nomail.db'), ETHROUNDTRIP_CONFIG: openConfig, ETHROUNDTRIP_MAIL_DIR: '' });
+  const post = (url, body) =>
+    fetch(`${dark.base}${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({
+      status: r.status,
+      data: await r.json(),
+    }));
+  try {
+    const signup = await post('/api/auth/register', { name: 'Nomail', email: 'nomail@example.com', password: PW, confirm: PW });
+    assert.equal(signup.status, 503, JSON.stringify(signup.data));
+    assert.match(signup.data.error, /cannot send email/);
+    const forgotKnown = await post('/api/auth/forgot', { email: 'nomail@example.com' });
+    const forgotOther = await post('/api/auth/forgot', { email: 'someone-else@example.com' });
+    assert.equal(forgotKnown.status, 503);
+    assert.deepEqual(forgotKnown, forgotOther, 'the same answer for every address');
+    assert.equal((await post('/api/auth/resend', { email: 'nomail@example.com', password: PW })).status, 503);
+    const nomail = new Database(path.join(tmp, 'nomail.db'), { readonly: true });
+    try {
+      assert.equal(nomail.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0, 'no account its link could never confirm');
+    } finally {
+      nomail.close();
+    }
+  } finally {
+    dark.child.kill();
+  }
+});
+
 /* ------------------------------------------------------------------ the end */
 
 db.close();

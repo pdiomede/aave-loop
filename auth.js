@@ -7,7 +7,7 @@ import { accountConfig } from './config.js';
 import { setting } from './env.js';
 import { intervalMs } from './lib/calc.js';
 import { normalEmail } from './lib/input.js';
-import { sendMail } from './mail.js';
+import { canSendMail, sendMail } from './mail.js';
 
 /**
  * Accounts, since 4.0.0: who is asking, and the routes that let them in.
@@ -593,6 +593,19 @@ function bad(message, field) {
 
 const SENT = 'If that address can be used, an email is on its way. It can take a minute; check spam too.';
 
+/**
+ * Refuses a step whose whole point is a mail, when the server can send none
+ * (no GMAIL_* yet, as a ledger may run for a while after the cutover). It
+ * answered SENT all the same: Forgot password promised a link that never
+ * came, and a sign-up made an account its link could never confirm. The
+ * answer is the same for every address, so it says nothing about accounts.
+ */
+function needMail(res, why) {
+  if (canSendMail(config)) return false;
+  res.status(503).json({ error: `This ledger cannot send email yet, so ${why}` });
+  return true;
+}
+
 /** What the sign-in page needs to know before anyone signs in. */
 authRouter.get('/auth/state', (req, res) => {
   res.json({ registration: config.registrationEnabled, signedIn: Boolean(sessionOf(req)) });
@@ -604,6 +617,7 @@ authRouter.post(
     if (!config.registrationEnabled) {
       return res.status(403).json({ error: 'Sign-up is closed on this ledger for now.' });
     }
+    if (needMail(res, 'a sign-up could not be confirmed. Ask its owner for an account.')) return;
     limit('register:ip', clientOf(req));
     const name = cleanName(req.body?.name);
     if (!name) throw bad(`Enter your name, up to ${NAME_MAX} characters.`, 'name');
@@ -659,7 +673,10 @@ authRouter.post(
   '/auth/verify',
   route(async (req, res) => {
     limit('token:ip', clientOf(req));
-    const EXPIRED = 'This link has expired or was already used. Sign up again for a new one.';
+    // A link opened twice - on the phone, then on the computer - is the
+    // common case, and told only to sign up again, its reader did so and got
+    // "you already have an account" for an address they had just confirmed.
+    const EXPIRED = 'This link has expired or was already used. If you confirmed your email with it, sign in; if not, sign up again for a new one.';
     const row = openToken(req.body?.token, ['verify']);
     if (!row) return res.status(400).json({ error: EXPIRED });
     // The link confirms the password of the sign-up that sent it, and only to
@@ -703,6 +720,7 @@ authRouter.post(
 authRouter.post(
   '/auth/resend',
   route(async (req, res) => {
+    if (needMail(res, 'no new link can be sent. Ask its owner to confirm your account.')) return;
     limit('mail:ip', clientOf(req));
     const email = normalEmail(req.body?.email);
     if (!email) throw bad('Enter a valid email address.', 'email');
@@ -791,6 +809,7 @@ authRouter.post('/auth/signout', (req, res) => {
 authRouter.post(
   '/auth/forgot',
   route(async (req, res) => {
+    if (needMail(res, 'no reset link can be sent. Ask its owner for a link to choose a new password.')) return;
     limit('mail:ip', clientOf(req));
     const email = normalEmail(req.body?.email);
     if (!email) throw bad('Enter a valid email address.', 'email');

@@ -88,6 +88,21 @@ export async function createPasskey(optionsJSON) {
   return credentialJSON(cred);
 }
 
+/**
+ * Tells the device that a passkey it has just made was not saved here, so it
+ * drops it (WebAuthn's signalUnknownCredential, where the browser has it).
+ * The device makes a passkey before the server sees it; one the server then
+ * never kept - Confirm it is you cancelled, the save refused - stayed on the
+ * device and was offered at every passkey sign-in, only to be refused.
+ */
+export function forgetOnDevice(optionsJSON, credential) {
+  try {
+    PublicKeyCredential.signalUnknownCredential?.({ rpId: optionsJSON?.rp?.id, credentialId: credential?.id })?.catch?.(() => {});
+  } catch {
+    /* an older browser: nothing more can be done from here */
+  }
+}
+
 /** Signs the server's challenge with a passkey; answers the assertion's JSON. */
 export async function usePasskey(optionsJSON) {
   const cred = await navigator.credentials.get({ publicKey: requestOptions(optionsJSON) });

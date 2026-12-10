@@ -52,6 +52,13 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **Log out in a tab drawn for another account signs nobody out:** clicked in the second before another tab's sign-in reloaded it, it signed that other account out. The tab reloads as whoever is signed in.
 - **A page that could not read its account as it loaded still names it** from the first answer that lands, and starts over on another tab's sign-in; until a retry worked it named none, so a sign-in elsewhere took its writes.
 - **A ledger page put back by the browser's back-forward cache loads again**, so Back after Log out cannot show it as it was.
+- **Signing a device out in Settings leaves focus on the card's heading;** it fell on the first button left, often this device's own Sign out, one Enter away from ending the session. A passkey renamed keeps focus on its own Rename.
+- **A request that gets no answer says the server could not be reached**, on the sign-in pages and in Settings, rather than the browser's "Failed to fetch"; a proxy's error page reads "try again in a moment", not "Request failed.".
+- **A passkey the device made but the ledger did not keep is dropped from the device** (where the browser can): Confirm it is you closed, or the save refused, left one offered at every passkey sign-in and refused there. The card now says it was not added.
+- **Settings > Signed-in devices lists this device first, "In use now"**; written at most every five minutes, its last use read minutes old and sorted it under the others.
+- **Profile shows the name as saved**, trimmed and without invisible characters, not as typed.
+- **Sign-in pages:** Forgot password and Create an account are history entries, so Back returns to Sign in and a reload stays put; the password's "At least 10 characters." no longer vanishes on the first submit; a link cut short says so at once instead of opening Sign in; `/app#settings` and `#summary` come back to Wallets and Stats after signing in.
+- **A confirm link opened a second time says to sign in if it worked**, not only to sign up again, which mailed "you already have an account". The reset page and mail say the passkeys and Telegram chats go too.
 
 #### Alerts tab
 
@@ -79,6 +86,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **`claim-legacy.mjs` makes no new account on a ledger already claimed:** run there with another address, it made that account and linked config.env's chats to it.
 - **Sign-ins that work no longer count towards their address's limit:** thirty from one office address in a quarter hour, or fifteen by passkey, locked every account there out. Wrong passwords still count.
 - **`set-side.mjs` and `set-platform.mjs` dry runs leave a ledger from before 4.0.0 as it was**, as `claim-legacy.mjs` does: they upgraded it to accounts, and the release still serving it then failed every save with "needs an owner".
+- **Without email set up, sign-up, Forgot password and Send a new link say no email can be sent** (503, the same for every address); they promised one that never came, and a sign-up made an account nothing could confirm.
 
 ### Removed
 
@@ -98,6 +106,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **A ledger left open is signed out once idle:** the page's own price poll counted as use, so a tab on screen never reached its 12 idle hours (30 days with Remember me).
 - **A switched-off account gets no session however it signs in:** a passkey sign-in checks the account before the signature, and `account.mjs disable` landing in between left a session that `enable` brought back.
 - **The ledger's page asks for a sign-in however its path is spelt:** `/%69ndex.html` and `/./index.html` served its shell to anyone (no figures, which come from the gated API).
+- **Log out that gets no answer, or a server failure, says you are still signed in** and stays; it went to the sign-in page as if done, and the session lived on for the next reader of the browser.
 
 #### Server, scripts and docs
 

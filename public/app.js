@@ -1209,17 +1209,26 @@ const state = {
 // alive, a page left open on a screen was never signed out for being idle.
 async function api(path, { background = false, ...options } = {}) {
   const who = accountId();
-  const res = await fetch(path, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(who == null ? {} : { 'X-Account': String(who) }),
-      ...(background ? { 'X-Background': '1' } : {}),
-    },
-    // These are live figures. Never let the browser answer from its cache, or
-    // the ledger can show numbers that were already superseded.
-    cache: 'no-store',
-    ...options,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(who == null ? {} : { 'X-Account': String(who) }),
+        ...(background ? { 'X-Background': '1' } : {}),
+      },
+      // These are live figures. Never let the browser answer from its cache, or
+      // the ledger can show numbers that were already superseded.
+      cache: 'no-store',
+      ...options,
+    });
+  } catch {
+    // No answer at all: the browser's own words ("Failed to fetch", "Load
+    // failed") were printed as they were under Settings' forms and cards.
+    // Still no `status`, so a caller that words this case itself goes on
+    // telling it from a refusal.
+    throw new Error('Could not reach the server. Check your connection, then try again.');
+  }
   // Whose session answered (`requireUser`), for a page that could not read it
   // from /api/me: see `accountId`.
   noteAccount(res.headers.get('X-Account'));
@@ -1234,7 +1243,9 @@ async function api(path, { background = false, ...options } = {}) {
     location.replace(`/login?next=${encodeURIComponent(location.pathname + location.hash)}`);
   }
   if (!res.ok) {
-    const err = new Error(body.error || 'Request failed.');
+    // A reply with no words of the server's own - the proxy's page while the
+    // app restarts - read "Request failed.", which says nothing of trying again.
+    const err = new Error(body.error || (res.status >= 500 ? 'The server could not answer just now. Try again in a moment.' : 'Request failed.'));
     err.field = body.field;
     // Carried so a caller can tell "there was nothing there" from "the request
     // did not get through", which are the same sentence otherwise.

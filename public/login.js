@@ -17,8 +17,10 @@ const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // A view of the ledger, carried here in the fragment by the server's redirect
-// from /app#stats (a redirect keeps the fragment, but sends no `next`).
-const LEDGER_VIEWS = ['trades', 'stats', 'alerts', 'wallets', 'account'];
+// from /app#stats (a redirect keeps the fragment, but sends no `next`). With
+// the old names app.js still reads (`VIEW_ALIASES`): a bookmark to
+// /app#settings, Wallets' first name, came back from signing in on Trades.
+const LEDGER_VIEWS = ['trades', 'stats', 'alerts', 'wallets', 'account', 'summary', 'settings'];
 let viewAsked = null;
 
 /** Where to go once signed in: only a page of this ledger, never another site. */
@@ -36,12 +38,19 @@ let registration = false;
 let busy = false;
 
 async function post(path, body) {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    cache: 'no-store',
-    body: JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(body),
+    });
+  } catch {
+    // No answer: the browser's "Failed to fetch" (or Safari's "Load failed")
+    // was printed under the form as the reason a sign-in did not work.
+    throw new Error('Could not reach the server. Check your connection, then try again.');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || 'Something went wrong. Try again.');
@@ -61,7 +70,7 @@ function input({ name, label, type = 'text', autocomplete = 'off', value = '', h
     <div class="field__head"><label class="field__label" for="${id}">${esc(label)}</label></div>
     <div class="control"><input id="${id}" name="${name}" type="${type}" value="${esc(value)}"
       autocomplete="${autocomplete}" aria-describedby="${id}-hint" spellcheck="false" required /></div>
-    <div class="field__hint" id="${id}-hint" data-hint="${name}">${esc(hint)}</div>
+    <div class="field__hint" id="${id}-hint" data-hint="${name}" data-base="${esc(hint)}">${esc(hint)}</div>
   </div>`;
 }
 
@@ -121,7 +130,11 @@ const SCREENS = {
   reset: () => `
     <div class="card__head"><h1 class="card__title">${tokenKind === 'setup' ? 'Choose your password' : 'Choose a new password'}</h1></div>
     <form class="card__body auth__form" data-form="reset" novalidate>
-      ${tokenKind === 'reset' ? '<p class="muted">Every device signed in to this account will be signed out.</p>' : ''}
+      ${
+        tokenKind === 'reset'
+          ? '<p class="muted">Every device signed in to this account will be signed out, and its passkeys and linked Telegram chats removed.</p>'
+          : ''
+      }
       ${input({ name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password', hint: PASSWORD_HINT })}
       ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
       <p class="form__error" data-form-error role="alert"></p>
@@ -172,6 +185,9 @@ function clearErrors(form) {
     wrap.classList.remove('is-invalid');
     wrap.querySelector('input')?.removeAttribute('aria-invalid');
   }
+  // Every hint back to the words it was drawn with (`data-base`, from
+  // `input`): read off a hint only once it had been overwritten, a password's
+  // "At least 10 characters." was wiped by the first submit of the form.
   for (const hint of form.querySelectorAll('[data-hint]')) hint.textContent = hint.dataset.base ?? '';
   const general = form.querySelector('[data-form-error]');
   if (general) general.textContent = '';
@@ -182,7 +198,6 @@ function showError(form, err) {
   const wrap = err.field ? form.querySelector(`[data-field="${err.field}"]`) : null;
   if (wrap) {
     const hint = wrap.querySelector('[data-hint]');
-    hint.dataset.base ??= hint.textContent;
     hint.textContent = err.message;
     wrap.classList.add('is-invalid');
     const control = wrap.querySelector('input');
@@ -260,11 +275,19 @@ mount.addEventListener('submit', async (e) => {
 });
 
 mount.addEventListener('click', async (e) => {
+  // A screen's link (`data-go`) is followed as the link it is: its fragment
+  // is a history entry, drawn by the hashchange listener below. Drawn here
+  // and wiped from the address, Back on Forgot password or Create an account
+  // left the page altogether, and a reload went back to Sign in. A link to
+  // the fragment already in the address changes nothing, so no event comes:
+  // Back to sign in from the screen a sign-in led to (Confirm your email
+  // first, still at #signin) is drawn here.
   const go = e.target.closest('[data-go]');
   if (go) {
-    e.preventDefault();
-    show(go.dataset.go);
-    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    if (go.getAttribute('href') === location.hash) {
+      e.preventDefault();
+      show(go.dataset.go);
+    }
     return;
   }
   // A passkey names its own account, so no email is asked for; Remember me is
@@ -313,7 +336,10 @@ mount.addEventListener('click', async (e) => {
  * page went on showing Sign in with the token left in the address bar.
  */
 function readFragment() {
-  const m = /^#(verify|reset|setup)=([\w-]{20,100})$/.exec(location.hash);
+  // Any link of ours, whole or not: one cut short by a mail client (fewer
+  // than the 20 characters a token has at least) opened Sign in with the
+  // stub left in the address and not a word about the link.
+  const m = /^#(verify|reset|setup)=(.*)$/.exec(location.hash);
   if (m) {
     [, tokenKind, token] = m;
     // Off the address bar and out of the history entry before anything else.
@@ -325,10 +351,25 @@ function readFragment() {
   return asked;
 }
 
+/**
+ * The screen a link opens. A token that is not one in shape (`[\w-]{20,100}`,
+ * as the server reads it) is said to be incomplete at once, rather than after
+ * a password typed for nothing and then "expired or already used".
+ */
+function showLink() {
+  show(tokenKind === 'verify' ? 'verify' : 'reset');
+  if (!/^[\w-]{20,100}$/.test(token)) {
+    const general = mount.querySelector('[data-form-error]');
+    if (general) general.textContent = 'This link is not complete. Open it again from the email, copying the whole address, or ask for a new one.';
+  }
+}
+
 window.addEventListener('hashchange', () => {
   const asked = readFragment();
-  if (asked === 'token') show(tokenKind === 'verify' ? 'verify' : 'reset');
+  if (asked === 'token') showLink();
   else if (asked === 'forgot' || asked === 'signin' || (asked === 'register' && registration)) show(asked);
+  // Back to the entry before a screen's link: the page as it opened.
+  else if (asked === '' || LEDGER_VIEWS.includes(asked)) show('signin');
 });
 
 async function start() {
@@ -341,8 +382,8 @@ async function start() {
     /* drawn as closed; signing in still works */
   }
   registration = Boolean(state.registration);
-  if (token) {
-    show(tokenKind === 'verify' ? 'verify' : 'reset');
+  if (token !== null) {
+    showLink();
     return;
   }
   if (state.signedIn) {

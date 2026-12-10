@@ -116,7 +116,10 @@ const KINDS = {
     intro: ['Use the button below to choose a new password.'],
     action: { label: 'Choose a new password', href: d.link },
     after: [
-      'The link works once and for 30 minutes. Every device signed in to the account will be signed out, and its passkeys removed. If you did not ask for this, ignore this email.',
+      // The chats too, since a reset unlinks them (auth.js): told only of the
+      // passkeys, the reader heard of the chats after the fact, from the
+      // "password was changed" mail.
+      'The link works once and for 30 minutes. Every device signed in to the account will be signed out, and its passkeys and linked Telegram chats removed. If you did not ask for this, ignore this email.',
     ],
   }),
   passwordChanged: (d) => ({
@@ -156,6 +159,13 @@ const KINDS = {
 };
 
 export const MAIL_KINDS = Object.keys(KINDS);
+
+/**
+ * Whether a mail can go anywhere at all: written to MAIL_DIR, or sent through
+ * Gmail. The same for every address, so saying no tells nobody which
+ * addresses have accounts.
+ */
+export const canSendMail = (config) => Boolean(MAIL_DIR) || Boolean(config?.mail?.configured);
 
 let fileSeq = 0;
 
