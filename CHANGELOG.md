@@ -17,9 +17,17 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 
 ### Changed
 
+#### All tabs
+
+- **The logo is green** (#008000) instead of purple: the header, the browser tab's icon, the home-screen icon and the Statement PDF.
+
 #### Wallets tab
 
 - **Wallets moved from the nav to the account menu**, beside Settings; the nav keeps Trades, Stats and Alerts. `#wallets` and `#settings` still open it, and the account button is highlighted while it shows.
+
+#### Landing page
+
+- **The logo is green**, and the social preview is redrawn with it under a new name (`og9.png`), since X, LinkedIn and Telegram keep a preview by its address.
 
 ### Fixed
 
@@ -45,6 +53,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 #### Telegram bot
 
 - **A bare `/start` from a chat not linked yet is told how to link it** even after other commands; only a chat's first message of the run was.
+- **A chat unlinked while the bot was answering it gets nothing more of the account:** each chat's link was read once per batch, so a `/holding` after the unlink still sent the positions. A `/watch` report no longer goes to an account switched off during the same round.
 
 #### Server, scripts and docs
 
@@ -57,6 +66,9 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **`claim-legacy.mjs` stops on a config file it cannot read**, which read as one naming no chat; stores the group as "Telegram group" without `TELEGRAM_CHAT_NAME` (it was "your chat"); names the wallet a refused claim clashed on and no longer prints "Rows given to it" above the refusal; and takes `-h`.
 - **The scripts refuse a flag given twice** (`--email a --email b` acted on b). `audit-hashes.mjs --user` reads an address as the server does and `--user=` as the other scripts do.
 - **`account.mjs list` tells an account waiting for its setup link from a sign-up waiting for its mail**, and `setup-link` says when `APP_BASE_URL` is unset and the link's address is a guess.
+- **`account.mjs disable` and `revoke-sessions` void the account's Telegram link code**, as Settings' sign-out does; one made before `disable` linked a chat again after an `enable` within its ten minutes.
+- **An account name drops invisible characters** (zero-width, bidi overrides, control characters), as a passkey name does: a name of zero-width spaces was accepted as a blank-looking one, and an override reversed the bot's "Linked to" reply and `account.mjs list`.
+- **Sign-ins that work no longer count towards their address's limit:** thirty from one office address in a quarter hour, or fifteen by passkey, locked every account there out. Wrong passwords still count.
 
 ### Removed
 
@@ -72,6 +84,8 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **Signing in with a new sign-up's password answers "confirm your email first" whether the address was free or not.** It read "do not match" for an address with an account, so a sign-up then a sign-in said who had one.
 - **A sign-in under way when the password was reset or changed opens no session** with the old password.
 - **Signing one device out in Settings voids a Telegram link code not used yet**, as signing all the others out does.
+- **A device signed out while it was changing the password changes nothing;** the change landed anyway, signed the owner out everywhere, and only that device knew the new password. Adding a passkey is held to the same rule.
+- **A ledger left open is signed out once idle:** the page's own price poll counted as use, so a tab on screen never reached its 12 idle hours (30 days with Remember me).
 - **The ledger's page asks for a sign-in however its path is spelt:** `/%69ndex.html` and `/./index.html` served its shell to anyone (no figures, which come from the gated API).
 
 #### Server, scripts and docs
