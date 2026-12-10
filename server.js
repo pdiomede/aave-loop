@@ -53,6 +53,8 @@ import {
   stopFxRefresher,
 } from './fx.js';
 import { telegramConfig, reportConfig, configPath } from './config.js';
+import { alertChatOf, linksOf, newLinkCode, unlink, chooseAlertChat } from './tglinks.js';
+import { botUsername } from './bot.js';
 import { marketPrices, marketPrice, cachedMarketPrice, cachedMarketPrices, priceStatus, closingPrices } from './prices.js';
 import { sendTelegramMessage } from './telegram.js';
 import {
@@ -1214,11 +1216,10 @@ app.get('/api/alerts', async (req, res, next) => {
     // the cache that was refused left the window on a price from days before.
     const quotes = req.query.refresh === '1' ? await marketPrices() : cachedMarketPrices();
 
-    const { configured, chatName, reason } = telegramConfig();
     res.json({
       // The file's own name, for the window's "once ... is filled in": it named
       // config.env whatever ETHROUNDTRIP_CONFIG pointed at. Not the path.
-      config: { configured, chatName, reason, file: path.basename(configPath) },
+      config: telegramView(req.user.id),
       // The change windows ride along, so this answer can feed the header
       // ticker as well as the window. Without them the page had two sources
       // for one price: opening the bell refreshes at a tighter freshness than
@@ -1231,6 +1232,25 @@ app.get('/api/alerts', async (req, res, next) => {
     next(err);
   }
 });
+
+/**
+ * Whether the reader's alerts can be sent, and where: the bot token is the
+ * server's, the chat is the reader's own (tglinks.js). `linked` false means
+ * the bot works but this account has linked no chat yet, which the page
+ * answers with a pointer to Settings > Telegram rather than to config.env.
+ */
+function telegramView(userId) {
+  const { configured: bot, reason } = telegramConfig();
+  const chat = alertChatOf(userId);
+  return {
+    configured: bot && Boolean(chat),
+    bot,
+    linked: Boolean(chat),
+    chatName: chat?.title ?? null,
+    reason: !bot ? reason : chat ? null : 'No Telegram chat is linked to your account yet. Link one in Settings > Telegram.',
+    file: path.basename(configPath),
+  };
+}
 
 /**
  * What every market costs, for the ticker in the page header (BTC, ETH, SOL
@@ -1435,20 +1455,24 @@ app.delete(/^\/api\/alerts$/i, (req, res) => {
  * endpoints above do: "Telegram would not take it" is a result this interface
  * is built to show, not a fault in this server.
  */
-let lastTestAt = 0;
+// Per account: one reader's test does not make another wait.
+const lastTestAt = new Map();
 const TEST_EVERY_MS = 10_000;
 
 app.post('/api/alerts/test', async (req, res, next) => {
   try {
-    const since = Date.now() - lastTestAt;
+    const since = Date.now() - (lastTestAt.get(req.user.id) ?? 0);
     if (since < TEST_EVERY_MS) {
       return res.json({ ok: false, error: 'Give it a few seconds before testing again.' });
     }
-    lastTestAt = Date.now();
+    lastTestAt.set(req.user.id, Date.now());
 
-    const { chatName } = telegramConfig();
+    // To the reader's own alerts chat, the only one a test may reach.
+    const chat = alertChatOf(req.user.id);
+    if (!chat) return res.json({ ok: false, error: telegramView(req.user.id).reason });
     const sent = await sendTelegramMessage(
-      `Test message from the ETH Roundtrip ledger. Price alerts will arrive here, in ${chatName}.`,
+      `Test message from the ETH Roundtrip ledger. Price alerts will arrive here, in ${chat.title}.`,
+      { chatId: chat.chat_id },
     );
     res.json({ ok: sent.ok, error: sent.error });
   } catch (err) {
@@ -1500,6 +1524,58 @@ app.delete('/api/trades/:id', (req, res) => {
   const info = id === null ? { changes: 0 } : prepare('DELETE FROM trades WHERE id = ? AND user_id = ?').run(id, req.user.id);
   if (info.changes === 0) return res.status(404).json({ error: 'Trade not found.' });
   res.status(204).end();
+});
+
+/* --------------------------------------------------------------- telegram */
+
+/**
+ * The reader's linked chats, and the means to link another (tglinks.js): a
+ * code to send the bot, with the t.me links that send it by themselves - in a
+ * private chat (`start`) or into a group (`startgroup`). The bot's username is
+ * asked of Telegram once; without it the code is still shown, to type.
+ */
+const TG_CODE_EVERY_MS = 3_000;
+const lastCodeAt = new Map();
+
+app.get('/api/me/telegram', async (req, res, next) => {
+  try {
+    res.json({ ...telegramView(req.user.id), chats: linksOf(req.user.id), botName: await botUsername() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/me/telegram/code', async (req, res, next) => {
+  try {
+    if (!telegramConfig().configured) throw new BadRequest(telegramConfig().reason, 'telegram');
+    if (Date.now() - (lastCodeAt.get(req.user.id) ?? 0) < TG_CODE_EVERY_MS) {
+      throw new BadRequest('Give it a few seconds before asking for another code.', 'telegram');
+    }
+    lastCodeAt.set(req.user.id, Date.now());
+    const { code, expiresAt } = newLinkCode(req.user.id);
+    const bot = await botUsername();
+    res.json({
+      code,
+      expiresAt,
+      botName: bot,
+      privateUrl: bot ? `https://t.me/${bot}?start=${code}` : null,
+      groupUrl: bot ? `https://t.me/${bot}?startgroup=${code}` : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/me/telegram/:id/alerts', (req, res) => {
+  const id = idParam(req.params.id);
+  if (id === null || !chooseAlertChat(req.user.id, id)) return res.status(404).json({ error: 'No such chat.' });
+  res.json({ ...telegramView(req.user.id), chats: linksOf(req.user.id) });
+});
+
+app.delete('/api/me/telegram/:id', (req, res) => {
+  const id = idParam(req.params.id);
+  if (id === null || !unlink(req.user.id, id)) return res.status(404).json({ error: 'No such chat.' });
+  res.json({ ...telegramView(req.user.id), chats: linksOf(req.user.id) });
 });
 
 /* ---------------------------------------------------------------- wallets */

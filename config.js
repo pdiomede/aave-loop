@@ -154,32 +154,37 @@ export function telegramConfig() {
   // "missing from config.env" sent the reader to a file the app never read.
   const name = path.basename(FILE);
   let reason = null;
-  if (fileProblem && !(token && chatId)) {
+  // Since 4.0.0 the token is all the bot needs: where a message goes is each
+  // account's linked chat (tglinks.js). TELEGRAM_CHAT_ID and TELEGRAM_OWNER_ID
+  // are still read, by scripts/claim-legacy.mjs, which links them to the
+  // ledger's first account; the server itself no longer sends to them.
+  if (fileProblem && !token) {
     // Said before anything else: a file that cannot be opened is not a file
     // that is missing, and the advice for the two is not the same. Whenever
     // something is missing, not only when everything is: with the token
     // exported in the shell and the file unreadable, this said the chat id was
     // missing from a file that in fact held it.
     reason = fileProblem;
-  } else if (!token && !chatId) {
-    reason = fileFound
-      ? `${name} has no Telegram bot token or chat id yet.`
-      : `No ${name} yet, so there is nowhere to send an alert.`;
   } else if (!token) {
-    reason = `TELEGRAM_BOT_TOKEN is missing from ${name}.`;
-  } else if (!chatId) {
-    reason = `TELEGRAM_CHAT_ID is missing from ${name}.`;
+    reason = fileFound
+      ? `${name} has no Telegram bot token yet, so the ledger cannot send an alert.`
+      : `No ${name} yet, so the ledger cannot send an alert.`;
   }
 
-  return { configured: Boolean(token && chatId), token, chatId, ownerId, chatName, reason };
+  return { configured: Boolean(token), token, chatId, ownerId, chatName, reason };
 }
 
 /** One line at startup. Said once, so it is read rather than scrolled past. */
 export function reportConfig() {
   checkPermissions();
-  const { configured, reason, chatName } = telegramConfig();
-  if (configured) console.log(`Price alerts will message ${chatName}.`);
+  const { configured, reason, chatId, ownerId } = telegramConfig();
+  if (configured) console.log('Price alerts go to the chat each account links in Settings > Telegram.');
   else console.log(`Price alerts are not configured: ${reason}`);
+  if (chatId || ownerId) {
+    console.log(
+      'TELEGRAM_CHAT_ID / TELEGRAM_OWNER_ID are no longer where alerts go; scripts/claim-legacy.mjs links them to the first account.',
+    );
+  }
 }
 
 export const configPath = FILE;

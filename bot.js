@@ -18,10 +18,12 @@
  * down means aborting it; without that, stopping the app would take up to fifty
  * seconds and look like a hang.
  *
- * Only the chat named in `TELEGRAM_CHAT_ID` is answered, plus the private chat
- * with whoever is named in the optional `TELEGRAM_OWNER_ID`. The bot can be
- * found by anyone who knows its name, and `/holding` is the whole of a
- * position, so everyone else is ignored without a reply.
+ * Since 4.0.0 only a chat linked to an account is answered (tglinks.js), and
+ * for that account alone: `/holding` in it lists that account's positions and
+ * nobody else's. The bot can be found by anyone who knows its name, and
+ * `/holding` is the whole of a position, so an unlinked chat is ignored -
+ * except `/start <code>` or `/link <code>`, which is how a chat is linked, and
+ * a bare `/start`, which gets one line saying how.
  */
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -30,6 +32,7 @@ import { telegramConfig } from './config.js';
 import { intervalMs, ASSET_WORDS } from './lib/calc.js';
 import { sendTelegramMessage } from './telegram.js';
 import { priceMessage, watchMessage, holdingMessage, holdingCount, summaryMessage, helpText } from './report.js';
+import { linkOfChat, useLinkCode, setWatch as setChatWatch, watches } from './tglinks.js';
 import { setting, settingName } from './env.js';
 
 const OFF = setting('BOT_OFF') === '1';
@@ -186,21 +189,6 @@ function commitOffset(nextOffset) {
   return changed.changes === 1;
 }
 
-// `chat` is the chat that sent /watch, where the reports then go. One watch
-// for the bot, not one per chat: /watch from another chat moves it there, and
-// /unwatch from either stops it.
-function setWatch(on, chat = null) {
-  if (!db.open) return;
-  prepare(
-    'UPDATE bot_state SET watch = @on, watch_next_at = @next, watch_chat = @chat, updated_at = @now WHERE id = 1',
-  ).run({
-    on: on ? 1 : 0,
-    next: on ? new Date(Date.now() + WATCH_MS).toISOString() : null,
-    chat: on && chat != null ? String(chat) : null,
-    now: nowISO(),
-  });
-}
-
 export function botStatus() {
   const row = db.open ? selectState().get() : null;
   return {
@@ -209,7 +197,7 @@ export function botStatus() {
     holder: row?.holder ?? null,
     leaseUntil: row?.lease_until ?? null,
     nextOffset: row?.next_offset ?? 0,
-    watching: Boolean(row?.watch),
+    watching: watches().length,
     lastError: state.lastError,
   };
 }
@@ -221,13 +209,10 @@ export function botStatus() {
  * plain-text retry if Telegram will not parse it: a report that silently never
  * arrives is the failure nobody notices.
  *
- * `to` is the chat that asked. Without it every answer went to
- * TELEGRAM_CHAT_ID, so a command typed in the private chat with the bot - the
- * whole reason TELEGRAM_OWNER_ID exists, since Telegram draws its Menu button
- * there and nowhere else - was answered in the group instead, which both left
- * the private chat silent and put a position report in a room full of other
- * people. The price report on the timer goes to the chat that sent /watch
- * (`watch_chat`), or to the group when none is stored.
+ * `to` is the chat that asked, always: an answer belongs in the chat that
+ * asked (before 4.0.0 a default sent a private chat's answer to the group).
+ * The price report on the timer goes to the linked chat that sent /watch
+ * (`telegram_watch`, keyed by its link), never to any other.
  */
 async function reply(html, to = null) {
   const sent = await sendTelegramMessage(html, { parseMode: 'HTML', chatId: to });
@@ -280,7 +265,7 @@ export function commandOf(text, me = null) {
  * has worked, and asked again on the next batch if it did not.
  */
 let myName = null;
-async function botUsername() {
+export async function botUsername() {
   if (myName) return myName;
   const { token } = telegramConfig();
   if (!token) return null;
@@ -302,24 +287,32 @@ async function botUsername() {
   return myName;
 }
 
-async function textFor(command, from = null) {
+/** The text after a command: `/start abc` -> 'abc'. */
+export function argOf(text) {
+  const parts = String(text ?? '').trim().split(/\s+/);
+  return parts.length > 1 ? parts[1] : null;
+}
+
+// `link` is the chat's link (tglinks.js): whose positions are answered, and
+// where /watch is kept.
+async function textFor(command, link) {
   switch (command) {
     case 'price':
       return priceMessage();
     case 'holding':
-      return holdingMessage();
+      return holdingMessage(link.user_id);
     case 'summary':
-      return summaryMessage();
+      return summaryMessage(link.user_id);
     case 'watch':
-      // The reports go to the chat that asked (`tickWatch`), so "here" is
-      // where they will arrive.
-      setWatch(true, from);
+      // The reports go to this chat (`tickWatch`), so "here" is where they
+      // will arrive. Per chat since 4.0.0: each linked chat has its own.
+      setChatWatch(link.id, true, WATCH_MS);
       return `${await watchMessage()}\n\n<i>Watching. The prices every ${WATCH_EVERY} here until /unwatch${
         // `holdingCount` counts open shorts too, which this left unsaid.
-        holdingCount() === 0 ? `, sent while a trade holds ${ASSET_WORDS} or a short is open - none is now` : ''
+        holdingCount(link.user_id) === 0 ? `, sent while a trade holds ${ASSET_WORDS} or a short is open - none is now` : ''
       }.</i>`;
     case 'unwatch':
-      setWatch(false);
+      setChatWatch(link.id, false);
       return 'Stopped. No more price updates.';
     default:
       // Including /help and /start. Telegram sends /start by itself when a chat
@@ -403,35 +396,37 @@ function handleFailure({ status, error }) {
   console.error('Bot poll failed:', error);
 }
 
-/** The price report on its timer, checked while the lease is still ours. */
-async function tickWatch(row) {
-  if (!row?.watch) return;
-  if (row.watch_next_at && row.watch_next_at > nowISO()) return;
-  // Written before the send, so a failure cannot turn into a message per tick.
-  //
-  // And claimed: sent only if this write moved the deadline, while the lease
-  // is still ours and the report still due. A tick that outlasted its lease
-  // used to send regardless - its write matched nothing, the deadline did not
-  // move, and the copy that took the lease over sent the same report again.
+/**
+ * The price reports on their timers, checked while the lease is still ours:
+ * one per watching chat (`telegram_watch`), each to its own chat and only
+ * while its own account holds something.
+ */
+async function tickWatch() {
   if (!db.open) return;
-  const now = nowISO();
-  const claimed = prepare(`
-    UPDATE bot_state SET watch_next_at = @next, updated_at = @now
-     WHERE id = 1 AND holder = @me AND lease_until > @now AND watch = 1
-       AND (watch_next_at IS NULL OR watch_next_at <= @now)
-  `).run({ next: new Date(Date.now() + WATCH_MS).toISOString(), now, me: ME }).changes === 1;
-  if (!claimed) return;
-  // To the chat that asked, while it is still one the bot answers in: a
-  // private chat whose TELEGRAM_OWNER_ID has since been taken out of the
-  // config is not sent a position report, and the group gets it instead, as
-  // a watch set before the chat was stored does.
-  const to = row.watch_chat && allowedChats().has(String(row.watch_chat)) ? row.watch_chat : null;
-  // Only while something is held: the report is for deciding when to sell.
-  // Skipped, not stopped - the deadline above has already moved on, so the
-  // next one is asked again in twenty minutes and resumes by itself once a
-  // purchase is recorded. A count that cannot be read sends as before.
-  if (holdingCount() === 0) return;
-  await reply(await watchMessage(), to);
+  for (const w of watches()) {
+    if (w.next_at > nowISO()) continue;
+    // Written before the send, so a failure cannot turn into a message per
+    // tick. And claimed: sent only if this write moved the deadline, while the
+    // lease is still ours and the report still due. A tick that outlasted its
+    // lease used to send regardless - its write matched nothing, the deadline
+    // did not move, and the copy that took the lease over sent the same
+    // report again.
+    if (!db.open) return;
+    const now = nowISO();
+    const claimed =
+      prepare(`
+        UPDATE telegram_watch SET next_at = @next
+         WHERE link_id = @link AND next_at <= @now
+           AND EXISTS (SELECT 1 FROM bot_state WHERE id = 1 AND holder = @me AND lease_until > @now)
+      `).run({ next: new Date(Date.now() + WATCH_MS).toISOString(), now, me: ME, link: w.link_id }).changes === 1;
+    if (!claimed) continue;
+    // Only while something is held: the report is for deciding when to sell.
+    // Skipped, not stopped - the deadline above has already moved on, so the
+    // next one is asked again in twenty minutes and resumes by itself once a
+    // purchase is recorded. A count that cannot be read sends as before.
+    if (holdingCount(w.user_id) === 0) continue;
+    await reply(await watchMessage(), w.chat_id);
+  }
 }
 
 /**
@@ -448,7 +443,8 @@ export async function runBotTick() {
   // The watch report goes out after a poll returns, so a poll is cut short to
   // end when the next report is due. Held for the full 50 seconds, a report
   // every minute came every 100.
-  const dueIn = row.watch && row.watch_next_at ? Date.parse(row.watch_next_at) - Date.now() : Infinity;
+  const due = watches()[0];
+  const dueIn = due ? Date.parse(due.next_at) - Date.now() : Infinity;
   const pollS = Math.min(POLL_S, Math.max(1, Math.ceil(dueIn / 1000)));
   const answer = await getUpdates(row.next_offset, pollS);
 
@@ -471,25 +467,40 @@ export async function runBotTick() {
     committedNext = null;
   }
 
-  await tickWatch(selectState().get());
+  await tickWatch();
   return { polled: true, handled: updates.length };
 }
 
-/**
- * The chats whose commands are answered: the group, and optionally your own
- * private chat with the bot. Nothing else, ever - the bot can be found by
- * anyone who knows its name, and `/holding` is the whole of a position.
- */
-function allowedChats() {
-  const { chatId, ownerId } = telegramConfig();
-  return new Set([chatId, ownerId].filter(Boolean).map(String));
+// Link codes tried per chat: a code is 22 random characters, so guessing is
+// hopeless anyway, but a chat sending them in a loop is answered at most this
+// often before it is ignored for the window.
+const LINK_TRIES = 5;
+const LINK_WINDOW_MS = 10 * 60_000;
+const linkTries = new Map();
+function linkAllowed(chat) {
+  const now = Date.now();
+  const t = linkTries.get(chat);
+  if (!t || t.until <= now) {
+    linkTries.set(chat, { n: 1, until: now + LINK_WINDOW_MS });
+    return true;
+  }
+  t.n += 1;
+  return t.n <= LINK_TRIES;
 }
+
+const NOT_LINKED =
+  'This chat is not linked to an ETH Roundtrip account. Sign in, open Settings > Telegram and press Link a chat.';
 
 async function handle(updates) {
   // Pending from the first update: a shutdown during the wait for the bot's
   // name below must put the whole batch back, not none of it.
   pendingFrom = updates[0]?.update_id ?? null;
-  const allowed = allowedChats();
+  // Each chat's link, read once for the batch.
+  const links = new Map();
+  const linkOf = (chat) => {
+    if (!links.has(chat)) links.set(chat, linkOfChat(chat));
+    return links.get(chat);
+  };
   // Only needed to tell our commands from another bot's, so only asked when
   // some message in the batch carries a suffix.
   const me = updates.some((u) => /^\/\S*@/.test(u.message?.text ?? '')) ? await botUsername() : null;
@@ -505,7 +516,7 @@ async function handle(updates) {
   // skipped as stale or dropped.
   let lastWord = -1;
   updates.forEach((u, i) => {
-    const c = allowed.has(String(u.message?.chat?.id)) ? commandOf(u.message.text, me) : null;
+    const c = linkOf(String(u.message?.chat?.id)) ? commandOf(u.message?.text, me) : null;
     if (c === 'watch' || c === 'unwatch') lastWord = i;
   });
 
@@ -518,18 +529,44 @@ async function handle(updates) {
     // otherwise baffling cases legible: messaging the bot privately, and a
     // group being upgraded to a supergroup, which changes its id.
     const from = String(msg.chat?.id);
-    if (!allowed.has(from)) {
+    const command = commandOf(msg.text, me);
+
+    // Linking a chat: the one thing an unlinked chat may ask. Fresh only - a
+    // code is good for ten minutes, so one waiting out a long restart has
+    // expired anyway - and counted per chat.
+    if ((command === 'start' || command === 'link') && argOf(msg.text)) {
+      if (stopping) break;
+      if (Number.isFinite(msg.date) && Date.now() / 1000 - msg.date > MAX_AGE_S) {
+        stale += 1;
+        continue;
+      }
+      if (!linkAllowed(from)) continue;
+      pendingFrom = update.update_id;
+      handled += 1;
+      let text;
+      try {
+        text = useLinkCode(argOf(msg.text), msg.chat).text;
+      } catch (err) {
+        console.error('Could not link a chat:', err.message);
+        text = 'Could not link this chat just now. Try again in a moment.';
+      }
+      links.delete(from);
+      await reply(text, from);
+      continue;
+    }
+
+    const link = linkOf(from);
+    if (!link) {
       if (!state.seenForeign.has(from)) {
         state.seenForeign.add(from);
-        console.log(
-          `A bot command arrived from chat ${from}, which is neither TELEGRAM_CHAT_ID nor ` +
-            'TELEGRAM_OWNER_ID. Ignored.',
-        );
+        console.log(`A bot command arrived from chat ${from}, which is not linked to an account. Ignored.`);
+        // One line saying how, to a bare /start - what Telegram sends when a
+        // chat with the bot is first opened - once per chat per run.
+        if (command === 'start' && !stopping) await reply(NOT_LINKED, from);
       }
       continue;
     }
 
-    const command = commandOf(msg.text, me);
     if (!command) continue;
     const stop = command === 'unwatch' && i === lastWord;
 
@@ -563,7 +600,7 @@ async function handle(updates) {
     handled += 1;
     pendingFrom = update.update_id;
     try {
-      await reply(await textFor(command, from), from);
+      await reply(await textFor(command, link), from);
     } catch (err) {
       console.error(`Could not answer /${command}:`, redact(err.message));
     }
@@ -623,7 +660,7 @@ export function startBotPoller() {
     console.log(`Bot commands are off: ${settingName('BOT_OFF')} is set.`);
     return;
   }
-  const { configured, chatName, reason } = telegramConfig();
+  const { configured, reason } = telegramConfig();
   if (!configured) {
     console.log(`Bot commands are off: ${reason}`);
     return;
@@ -632,8 +669,7 @@ export function startBotPoller() {
   running = true;
   stopping = false;
   state.stopped = false;
-  const alsoDm = telegramConfig().ownerId ? ' and in your private chat' : '';
-  console.log(`Bot commands are listening in ${chatName}${alsoDm}.`);
+  console.log('Bot commands are listening in every chat linked to an account.');
   loop();
 }
 

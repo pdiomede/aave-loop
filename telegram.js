@@ -37,21 +37,28 @@ const redact = (text) => String(text ?? '').replace(/bot\d+:[A-Za-z0-9_-]+/g, 'b
  * not much of a report. Whatever asks for it escapes its own content and has a
  * plain-text fallback ready.
  *
- * `chatId` names a chat other than TELEGRAM_CHAT_ID, and only the bot replying
- * to a command passes it: an answer belongs in the chat that asked, which is
- * not the group when the question was typed in a private chat. Everything sent
- * on a timer - alerts above all - leaves it out and goes to the group.
+ * `chatId` is required: the chat that asked, for a bot reply, or an account's
+ * linked chat (tglinks.js) for an alert, a /watch report or a test. Before
+ * 4.0.0 it defaulted to TELEGRAM_CHAT_ID; with several accounts on one bot a
+ * default would be someone's chat, so a send that names none is refused as a
+ * setup error, which the alert sweep waits out without counting a try.
  */
 export async function sendTelegramMessage(text, { parseMode = null, chatId: to = null } = {}) {
-  const { configured, token, chatId, reason } = telegramConfig();
-  if (!configured) return { ok: false, retryable: false, error: reason };
+  const { configured, token, reason } = telegramConfig();
+  if (!configured) return { ok: false, retryable: false, setup: true, error: reason };
+  // Since 4.0.0 every message names its chat: an account's linked chat
+  // (tglinks.js), or the chat a command came from. There is no default chat
+  // any more, so nothing can fall through to someone else's.
+  if (to == null || to === '') {
+    return { ok: false, retryable: false, setup: true, error: 'No Telegram chat is linked. Link one in Settings > Telegram.' };
+  }
 
   try {
     const res = await fetch(`${API}/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
-        chat_id: to ?? chatId,
+        chat_id: to,
         text,
         disable_web_page_preview: true,
         ...(parseMode ? { parse_mode: parseMode } : {}),

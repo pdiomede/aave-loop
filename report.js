@@ -199,7 +199,8 @@ const selectHolding = () =>
       FROM trades t
       LEFT JOIN alerts a ON a.trade_id = t.id AND a.status = 'armed'
       LEFT JOIN wallets w ON w.id = t.wallet_id
-     WHERE ((COALESCE(t.side, 'long') <> 'short'
+     WHERE t.user_id = @user
+       AND ((COALESCE(t.side, 'long') <> 'short'
               AND t.buy_date IS NOT NULL AND t.buy_amount IS NOT NULL AND t.buy_eth IS NOT NULL)
             OR (t.side = 'short'
               AND t.sell_date IS NOT NULL AND t.sell_amount IS NOT NULL AND t.sell_eth IS NOT NULL))
@@ -209,9 +210,10 @@ const selectHolding = () =>
 
 // An open short is here too, sold and not bought back (`shortNow`): what it
 // owes is a position as much as what a long holds, and /watch is for it too.
-const heldRows = () =>
+// One account's: the chat that asked is linked to it (bot.js).
+const heldRows = (userId) =>
   selectHolding()
-    .all()
+    .all({ user: userId })
     .filter((t) => {
       const d = derive(t, derivedOn(t));
       return ethHeldNow(d) > 0 || shortNow(d) > 0;
@@ -645,10 +647,10 @@ export async function priceMessage() {
  * nothing to decide. Null when the ledger cannot be read, so a caller can
  * tell "none" from "unknown".
  */
-export function holdingCount() {
+export function holdingCount(userId) {
   if (!db.open) return null;
   try {
-    return heldRows().length;
+    return heldRows(userId).length;
   } catch (err) {
     console.error('Could not count the open positions:', err.message);
     return null;
@@ -659,11 +661,11 @@ export async function watchMessage() {
   return priceText(await marketPrices({ maxAgeMs: 300_000 }));
 }
 
-export async function holdingMessage() {
+export async function holdingMessage(userId) {
   if (!db.open) return CLOSED;
   let rows;
   try {
-    rows = heldRows();
+    rows = heldRows(userId);
   } catch (err) {
     // A refused statement is not a reason to say nothing back. The command was
     // asked in a chat, and silence there reads as a broken bot.
@@ -708,14 +710,14 @@ async function ratesToday(rows) {
  * Named for the message rather than the figures, because `lib/calc.js` already
  * exports a `summaryReport` that means something else.
  */
-export async function summaryMessage() {
+export async function summaryMessage(userId) {
   if (!db.open) return CLOSED;
   let summary;
   let held;
   let owed;
   try {
-    summary = summarize(prepare('SELECT * FROM trades').all());
-    const rows = heldRows();
+    summary = summarize(prepare('SELECT * FROM trades WHERE user_id = ?').all(userId));
+    const rows = heldRows(userId);
     held = heldTotals(rows);
     owed = heldTotals(rows, shortNow);
   } catch (err) {
