@@ -88,39 +88,29 @@ not start.
    config.env (the startup log says they are ignored). Set `REGISTRATION_ENABLED=true`
    and restart only when others should be able to sign up.
 
-## Where it stands (9 Dec)
+## Where it stands (10 Dec)
 
-**The VPS runs 3.1.3 as of `6bffd2e`, its code through `c42644d`, deployed on 9 Dec**,
-with the bot's `/` menu re-pasted in @BotFather, so it names PSOL. Nothing is waiting
-for it. The last pull brought `c42644d` (the OPEN status reads BORROWED on the pill,
-the History chip and its tooltip, and in the CSV; the landing page's Borrow step too),
-page and landing text only. The pull before it brought `b4cf927` (the year picker keeps a picked or tabbed-to
-year clear of its edge fades; the chosen year outlined in Windows' high-contrast mode;
-`_NEXT_GEN/` ignored), page-only; it shows only where the years overflow, a phone or a
-longer ledger. The pull before it brought `27470a2`, comments only in `public/app.js` (the per-year
-chips' comments corrected), nothing a reader sees. The evening's pull before it brought `263850e` (a Sell date column after Sell price),
-`5b5a9d0` (the year picker on Trades and Stats as a segmented control) and `9aab676`
-(History's chips kept per year; the page 1320px wide, so a trade's dates stay off
-Amount), page-only, by a pull and restart. Its first start
-dropped `eth_price`: never run a release older than 3.1.3 on that database, and never
-restore a backup taken since onto an older install. 3.1.3 went out in fifteen code
-commits on 9 Dec, `6f88da5`, `a9e0bb9` (By Platform on the statement), `89d51bc` (the
-bug-hunt fix), `3677b17` (By Wallet and By Asset titled), `f94ac2b` (no "not recorded"
-on fees), `2783a9e` (the interest share; the CSV's REBOUGHT), `9e14633` (By Platform's
-shares under Closed, Borrowed, Interest paid and Fees paid), `c41f339` (PSOL in the
-header's ticker and in `/price` and `/watch`), `bf8b53e` (the ticker and bot bug hunt),
-`3b335ce` (the Statement's best and worst tiles on two lines), `5955b46` (no figures
-from the ledger in examples), `e2aa8b1` (a minus kept on a figure just under a half),
-`adfa857` (the bot's poll setting), `cca35b2` (the API requires the asset) and
-`2378728` (gas on chain as a hint, `eth_price` dropped, 404 for a missing trade), all
-under the one number, then `263850e`, `5b5a9d0` and `9aab676`. See the
-3.1.3 section below for what to check. Everything up to 3.1.2 is deployed, the 7 Dec
-evening's bug-hunt round included. The sections after this one are the record of what
-each release needed. UptimeRobot watches the seven sites and, with its own
-`uptimerobot` login, the app itself (step 7), all up since 7 Dec.
+**The VPS runs 4.0.1** (`/api/version` answered it on the evening of 10 Dec): accounts
+are live, nginx's basic auth is gone and `/app` sends a stranger to `/login`. Commits
+pushed after that pull (the evening's bug hunts and the five leftovers) need one more
+pull and restart, as in the 4.0.1 section; no setting and no nginx change. Never run a
+release older than 4.0.1 on that database, and never restore a backup taken since onto
+an older install.
 
-The social card: Telegram shows `og8.png` since 7 Dec (@WebpageBot); LinkedIn's
-refresh was skipped.
+Left on the VPS and outside it:
+
+- **The old password file:** basic auth is gone, so nothing reads it. Check nginx no
+  longer names it, then remove it:
+  `sudo grep -rn htpasswd-aave /etc/nginx/` (should print nothing), then
+  `sudo rm /etc/nginx/.htpasswd-aave`.
+- **UptimeRobot:** the "ETH Roundtrip app" monitor asks `/api/version` with no
+  authentication (HEAD, 2xx/3xx), as `/api/version` needs no sign-in now.
+- **Email:** `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `config.env`, then a restart and
+  one real Forgot password. Until then accounts are opened with `account.mjs setup-link`.
+- **A smoke test on production:** sign in with a passkey on a phone, link Telegram and
+  send a test alert, open Stats and download the Statement.
+
+The social card is `og10.png`; Telegram's cached preview can be refreshed with @WebpageBot.
 
 ## Done on 20 and 24 Nov
 

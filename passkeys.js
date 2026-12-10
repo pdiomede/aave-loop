@@ -382,14 +382,23 @@ passkeyRouter.patch('/me/passkeys/:id', (req, res) => {
 passkeyRouter.delete('/me/passkeys/:id', (req, res) => {
   needRecentAuth(req);
   const id = passkeyId(req.params.id);
-  const row = id === null ? null : prepare('SELECT name FROM passkeys WHERE id = ? AND user_id = ?').get(id, req.user.id);
+  // The look and the delete hold the write lock together: run apart, two
+  // copies of the app removing the last two passkeys at once each counted
+  // the other still there, and both went.
+  const row = db
+    .transaction(() => {
+      const found = id === null ? null : prepare('SELECT name FROM passkeys WHERE id = ? AND user_id = ?').get(id, req.user.id);
+      if (!found) return null;
+      // The last way in stays: an account with no password (made by a script,
+      // never set up) left with no passkey could only be reached by a setup link.
+      const u = prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+      const others = prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND id != ?').get(req.user.id, id).n;
+      if (!u.password_hash && !others) throw refuse('This is your only way to sign in. Set a password first.', 409);
+      prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').run(id, req.user.id);
+      return found;
+    })
+    .immediate();
   if (!row) return res.status(404).json({ error: 'No such passkey.' });
-  // The last way in stays: an account with no password (made by a script,
-  // never set up) left with no passkey could only be reached by a setup link.
-  const u = prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
-  const others = prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ? AND id != ?').get(req.user.id, id).n;
-  if (!u.password_hash && !others) throw refuse('This is your only way to sign in. Set a password first.', 409);
-  prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').run(id, req.user.id);
   sendMail('passkeyRemoved', req.user.email, { passkey: row.name, when: when() }, authConfig());
   logEvent(req, 'passkey_removed', req.user.id);
   res.json(listOf(req.user.id));

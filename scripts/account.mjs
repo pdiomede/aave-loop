@@ -116,7 +116,15 @@ switch (command) {
     const name = cleanName(args.name ?? '');
     if (!name) fail('Give a name of up to 80 characters: --name "Their name"');
     const now = nowISO();
-    const id = db.prepare('INSERT INTO users (name, email, created_at, updated_at) VALUES (?, ?, ?, ?)').run(name, email, now, now).lastInsertRowid;
+    let id;
+    try {
+      id = db.prepare('INSERT INTO users (name, email, created_at, updated_at) VALUES (?, ?, ?, ?)').run(name, email, now, now).lastInsertRowid;
+    } catch (err) {
+      // A sign-up for the same address landed between the look above and
+      // this insert: said in a sentence, not SQLite's stack trace.
+      if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') fail(`${email} already has an account, made just now. For a new password: setup-link --email ${email}`);
+      throw err;
+    }
     console.log(`Made account #${id} for ${email}. Its link to choose a password, good for a day and once:\n${setupLink(id)}`);
     break;
   }

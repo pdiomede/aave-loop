@@ -3329,6 +3329,48 @@ const priceAt = async (p) => {
   await wait(1100);
 };
 
+await check('the caches kept for the life of the process are capped, the oldest dropped first', async () => {
+  // Etherscan's blocks and a node's days and block times, and the bot's
+  // per-chat notes, grew by an entry per search or chat for as long as the
+  // server ran; each goes through bounded.js now.
+  const { keep, note } = await import('../bounded.js');
+  const m = new Map();
+  for (let i = 0; i < 10; i += 1) keep(m, `k${i}`, i, 3);
+  assert.deepEqual([...m.keys()], ['k7', 'k8', 'k9']);
+  keep(m, 'k8', 80, 3);
+  assert.deepEqual([...m.entries()], [['k7', 7], ['k8', 80], ['k9', 9]], 'a key already there takes no room');
+  const set = new Set();
+  for (let i = 0; i < 10; i += 1) note(set, i, 4);
+  assert.deepEqual([...set], [6, 7, 8, 9]);
+  // And no cache writes around it.
+  const src = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+  for (const [file, names] of [
+    ['etherscan.js', ['blocks', 'nodeDays', 'TX_CACHE']],
+    ['chainnode.js', ['blockTimes']],
+    ['bot.js', ['linkTries', 'state.seenForeign', 'state.toldHow']],
+  ]) {
+    for (const name of names) {
+      assert.doesNotMatch(src(file), new RegExp(`\\b${name.replace('.', '\\.')}\\.(set|add)\\(`), `${file}: ${name} is written past its cap`);
+    }
+  }
+});
+
+await check("a switched-off account's armed goals are left out of the sweep, and nothing is priced for them", async () => {
+  // Its alerts wait unsent (it has no alerts chat while off), yet every sweep
+  // judged them and asked the price service for their markets.
+  const off = addUser('off-sweep@example.com');
+  linkChat(off, '-1009');
+  const alert = saveAlert(holding(off), 1000, 2600); // far below: never reached here
+  const on = (await runAlertSweep()).checked;
+  prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(new Date().toISOString(), off);
+  const without = (await runAlertSweep()).checked;
+  assert.equal(without, on - 1, 'one goal fewer looked at');
+  assert.equal(getAlertById(alert.id).status, 'armed', 'still waiting for the account to be switched on');
+  prepare('UPDATE users SET disabled_at = NULL WHERE id = ?').run(off);
+  assert.equal((await runAlertSweep()).checked, on, 'and looked at again once it is');
+  prepare('DELETE FROM alerts WHERE id = ?').run(alert.id);
+});
+
 await check('a send that fails is retried, even after ETH has moved back past the goal', async () => {
   const alert = saveAlert(holding(), 2550, 2600); // below: waits for a fall
   assert.equal(alert.direction, 'below');

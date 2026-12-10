@@ -247,7 +247,8 @@ throughout - text beyond it as octal escapes, the logo (one image object, drawn 
 both pages) hex-encoded - so the xref offsets are string lengths.
 
 `env.js`, `fx.js`, `prices.js`, `db.js`, `telegram.js`, `config.js`, `alerts.js`, `bot.js`,
-`report.js`, `etherscan.js`, `chainnode.js`, `solana.js` and `format.js` sit at the root **because they are server-only** — the
+`report.js`, `etherscan.js`, `chainnode.js`, `solana.js`, `bounded.js` (the capped writes for every
+cache kept in memory) and `format.js` sit at the root **because they are server-only** — the
 browser is served `lib/` wholesale. `format.js` duplicates some of `public/app.js`'s
 formatters on purpose: the browser's escape their output for `innerHTML`, which would
 be wrong in a Telegram message.

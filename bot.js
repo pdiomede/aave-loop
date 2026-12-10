@@ -36,6 +36,7 @@ import { linkOfChat, useLinkCode, setWatch as setChatWatch, watches } from './tg
 import { setting, settingName } from './env.js';
 import { authConfig } from './auth.js';
 import { sendMail } from './mail.js';
+import { keep, note } from './bounded.js';
 
 const OFF = setting('BOT_OFF') === '1';
 
@@ -483,11 +484,15 @@ export async function runBotTick() {
 const LINK_TRIES = 5;
 const LINK_WINDOW_MS = 10 * 60_000;
 const linkTries = new Map();
+// The per-chat notes below are capped (bounded.js): each chat that ever wrote
+// to the bot stayed in them for as long as the server ran. A chat dropped is
+// at worst told how to link once more.
+const CHATS_MAX = 10_000;
 function linkAllowed(chat) {
   const now = Date.now();
   const t = linkTries.get(chat);
   if (!t || t.until <= now) {
-    linkTries.set(chat, { n: 1, until: now + LINK_WINDOW_MS });
+    keep(linkTries, chat, { n: 1, until: now + LINK_WINDOW_MS }, CHATS_MAX);
     return true;
   }
   t.n += 1;
@@ -585,7 +590,7 @@ async function handle(updates) {
     const link = linkOfChat(from);
     if (!link) {
       if (!state.seenForeign.has(from)) {
-        state.seenForeign.add(from);
+        note(state.seenForeign, from, CHATS_MAX);
         console.log(`A bot command arrived from chat ${from}, which is not linked to an account. Ignored.`);
       }
       // One line saying how, to a bare /start - what Telegram sends when a
@@ -593,7 +598,7 @@ async function handle(updates) {
       // set, apart from the log's: inside that block, a chat that had sent
       // anything else first never got it.
       if (command === 'start' && !stopping && !state.toldHow.has(from)) {
-        state.toldHow.add(from);
+        note(state.toldHow, from, CHATS_MAX);
         await reply(NOT_LINKED, from);
       }
       continue;

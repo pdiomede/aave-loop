@@ -919,6 +919,11 @@ authRouter.post(
       logEvent(req, 'password_change_failed', u.id);
       throw bad('That is not your current password.', 'current');
     }
+    // The right current password is proof it is them, as a reauth is: the
+    // count starts again. Counted and never given back, a few new passwords
+    // refused as too short or not matching locked Confirm it is you, and the
+    // password change itself, for a quarter hour.
+    forgetTries('reauth:user', u.id);
     const password = req.body?.password;
     const why = passwordError(password, u.email);
     if (why) throw bad(why, 'password');

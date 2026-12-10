@@ -32,6 +32,7 @@ import { NETWORK_META, networkOf, isSolana } from './lib/address.js';
 import { NodeError, nodeFor, nodeReceipt, nodeTransfersBetween } from './chainnode.js';
 import { SolanaError, NATIVE_SOL, solanaRows, solanaTx, hideSolana } from './solana.js';
 import { n2, fmtDate } from './format.js';
+import { keep } from './bounded.js';
 
 export const TX_STAGES = ['borrow', 'buy', 'sell', 'repay'];
 
@@ -313,6 +314,8 @@ const ts = (ms) => Math.floor(ms / 1000);
 // days of it they search and which transactions they have checked. A block
 // for a time is the chain's alone and stays shared.
 const blocks = new Map();
+// Capped (bounded.js): each new day searched on a chain added two for good.
+const BLOCKS_MAX = 5000;
 const transfers = new Map();
 const TRANSFERS_MS = 120_000;
 
@@ -322,7 +325,7 @@ async function blockAt(chainid, ms, closest, key) {
   if (blocks.has(k)) return blocks.get(k);
   const n = Number(await call({ chainid, module: 'block', action: 'getblocknobytime', timestamp: ts(ms), closest }, key));
   if (!Number.isSafeInteger(n)) throw new EtherscanError('Etherscan gave no block for that day.');
-  if (ms < Date.now() - 3_600_000) blocks.set(k, n);
+  if (ms < Date.now() - 3_600_000) keep(blocks, k, n, BLOCKS_MAX);
   return n;
 }
 
@@ -358,6 +361,9 @@ async function transfersBetween(chainid, address, fromMs, toMs, key, scope) {
  * (`scope`), as Etherscan's are.
  */
 const nodeDays = new Map();
+// Capped (bounded.js): a settled day was kept for good, one per wallet and
+// day ever searched, with its transfers.
+const NODE_DAYS_MAX = 5000;
 
 async function nodeRows(network, address, fromMs, toMs, scope) {
   const contracts = [...new Set([...Object.values(STABLE[network] ?? {}), ...Object.values(ASSET_TOKEN[network] ?? {})].flat())];
@@ -374,7 +380,7 @@ async function nodeRows(network, address, fromMs, toMs, scope) {
     else {
       const at = Date.now();
       dayRows = await nodeTransfersBetween(network, address, day, Math.min(day + DAY - 1000, at - 60_000), contracts, DECIMALS);
-      nodeDays.set(k, { at, settled: day + DAY < at - 3_600_000, rows: dayRows });
+      keep(nodeDays, k, { at, settled: day + DAY < at - 3_600_000, rows: dayRows }, NODE_DAYS_MAX);
     }
     rows.push(...dayRows);
   }
@@ -1075,8 +1081,7 @@ export function readTx(network, hash, address, scope = null) {
     run = txTransfers(network, hash, address, scope)
       .then((tx) => {
         if (tx?.transfers) {
-          if (TX_CACHE.size >= TX_CACHE_MAX) TX_CACHE.delete(TX_CACHE.keys().next().value);
-          TX_CACHE.set(key, tx);
+          keep(TX_CACHE, key, tx, TX_CACHE_MAX);
         }
         return tx;
       })

@@ -1310,6 +1310,76 @@ await check('a server that can send no email says so, rather than promise a link
   }
 });
 
+/* ----------------------------------------------------------- leftovers */
+
+await check('new passwords refused after the right current one leave Confirm it is you open', async () => {
+  // A password change counted against Confirm it is you's eight tries and
+  // never gave one back: eight new passwords refused as too short, typed
+  // under the right current password, locked it for a quarter hour.
+  const b = await account('tries@example.com');
+  for (let i = 0; i < 9; i += 1) {
+    const r = await b.call('POST', '/api/me/password', { current: PW, password: 'short', confirm: 'short' });
+    assert.equal(r.status, 400, `try ${i + 1}: ${JSON.stringify(r.data)}`);
+  }
+  assert.equal((await b.call('POST', '/api/me/reauth', { password: PW })).status, 200);
+  // A wrong current password still counts.
+  for (let i = 0; i < 8; i += 1) await b.call('POST', '/api/me/password', { current: 'not my password', password: 'short', confirm: 'short' });
+  assert.equal((await b.call('POST', '/api/me/reauth', { password: PW })).status, 429);
+});
+
+await check('two copies removing the last two passkeys at once leave one: the last way in stays', async () => {
+  // Each looked, then deleted, outside one transaction: each counted the
+  // other's still there, and an account with no password lost both.
+  const email = 'lastkey@example.com';
+  const b = await account(email);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  for (const name of ['One', 'Two']) {
+    const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
+    const options = await b.call('POST', '/api/me/passkeys/options', {});
+    const added = await b.call('POST', '/api/me/passkeys', { response: key.register(options.data), name });
+    assert.equal(added.status, 201, JSON.stringify(added.data));
+  }
+  // An account with no password (made by a script, never given one).
+  db.prepare('UPDATE users SET password_hash = NULL WHERE id = ?').run(id);
+  const [first, second] = db.prepare('SELECT id FROM passkeys WHERE user_id = ? ORDER BY id').all(id).map((r) => r.id);
+  const other = await startServer(env);
+  try {
+    // Held, so both copies have looked before either can delete.
+    db.exec('BEGIN IMMEDIATE');
+    const del = (base, key) =>
+      fetch(`${base}/api/me/passkeys/${key}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Cookie: b.cookie, 'X-Forwarded-For': b.ip },
+      }).then((r) => r.status);
+    const both = Promise.all([del(BASE, first), del(other.base, second)]);
+    await wait(800);
+    db.exec('COMMIT');
+    const statuses = (await both).sort();
+    assert.deepEqual(statuses, [200, 409]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').get(id).n, 1);
+  } finally {
+    if (db.inTransaction) db.exec('ROLLBACK');
+    other.child.kill();
+  }
+});
+
+await check('account.mjs create racing a sign-up for the same address says so in a sentence', async () => {
+  // It looked the address up, found none, and its insert then met the
+  // sign-up's row: SQLite's UNIQUE stack trace. A trigger plays the sign-up,
+  // landing its row just before the script's own insert.
+  const email = 'race-create@example.com';
+  db.exec(`CREATE TRIGGER race_create BEFORE INSERT ON users WHEN NEW.email = '${email}' AND NEW.name = 'Second'
+           BEGIN INSERT INTO users (name, email, created_at, updated_at) VALUES ('First', NEW.email, NEW.created_at, NEW.updated_at); END`);
+  try {
+    const r = script('account.mjs', ['create', '--email', email, '--name', 'Second']);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stdout + r.stderr, /already has an account, made just now/);
+    assert.doesNotMatch(r.stdout + r.stderr, /SqliteError|at Database|\.js:\d+/);
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS race_create');
+  }
+});
+
 /* ------------------------------------------------------------------ the end */
 
 db.close();

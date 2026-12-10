@@ -145,10 +145,14 @@ const TRADE_MARKET = `CASE t.asset ${ASSETS.map((a) => `WHEN '${a}' THEN '${ASSE
 }' END`;
 const ALERT_OFF_MARKET = `COALESCE(alerts.market, 'ETH') <> ${TRADE_MARKET}`;
 
+// Not a switched-off account's: its alerts wait unsent (`alertChatOf` gives
+// it no chat), yet each sweep judged them and asked the price service for
+// their markets, for an account nobody can use.
 const selectArmed = () =>
   prepare(`
     SELECT a.*, t.id AS t_id, t.asset AS t_asset FROM alerts a
     JOIN trades t ON t.id = a.trade_id
+    JOIN users u ON u.id = t.user_id AND u.disabled_at IS NULL
     WHERE a.status = 'armed' AND ${HOLDING}
   `);
 

@@ -60,6 +60,9 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **Sign-in pages:** Forgot password and Create an account are history entries, so Back returns to Sign in and a reload stays put; the password's "At least 10 characters." no longer vanishes on the first submit; a link cut short says so at once instead of opening Sign in; `/app#settings` and `#summary` come back to Wallets and Stats after signing in.
 - **A confirm link opened a second time says to sign in if it worked**, not only to sign up again, which mailed "you already have an account". The reset page and mail say the passkeys and Telegram chats go too.
 
+- **Settings' password change no longer uses up Confirm it is you:** new passwords refused as too short or not matching, under the right current one, locked both for a quarter hour.
+- **Removing the last two passkeys from two copies of the app at once leaves one** on an account with no password; each counted the other's still there.
+
 #### Trades tab
 
 - **Typing a letter in the wallet picker jumps to the wallet of that name**, as in the other pickers; it matched the wallets' ids and did nothing.
@@ -93,6 +96,9 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **Sign-ins that work no longer count towards their address's limit:** thirty from one office address in a quarter hour, or fifteen by passkey, locked every account there out. Wrong passwords still count.
 - **`set-side.mjs` and `set-platform.mjs` dry runs leave a ledger from before 4.0.0 as it was**, as `claim-legacy.mjs` does: they upgraded it to accounts, and the release still serving it then failed every save with "needs an owner".
 - **Without email set up, sign-up, Forgot password and Send a new link say no email can be sent** (503, the same for every address); they promised one that never came, and a sign-up made an account nothing could confirm.
+- **The caches kept in memory for the life of the server are capped** (Etherscan's blocks, a node's days and block times, the bot's per-chat notes): they grew with every search and chat until a restart, and the node search walked its block times each time.
+- **A switched-off account's alerts are no longer judged or priced on every sweep**; they wait, as before, until it is switched on.
+- **`account.mjs create` racing a sign-up for the same address says so in a sentence**, not SQLite's stack trace.
 
 ### Removed
 

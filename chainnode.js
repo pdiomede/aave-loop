@@ -20,6 +20,7 @@
  * block time: it is searched for, by the times of the blocks around it.
  */
 import { nodeUrl } from './config.js';
+import { keep } from './bounded.js';
 
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const GAP_MS = 250;
@@ -101,6 +102,10 @@ const hex = (n) => `0x${n.toString(16)}`;
 const num = (h) => Number(BigInt(h));
 
 const blockTimes = new Map();
+// Capped (bounded.js): it gained an entry for each block looked at, the
+// latest of every call included, and `firstBlockFrom` walks it on every
+// search, so a server left running searched ever more slowly.
+const BLOCK_TIMES_MAX = 20_000;
 
 async function blockTime(url, n) {
   const k = `${url}:${n}`;
@@ -108,7 +113,7 @@ async function blockTime(url, n) {
   const b = await rpc(url, 'eth_getBlockByNumber', [hex(n), false]);
   if (!b?.timestamp) throw new NodeError('The node gave no block there.');
   const at = num(b.timestamp) * 1000;
-  blockTimes.set(k, at);
+  keep(blockTimes, k, at, BLOCK_TIMES_MAX);
   return at;
 }
 
