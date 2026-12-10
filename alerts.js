@@ -72,13 +72,16 @@ const selectAlertById = () => prepare('SELECT * FROM alerts WHERE id = ?');
 const selectArmedForTrade = () =>
   prepare(`SELECT * FROM alerts WHERE trade_id = ? AND status = 'armed'`);
 
-const selectAllArmed = () => prepare(`SELECT * FROM alerts WHERE status = 'armed'`);
+// The reader's own: an alert belongs to whoever owns its trade.
+const selectAllArmed = () =>
+  prepare(`SELECT a.* FROM alerts a JOIN trades t ON t.id = a.trade_id WHERE a.status = 'armed' AND t.user_id = ?`);
 
 /**
  * Every alert ever set, newest first. `id` rather than `created_at` because it
  * is monotonic by construction and never ties, and the two orders are the same.
  */
-const selectLog = () => prepare('SELECT * FROM alerts ORDER BY id DESC');
+const selectLog = () =>
+  prepare('SELECT a.* FROM alerts a JOIN trades t ON t.id = a.trade_id WHERE t.user_id = ? ORDER BY a.id DESC');
 
 /**
  * Alerts still worth evaluating, with the trade they belong to.
@@ -233,14 +236,14 @@ export const getArmedAlert = (tradeId) => alertView(selectArmedForTrade().get(tr
  * scanning. Armed only: with history in the table, keying by trade is well
  * defined for the one status a trade can have at most one of, and nothing else.
  */
-export function armedAlerts() {
+export function armedAlerts(userId) {
   const out = {};
-  for (const row of selectAllArmed().all()) out[row.trade_id] = alertView(row);
+  for (const row of selectAllArmed().all(userId)) out[row.trade_id] = alertView(row);
   return out;
 }
 
-/** Every alert ever set, newest first, for the Alerts view. */
-export const alertLog = () => selectLog().all().map(alertView);
+/** Every alert of `userId`'s, newest first, for the Alerts view. */
+export const alertLog = (userId) => selectLog().all(userId).map(alertView);
 
 /**
  * Which way the price has to move to reach the goal.
@@ -342,8 +345,12 @@ export function saveAlert(trade, goalPrice, price = null) {
   return getAlertById(id);
 }
 
-export function deleteAlert(id) {
-  return prepare('DELETE FROM alerts WHERE id = ?').run(id).changes > 0;
+/** One of `userId`'s alerts; another account's id deletes nothing. */
+export function deleteAlert(id, userId) {
+  return (
+    prepare('DELETE FROM alerts WHERE id = ? AND trade_id IN (SELECT id FROM trades WHERE user_id = ?)').run(id, userId)
+      .changes > 0
+  );
 }
 
 /**
@@ -357,10 +364,13 @@ export function deleteAlert(id) {
  * 16, the new armed goal among them, never to alert. Ids only grow, so
  * everything newer than the list is left.
  */
-export function deleteAllAlerts(through = null) {
+// Only `userId`'s: the ids are shared by every account, so `through` bounds
+// the reader's own list and nobody else's alerts are in reach.
+export function deleteAllAlerts(userId, through = null) {
+  const mine = 'trade_id IN (SELECT id FROM trades WHERE user_id = @user)';
   return through == null
-    ? prepare('DELETE FROM alerts').run().changes
-    : prepare('DELETE FROM alerts WHERE id <= ?').run(through).changes;
+    ? prepare(`DELETE FROM alerts WHERE ${mine}`).run({ user: userId }).changes
+    : prepare(`DELETE FROM alerts WHERE ${mine} AND id <= @through`).run({ user: userId, through }).changes;
 }
 
 /* ------------------------------------------------------------------ message */

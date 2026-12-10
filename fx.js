@@ -530,8 +530,10 @@ function tradesToRefresh() {
   );
 }
 
-export async function backfillRates({ refresh = false } = {}) {
-  const rows = refresh ? tradesToRefresh() : tradesMissingFx();
+// `userId` keeps a reader's Fetch rates to their own trades; the hourly
+// refresher passes none and works through every account's.
+export async function backfillRates({ refresh = false, userId = null } = {}) {
+  const rows = (refresh ? tradesToRefresh() : tradesMissingFx()).filter((r) => userId == null || r.user_id === userId);
 
   // The same row can appear in both lists.
   const byId = new Map(rows.map((r) => [r.id, r]));

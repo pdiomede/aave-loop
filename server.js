@@ -362,11 +362,13 @@ function walletNow(id) {
  * and true were not ids, and SQLite would have stored the text and refused it
  * only as a foreign key, unreadably.
  */
-function walletIdIn(raw) {
+// Only the reader's own: another account's wallet id is refused in the same
+// words as one that does not exist.
+function walletIdIn(raw, owner) {
   if (isBlank(raw)) return null;
   const text = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
   const id = /^[1-9]\d{0,15}$/.test(text) ? Number(text) : null;
-  if (id === null || !Number.isSafeInteger(id) || !prepare('SELECT 1 FROM wallets WHERE id = ?').get(id)) {
+  if (id === null || !Number.isSafeInteger(id) || !prepare('SELECT 1 FROM wallets WHERE id = ? AND user_id = ?').get(id, owner)) {
     throw new BadRequest('Pick one of your saved wallets.', 'wallet_id');
   }
   return id;
@@ -447,7 +449,7 @@ function toDate(value, field, label) {
  */
 const GRAPHEMES = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-function normalise(body, { requireBorrow, asset = null, side = null }) {
+function normalise(body, { requireBorrow, asset = null, side = null, owner }) {
   const out = {};
   const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
 
@@ -520,7 +522,7 @@ function normalise(body, { requireBorrow, asset = null, side = null }) {
   }
 
   // Optional: blank unlinks the trade from its wallet.
-  if (has('wallet_id')) out.wallet_id = walletIdIn(body.wallet_id);
+  if (has('wallet_id')) out.wallet_id = walletIdIn(body.wallet_id, owner);
 
   dateField('buy_date');
   numericField('buy_amount', { money: true });
@@ -893,8 +895,12 @@ function withTradeLock(id, fn) {
   return run;
 }
 
-const selectAll = prepare('SELECT * FROM trades ORDER BY borrow_date DESC, id DESC');
-const selectOne = prepare('SELECT * FROM trades WHERE id = ?');
+// A reader's trades, and one of them. Every read of a trade goes through one
+// of these with the reader's id (or, inside a helper, the trade's own owner),
+// so an id belonging to another account is simply not found: 404, never 403,
+// which would say it exists.
+const selectAll = prepare('SELECT * FROM trades WHERE user_id = ? ORDER BY borrow_date DESC, id DESC');
+const selectOne = prepare('SELECT * FROM trades WHERE id = ? AND user_id = ?');
 
 /* ------------------------------------------------------------------ routes */
 
@@ -906,17 +912,17 @@ app.get('/api/version', (_req, res) => res.json({ version: pkg.version }));
 // 5,000 trades 8.7 MB and 54 ms of work, where the rows are 3.5 MB. Without
 // it, as before, for any other caller.
 app.get('/api/trades', (req, res) => {
-  const rows = selectAll.all();
+  const rows = selectAll.all(req.user.id);
   res.json(req.query.derived === '0' ? rows : rows.map(withDerived));
 });
 
-app.get('/api/summary', (_req, res) => {
-  res.json(summaryReport(selectAll.all()));
+app.get('/api/summary', (req, res) => {
+  res.json(summaryReport(selectAll.all(req.user.id)));
 });
 
 app.post('/api/trades', async (req, res, next) => {
   try {
-    const patch = normalise(req.body || {}, { requireBorrow: true });
+    const patch = normalise(req.body || {}, { requireBorrow: true, owner: req.user.id });
     // Built over both lists before the INSERT names them, or better-sqlite3
     // refuses the statement for a parameter it was never handed.
     const row = Object.fromEntries([...FIELDS, ...FX_COLUMNS].map((f) => [f, patch[f] ?? null]));
@@ -934,12 +940,13 @@ app.post('/api/trades', async (req, res, next) => {
     Object.assign(row, await fillFxColumns(row));
 
     const now = new Date().toISOString();
-    const cols = [...FIELDS, ...FX_COLUMNS, 'created_at', 'updated_at'];
+    // The owner is the session's reader, never anything the body says.
+    const cols = [...FIELDS, ...FX_COLUMNS, 'user_id', 'created_at', 'updated_at'];
     const stmt = prepare(
       `INSERT INTO trades (${cols.join(', ')}) VALUES (${cols.map((c) => `@${c}`).join(', ')})`,
     );
-    const info = stmt.run({ ...row, created_at: now, updated_at: now });
-    res.status(201).json(withDerived(selectOne.get(info.lastInsertRowid)));
+    const info = stmt.run({ ...row, user_id: req.user.id, created_at: now, updated_at: now });
+    res.status(201).json(withDerived(selectOne.get(info.lastInsertRowid, req.user.id)));
   } catch (err) {
     next(err);
   }
@@ -953,12 +960,12 @@ app.patch('/api/trades/:id', async (req, res, next) => {
     // rather than after waiting behind someone else's rate lookup.
     // The trade's asset only names the fields in an error ("cbBTC purchased
     // must be a number"); the checks below run on the row as read in the lock.
-    const stored = selectOne.get(id);
+    const stored = selectOne.get(id, req.user.id);
     // A trade that is not there is the answer, whatever the body says: judged
     // first, a bad body to a deleted trade answered 400 with a field to fix,
     // for a trade no fix could save. Deleted meanwhile, the lock below says so.
     if (!stored) return res.status(404).json({ error: 'Trade not found.' });
-    const patch = normalise(req.body || {}, { requireBorrow: false, asset: stored.asset, side: stored.side });
+    const patch = normalise(req.body || {}, { requireBorrow: false, asset: stored.asset, side: stored.side, owner: req.user.id });
 
     const row = await withTradeLock(id, async () => {
       // The lock only orders writers in this process. The other copy of the
@@ -972,7 +979,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
       // the rates are cached by then, so the second pass is quick.
       for (let pass = 0; pass < 3; pass += 1) {
         // Read inside the lock: anything queued ahead of us has finished writing.
-        const current = selectOne.get(id);
+        const current = selectOne.get(id, req.user.id);
         if (!current) return null;
         if (Object.keys(patch).length === 0) return current;
 
@@ -1046,7 +1053,7 @@ app.patch('/api/trades/:id', async (req, res, next) => {
         // A sale just recorded ends the trade's alert, now rather than at the
         // next sweep, so the Alerts list says so as soon as it is opened.
         closeUnwatched();
-        return selectOne.get(current.id);
+        return selectOne.get(current.id, req.user.id);
       }
       // Overtaken three times running: the other copy is busy with this very
       // trade. Answered as the busy ledger it is, so the form says try again.
@@ -1109,8 +1116,8 @@ async function rateLookup(req, res) {
   res.json({ currency, date, rate: hit.rate, rateDate: hit.rateDate, source: hit.source });
 }
 
-app.get('/api/fx/status', (_req, res) => {
-  const trades = selectAll.all().map(withDerived);
+app.get('/api/fx/status', (req, res) => {
+  const trades = selectAll.all(req.user.id).map(withDerived);
   const missing = trades.filter((t) => !t.derived.fxComplete);
   res.json({
     ...fxStatus(),
@@ -1123,7 +1130,7 @@ app.get('/api/fx/status', (_req, res) => {
 
 app.post('/api/fx/backfill', async (req, res, next) => {
   try {
-    res.json(await backfillRates({ refresh: req.body?.refresh === true }));
+    res.json(await backfillRates({ refresh: req.body?.refresh === true, userId: req.user.id }));
   } catch (err) {
     next(err);
   }
@@ -1218,7 +1225,7 @@ app.get('/api/alerts', async (req, res, next) => {
       // the ticker polls at, so the window showed $3,333 while the header
       // beside it still said $3,000.
       prices: pricesView(quotes),
-      alerts: armedAlerts(),
+      alerts: armedAlerts(req.user.id),
     });
   } catch (err) {
     next(err);
@@ -1298,7 +1305,7 @@ app.get('/api/year-end', async (req, res, next) => {
  * doing that. Its map is also keyed by trade, which a history of several
  * alerts on one trade cannot be.
  */
-app.get('/api/alerts/log', (_req, res) => res.json({ alerts: alertLog() }));
+app.get('/api/alerts/log', (req, res) => res.json({ alerts: alertLog(req.user.id) }));
 
 /**
  * Set the goal price for a trade. Scoped to the trade, because that is what a
@@ -1329,7 +1336,7 @@ const notHeldText = (trade) =>
 app.put('/api/trades/:id/alert', async (req, res, next) => {
   try {
     const id = idParam(req.params.id);
-    const trade = id === null ? undefined : selectOne.get(id);
+    const trade = id === null ? undefined : selectOne.get(id, req.user.id);
     if (!trade) return res.status(404).json({ error: 'Trade not found.' });
 
     if (derive(trade).status !== STATUS.HOLDING) throw new BadRequest(notHeldText(trade), 'goal_price');
@@ -1366,7 +1373,7 @@ app.put('/api/trades/:id/alert', async (req, res, next) => {
     // Asked again after the wait, which can be seconds: a sale recorded in the
     // meantime still had a goal saved on it - an armed alert on a sold trade -
     // and a delete made the insert fail its foreign key and answer 500.
-    const live = selectOne.get(id);
+    const live = selectOne.get(id, req.user.id);
     if (!live) return res.status(404).json({ error: 'Trade not found.' });
     if (derive(live).status !== STATUS.HOLDING) throw new BadRequest(notHeldText(live), 'goal_price');
     // Nor across a change of asset meanwhile: the price read above was the
@@ -1389,7 +1396,7 @@ app.put('/api/trades/:id/alert', async (req, res, next) => {
 /** One alert, by its own id. */
 app.delete('/api/alerts/:id', (req, res) => {
   const id = idParam(req.params.id);
-  if (id === null || !deleteAlert(id)) {
+  if (id === null || !deleteAlert(id, req.user.id)) {
     return res.status(404).json({ error: 'No such alert.' });
   }
   res.status(204).end();
@@ -1417,7 +1424,7 @@ app.delete(/^\/api\/alerts$/i, (req, res) => {
   if (raw !== undefined && !(typeof raw === 'string' && /^[1-9]\d*$/.test(raw))) {
     throw new BadRequest('Not an alert id.', 'through');
   }
-  res.json({ deleted: deleteAllAlerts(raw === undefined ? null : Number(raw)) });
+  res.json({ deleted: deleteAllAlerts(req.user.id, raw === undefined ? null : Number(raw)) });
 });
 
 /*
@@ -1459,7 +1466,7 @@ app.post('/api/alerts/test', async (req, res, next) => {
  */
 app.get('/api/trades/:id/alert/preview', (req, res) => {
   const id = idParam(req.params.id);
-  const trade = id === null ? undefined : selectOne.get(id);
+  const trade = id === null ? undefined : selectOne.get(id, req.user.id);
   if (!trade) return res.status(404).json({ error: 'Trade not found.' });
 
   // To the cent, as the save takes it.
@@ -1490,7 +1497,7 @@ app.get('/api/trades/:id/alert/preview', (req, res) => {
 
 app.delete('/api/trades/:id', (req, res) => {
   const id = idParam(req.params.id);
-  const info = id === null ? { changes: 0 } : prepare('DELETE FROM trades WHERE id = ?').run(id);
+  const info = id === null ? { changes: 0 } : prepare('DELETE FROM trades WHERE id = ? AND user_id = ?').run(id, req.user.id);
   if (info.changes === 0) return res.status(404).json({ error: 'Trade not found.' });
   res.status(204).end();
 });
@@ -1504,10 +1511,12 @@ app.delete('/api/trades/:id', (req, res) => {
  * address, or the same name, between the two, and a duplicate is answered with
  * the sentence below rather than a constraint error as a 500.
  */
-const selectWallets = prepare('SELECT * FROM wallets ORDER BY name COLLATE NOCASE, id');
-const selectWallet = prepare('SELECT * FROM wallets WHERE id = ?');
-const walletAt = prepare('SELECT * FROM wallets WHERE network = ? AND address = ?');
-const walletNamed = prepare('SELECT * FROM wallets WHERE name = ? COLLATE NOCASE');
+// Each account's own, by the same rule as trades: another account's wallet is
+// not found, and its name or address takes nothing from this one's.
+const selectWallets = prepare('SELECT * FROM wallets WHERE user_id = ? ORDER BY name COLLATE NOCASE, id');
+const selectWallet = prepare('SELECT * FROM wallets WHERE id = ? AND user_id = ?');
+const walletAt = prepare('SELECT * FROM wallets WHERE user_id = ? AND network = ? AND address = ?');
+const walletNamed = prepare('SELECT * FROM wallets WHERE user_id = ? AND name = ? COLLATE NOCASE');
 
 const bodyOf = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
@@ -1519,12 +1528,12 @@ function walletNameIn(body) {
 }
 
 /** Names are how a wallet will be picked, so two cannot share one in any case. */
-function refuseTakenName(name, ownId) {
-  const other = walletNamed.get(name);
+function refuseTakenName(name, ownId, owner) {
+  const other = walletNamed.get(owner, name);
   if (other && other.id !== ownId) throw new BadRequest(`Another address is already called "${other.name}".`, 'name');
 }
 
-app.get('/api/wallets', (_req, res) => res.json({ wallets: selectWallets.all() }));
+app.get('/api/wallets', (req, res) => res.json({ wallets: selectWallets.all(req.user.id) }));
 
 app.post('/api/wallets', (req, res) => {
   const body = bodyOf(req);
@@ -1543,16 +1552,16 @@ app.post('/api/wallets', (req, res) => {
 
   const row = db
     .transaction(() => {
-      const same = walletAt.get(network, parsed.address);
+      const same = walletAt.get(req.user.id, network, parsed.address);
       if (same) {
         throw new BadRequest(`That address is already saved on ${NETWORK_META[network].label}, as "${same.name}".`, 'address');
       }
-      refuseTakenName(name, null);
+      refuseTakenName(name, null, req.user.id);
       const now = new Date().toISOString();
       const info = prepare(
-        'INSERT INTO wallets (network, address, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-      ).run(network, parsed.address, name, now, now);
-      return selectWallet.get(info.lastInsertRowid);
+        'INSERT INTO wallets (user_id, network, address, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run(req.user.id, network, parsed.address, name, now, now);
+      return selectWallet.get(info.lastInsertRowid, req.user.id);
     })
     .immediate();
   res.status(201).json(row);
@@ -1581,7 +1590,7 @@ app.patch('/api/wallets/:id', (req, res) => {
 
   const row = db
     .transaction(() => {
-      const current = selectWallet.get(id);
+      const current = selectWallet.get(id, req.user.id);
       if (!current) return null;
       if (base && Object.prototype.hasOwnProperty.call(base, 'name') && base.name !== current.name) {
         throw new Conflict(
@@ -1593,9 +1602,9 @@ app.patch('/api/wallets/:id', (req, res) => {
         );
       }
       if (name === current.name) return current;
-      refuseTakenName(name, id);
-      prepare('UPDATE wallets SET name = ?, updated_at = ? WHERE id = ?').run(name, new Date().toISOString(), id);
-      return selectWallet.get(id);
+      refuseTakenName(name, id, req.user.id);
+      prepare('UPDATE wallets SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(name, new Date().toISOString(), id, req.user.id);
+      return selectWallet.get(id, req.user.id);
     })
     .immediate();
   if (!row) return res.status(404).json({ error: 'No such address.' });
@@ -1614,7 +1623,7 @@ app.delete('/api/wallets/:id', (req, res) => {
   if (id === null) return gone();
   const deleted = db
     .transaction(() => {
-      const w = selectWallet.get(id);
+      const w = selectWallet.get(id, req.user.id);
       if (!w) return false;
       const used = prepare('SELECT id FROM trades WHERE wallet_id = ? ORDER BY id DESC').all(id).map((t) => t.id);
       if (used.length) {
@@ -1628,7 +1637,7 @@ app.delete('/api/wallets/:id', (req, res) => {
           (r) => r,
         );
       }
-      return prepare('DELETE FROM wallets WHERE id = ?').run(id).changes === 1;
+      return prepare('DELETE FROM wallets WHERE id = ? AND user_id = ?').run(id, req.user.id).changes === 1;
     })
     .immediate();
   if (!deleted) return gone();
@@ -1645,9 +1654,9 @@ const selectStageTx = prepare('SELECT * FROM stage_tx WHERE trade_id = ? AND sta
 const txView = (row) => ({ hash: row.hash, source: row.source, found_at: row.found_at });
 const STAGE_NAMES = { borrow: 'loan', buy: 'purchase', sell: 'sale', repay: 'repayment' };
 
-app.get('/api/stage-txs', (_req, res) => {
+app.get('/api/stage-txs', (req, res) => {
   const out = {};
-  for (const row of prepare('SELECT * FROM stage_tx').all()) {
+  for (const row of prepare('SELECT s.* FROM stage_tx s JOIN trades t ON t.id = s.trade_id WHERE t.user_id = ?').all(req.user.id)) {
     (out[row.trade_id] ??= {})[row.stage] = txView(row);
   }
   res.json(out);
@@ -1657,7 +1666,7 @@ app.get('/api/stage-txs', (_req, res) => {
 function txTarget(req, res) {
   const id = idParam(req.params.id);
   const stage = req.params.stage;
-  const trade = id === null || !TX_STAGES.includes(stage) ? null : selectOne.get(id);
+  const trade = id === null || !TX_STAGES.includes(stage) ? null : selectOne.get(id, req.user.id);
   if (!trade) {
     res.status(404).json({ error: 'No such trade or stage.' });
     return null;
@@ -1669,14 +1678,40 @@ function txTarget(req, res) {
  * The hashes other trades already hold, at any stage: never offered again. A
  * transaction is one stage of one trade; excluded only from the same stage,
  * one trade's purchase was linked as another's repayment.
+ *
+ * Other trades *of the same account* (`OWN_PEERS`). Two accounts can watch
+ * the same address, and one's hashes must neither hide a transaction from the
+ * other nor be named to it ("already the purchase of trade #12").
  */
+const OWN_PEERS = 'trade_id IN (SELECT id FROM trades WHERE user_id = (SELECT user_id FROM trades WHERE id = @trade))';
 function claimedHashes(tradeId) {
-  return new Set(prepare('SELECT hash FROM stage_tx WHERE trade_id != ?').all(tradeId).map((r) => r.hash));
+  return new Set(
+    prepare(`SELECT hash FROM stage_tx WHERE trade_id != @trade AND ${OWN_PEERS}`).all({ trade: tradeId }).map((r) => r.hash),
+  );
 }
 
 // One search per trade and stage at a time: a second click, or a second tab,
 // waits for the first rather than asking Etherscan the same thing again.
 const txSearches = new Map();
+
+// And one account's searches and checks one at a time, behind each other.
+// Every account shares one Etherscan key and one Solana node, and their queue
+// is first come first served: an account scanning a hundred stages at once
+// would otherwise hold everyone else's magnifier behind all of it. The page's
+// own scan already goes a stage at a time, so this costs it nothing.
+const userChains = new Map();
+function oneAtATime(userId, fn) {
+  const run = (userChains.get(userId) ?? Promise.resolve()).then(() => fn());
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  userChains.set(userId, tail);
+  tail.then(() => {
+    if (userChains.get(userId) === tail) userChains.delete(userId);
+  });
+  return run;
+}
 
 /** The chain of a wallet by id, or null for none. */
 function chainOfWallet(id) {
@@ -1700,15 +1735,16 @@ function ownHashes(tradeId) {
  * Forget the searched hash that was settled by this stage's, now changed: a
  * long's loan by its purchase, a short's by its sale (`anchorsOf`).
  */
+// Only ever called for a trade its route has already found as the reader's.
 function dropDependent(tradeId, stage) {
-  const trade = selectOne.get(tradeId);
+  const trade = prepare('SELECT * FROM trades WHERE id = ?').get(tradeId);
   const dependent = Object.entries(anchorsOf(trade)).find(([, anchor]) => anchor === stage)?.[0];
   if (!dependent) return 0;
   return prepare("DELETE FROM stage_tx WHERE trade_id = ? AND stage = ? AND source = 'search'").run(tradeId, dependent).changes;
 }
 
 const takenBy = (hash, tradeId) =>
-  prepare('SELECT trade_id, stage FROM stage_tx WHERE hash = ? AND trade_id != ?').get(hash, tradeId);
+  prepare(`SELECT trade_id, stage FROM stage_tx WHERE hash = @hash AND trade_id != @trade AND ${OWN_PEERS}`).get({ hash, trade: tradeId });
 
 /**
  * The trade's own hashes at its other stages: never found again for this one.
@@ -1733,12 +1769,16 @@ function ownElsewhere(tradeId, stage) {
  * loan. The search compares a long's loan only with swaps in its own coin.
  */
 function walletSwaps(trade) {
-  return swapsOf(prepare('SELECT * FROM trades WHERE wallet_id = ?').all(trade.wallet_id));
+  return swapsOf(prepare('SELECT * FROM trades WHERE wallet_id = ? AND user_id = ?').all(trade.wallet_id, trade.user_id));
 }
 
 /** Who holds `hash`, other than this trade's own `stage`: what a search may not store over. */
 const heldBesides = (hash, tradeId, stage) =>
-  prepare('SELECT trade_id, stage FROM stage_tx WHERE hash = ? AND NOT (trade_id = ? AND stage = ?)').get(hash, tradeId, stage);
+  prepare(`SELECT trade_id, stage FROM stage_tx WHERE hash = @hash AND NOT (trade_id = @trade AND stage = @stage) AND ${OWN_PEERS}`).get({
+    hash,
+    trade: tradeId,
+    stage,
+  });
 
 /**
  * Whether an edit keeps a stage's searched hash after all: it wrote only that
@@ -1754,7 +1794,7 @@ function keepsChainHash(before, after, stage, patch) {
   if (!changed.length || !changed.every((k) => FIGURE_KEYS[stage].includes(k))) return false;
   const row = selectStageTx.get(before.id, stage);
   if (!row || row.source !== 'search' || after.wallet_id == null) return false;
-  const wallet = selectWallet.get(after.wallet_id);
+  const wallet = selectWallet.get(after.wallet_id, before.user_id);
   return Boolean(wallet) && matchesChain(after, stage, wallet, row.hash, changed);
 }
 
@@ -1778,7 +1818,7 @@ async function searchAndStore(trade, stage, wallet) {
     // what is answered.
     const out = db
       .transaction(() => {
-        const now = selectOne.get(trade.id);
+        const now = selectOne.get(trade.id, trade.user_id);
         if (!now) return { found: false, reason: 'The trade was deleted while it was being searched.' };
         if (txBasis(stage, trade).some((k) => basisValue(k, now) !== basisValue(k, trade))) {
           return { found: false, reason: 'The trade was edited while it was being searched. Search again.' };
@@ -1825,11 +1865,11 @@ app.post('/api/trades/:id/tx/:stage/find', async (req, res, next) => {
     if (stored) return res.json({ found: true, ...txView(stored) });
     if (!stageRecorded(trade, stage)) throw new BadRequest(`Record the ${STAGE_NAMES[stage]} before searching for it.`, 'stage');
     if (trade.wallet_id == null) throw new BadRequest('Link a wallet on the Borrowed card first.', 'wallet_id');
-    const wallet = selectWallet.get(trade.wallet_id);
+    const wallet = selectWallet.get(trade.wallet_id, req.user.id);
     const key = `${trade.id}:${stage}`;
     let run = txSearches.get(key);
     if (!run) {
-      run = searchAndStore(trade, stage, wallet).finally(() => txSearches.delete(key));
+      run = oneAtATime(req.user.id, () => searchAndStore(trade, stage, wallet)).finally(() => txSearches.delete(key));
       txSearches.set(key, run);
     }
     res.json(await run);
@@ -1872,12 +1912,12 @@ app.get('/api/trades/:id/tx/:stage/check', async (req, res, next) => {
     if (!stored) return res.status(404).json({ error: 'No transaction is stored for that stage.' });
     // A hash is deleted with its trade's wallet, so this is the other copy
     // having just done so.
-    const wallet = trade.wallet_id == null ? null : selectWallet.get(trade.wallet_id);
+    const wallet = trade.wallet_id == null ? null : selectWallet.get(trade.wallet_id, req.user.id);
     if (!wallet) throw new BadRequest('Link a wallet on the Borrowed card first.', 'wallet_id');
     const network = networkOf(wallet);
     const label = NETWORK_META[network].label;
     const { hash } = stored;
-    const tx = await readTx(network, hash, wallet.address);
+    const tx = await oneAtATime(req.user.id, () => readTx(network, hash, wallet.address));
     if (tx?.reason) return res.json({ checked: false, hash, reason: tx.reason, ...(tx.kind ? { kind: tx.kind } : {}) });
     if (tx?.missing) {
       return res.json({
@@ -1887,7 +1927,7 @@ app.get('/api/trades/:id/tx/:stage/check', async (req, res, next) => {
       });
     }
     // The read can take seconds: judged against the trade as it is after it.
-    const now = selectOne.get(trade.id);
+    const now = selectOne.get(trade.id, req.user.id);
     if (!now) return res.status(404).json({ error: 'No such trade or stage.' });
     if (now.wallet_id !== wallet.id) {
       return res.json({ checked: false, hash, reason: "The trade's wallet was changed while this was checked. Check again." });
@@ -1934,7 +1974,7 @@ app.put('/api/trades/:id/tx/:stage', (req, res) => {
       // to another chain or delete the trade in between. Unchecked, a hash was
       // kept on a trade with no wallet, and one on a deleted trade failed its
       // foreign key, answered as a wallet deleted.
-      const now = selectOne.get(trade.id);
+      const now = selectOne.get(trade.id, req.user.id);
       if (!now) return null;
       if (!stageRecorded(now, stage)) throw new BadRequest(`Record the ${STAGE_NAMES[stage]} first.`, 'stage');
       if (now.wallet_id == null) {
