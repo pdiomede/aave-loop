@@ -82,9 +82,15 @@ so a huge value meant to switch something off made it fire continuously.
 `TZ` sets the calendar the server counts days on (`todayISO`: interest, days held, the
 bot's replies); the page counts on the reader's. Production should run with the
 owner's zone (`TZ=Europe/Rome` in the service), and the startup log says which it uses.
+Production also runs `ETHROUNDTRIP_ETH_POLL_MS=60000` and `ETHROUNDTRIP_ALERT_POLL_MS=60000`
+(set 2026-12-10, in the unit's drop-in `aaveloop.service.d/override.conf` beside `TZ`), so
+there a price is old (`freshPrice`) after 2 minutes, not 10.
 
 `ETHROUNDTRIP_CONFIG` relocates `config.env`. Everything in that file can be overridden by
-exporting it for one run; the shell always wins over the file.
+exporting it for one run; the shell always wins over the file. The reverse does not hold:
+the `ETHROUNDTRIP_*` settings (`setting()`) are read from the environment only - the
+shell, or the service's `Environment=` lines - and one written in `config.env` is
+ignored. That file holds `config.js`'s own keys (the Telegram token, the Etherscan key).
 
 ### Releasing
 
