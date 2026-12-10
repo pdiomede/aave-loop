@@ -58,6 +58,7 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **Settings' passkey rename box and the Confirm it is you password had no label** for a screen reader, shared as their ids were with Profile's and the Password card's fields; the window's error was read as "At least 10 characters.". Each field's id names its form now.
 - **A chat linked after another was unlinked never showed in Settings:** the page waited for the list to grow and kept offering the spent code. It now looks for a chat it did not know when the code was made.
 - **Choosing Wallets or Settings in the account menu dropped focus to the page;** it goes back to the account button.
+- **A remembered session could be signed out after confirming it is you** or changing the password: a slower request answered afterwards set the old cookie back. It now sends its cookie only while it is still the session's.
 
 ### Removed
 
@@ -70,6 +71,9 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 #### All tabs
 
 - **Changing or resetting the password voids every link made before**, a setup link from `account.mjs` included: one printed earlier still set a password of its holder's choosing after the owner changed theirs, and signed the owner out. A setup link that replaces a password now mails the owner.
+- **Signing in with a new sign-up's password answers "confirm your email first" whether the address was free or not.** It read "do not match" for an address with an account, so a sign-up then a sign-in said who had one.
+- **A sign-in under way when the password was reset or changed opens no session** with the old password.
+- **Signing one device out in Settings voids a Telegram link code not used yet**, as signing all the others out does.
 
 #### Server, scripts and docs
 

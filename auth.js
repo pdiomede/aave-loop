@@ -296,15 +296,54 @@ function expiryOf(createdAt, remember) {
   return new Date(Math.min(Date.now() + idleOf(remember), cap)).toISOString();
 }
 
-/** Opens a session for `userId` and sets its cookie. */
-export function startSession(req, res, userId, remember) {
+/**
+ * Opens a session for `userId` and sets its cookie. With `passwordHash`, only
+ * while the account's password is still that one: a sign-in checks the
+ * password for a good part of a second, and a reset or password change that
+ * landed meanwhile - ending every session - was followed by a new one made
+ * with the old password. False when it was not opened.
+ */
+export function startSession(req, res, userId, remember, passwordHash = undefined) {
   const token = newToken();
   const now = nowISO();
-  prepare(`
+  const opened = prepare(`
     INSERT INTO sessions (user_id, token_hash, remember, created_at, last_seen_at, expires_at, reauth_at, ip, user_agent)
-    VALUES (@user, @hash, @remember, @now, @now, @expires, @now, @ip, @ua)
-  `).run({ user: userId, hash: hashToken(token), remember: remember ? 1 : 0, now, expires: expiryOf(now, remember), ip: req.ip ?? null, ua: uaOf(req) });
+    SELECT @user, @hash, @remember, @now, @now, @expires, @now, @ip, @ua
+     WHERE @any OR EXISTS (SELECT 1 FROM users WHERE id = @user AND password_hash IS @pw AND disabled_at IS NULL)
+  `).run({
+    user: userId,
+    hash: hashToken(token),
+    remember: remember ? 1 : 0,
+    now,
+    expires: expiryOf(now, remember),
+    ip: req.ip ?? null,
+    ua: uaOf(req),
+    any: passwordHash === undefined ? 1 : 0,
+    pw: passwordHash ?? null,
+  }).changes;
+  if (!opened) return false;
   setSessionCookie(res, token, remember);
+  return true;
+}
+
+/**
+ * Runs `fn` just before `res` writes its headers, however the answer is sent
+ * (Express's json, send, end, sendFile and redirect all end in writeHead).
+ */
+function beforeHeaders(res, fn) {
+  const writeHead = res.writeHead;
+  let done = false;
+  res.writeHead = function (...args) {
+    if (!done) {
+      done = true;
+      try {
+        if (!res.headersSent) fn();
+      } catch {
+        /* a busy ledger: the cookie is sent again on a later slide */
+      }
+    }
+    return writeHead.apply(this, args);
+  };
 }
 
 const selectSession = () =>
@@ -339,7 +378,16 @@ export function sessionOf(req, res = null) {
         expires,
         row.session_id,
       ).changes;
-      if (moved && res && row.remember) setSessionCookie(res, token, true, expires);
+      if (moved && res && row.remember) beforeHeaders(res, () => {
+        // Sent only if this token is still the session's when the answer
+        // leaves: a proof given meanwhile (reauth, a password change) gives
+        // the session a new token and cookie, and a slower request that slid
+        // it before then set the old cookie back after it, signing the
+        // reader out on their next click.
+        if (prepare('SELECT 1 FROM sessions WHERE id = ? AND token_hash = ? AND revoked_at IS NULL').get(row.session_id, hashToken(token))) {
+          setSessionCookie(res, token, true, expires);
+        }
+      });
     } catch {
       /* a busy ledger must not sign anyone out; the next request tries again */
     }
@@ -522,10 +570,18 @@ authRouter.post(
       // link of this sign-up's own, carrying the password typed with it and
       // opened only with that password: the inbox's owner confirms the
       // password they chose, never one a stranger typed first.
+      //
+      // Either way this sign-up's password is kept on a link of its own, as a
+      // new address's is, so signing in with it answers "confirm your email
+      // first" here too: answered "do not match" for a taken address and
+      // "confirm" for a free one, a sign-up then a sign-in said which
+      // addresses had accounts. The link of an address already in use is
+      // never mailed, so it can never be opened.
+      const link = issueToken(existing.id, 'verify', { hash, name });
       if (existing.email_verified_at || !existing.password_hash) {
         if (mayMail('already', email)) sendMail('already', email, { link: `${config.baseUrl}/login` }, config);
       } else if (mayMail('verify', email)) {
-        sendMail('verify', email, { link: linkTo('verify', issueToken(existing.id, 'verify', { hash, name })) }, config);
+        sendMail('verify', email, { link: linkTo('verify', link) }, config);
       }
       logEvent(req, 'register_existing', existing.id);
     } else {
@@ -613,6 +669,13 @@ authRouter.post(
 
 const SIGNIN_FAILED = 'That email and password do not match an account.';
 
+const newestSignup = () =>
+  prepare(`
+    SELECT pending_hash FROM auth_tokens
+     WHERE user_id = ? AND kind = 'verify' AND used_at IS NULL AND expires_at > ? AND pending_hash IS NOT NULL
+     ORDER BY id DESC LIMIT 1
+  `);
+
 authRouter.post(
   '/auth/signin',
   route(async (req, res) => {
@@ -627,18 +690,30 @@ authRouter.post(
     limit('signin:email', `${email}|${clientOf(req)}`);
     const u = userByEmail().get(email);
     const ok = await verifyPassword(password, u?.password_hash ?? null);
-    if (!u || !ok) {
+    // A sign-up waiting for its link answers "confirm your email first",
+    // whether its address was free or not (see /auth/register): so the
+    // password is also compared with the newest sign-up's, and every answer
+    // but a right password for a confirmed account takes two comparisons.
+    let waiting = ok && !u.email_verified_at;
+    if (!ok || waiting) {
+      const pending = !ok && u ? newestSignup().get(u.id, nowISO()) : null;
+      if ((await verifyPassword(password, pending?.pending_hash ?? null)) && pending) waiting = true;
+    }
+    if (!u || (!ok && !waiting)) {
       logEvent(req, 'signin_failed', u?.id ?? null);
       console.warn(`auth: failed sign-in from ${req.ip}`);
       return res.status(401).json({ error: SIGNIN_FAILED });
     }
     // Only now, with the password right, does the answer say more.
-    if (u.disabled_at) return res.status(403).json({ error: 'This account is switched off. Ask the ledger\'s owner.' });
-    if (!u.email_verified_at) {
+    if (ok && u.disabled_at) return res.status(403).json({ error: 'This account is switched off. Ask the ledger\'s owner.' });
+    if (waiting) {
       return res.status(403).json({ error: 'Confirm your email first: use the link we sent you.', unverified: true });
     }
+    if (!startSession(req, res, u.id, Boolean(req.body?.remember), u.password_hash)) {
+      logEvent(req, 'signin_failed', u.id);
+      return res.status(401).json({ error: SIGNIN_FAILED });
+    }
     forgetTries('signin:email', `${email}|${clientOf(req)}`);
-    startSession(req, res, u.id, Boolean(req.body?.remember));
     logEvent(req, 'signin', u.id, 'password');
     res.json({ user: publicUser(u) });
   }),
@@ -841,6 +916,10 @@ authRouter.delete('/me/sessions/:id', (req, res) => {
   if (!Number.isSafeInteger(id)) return res.status(404).json({ error: 'No such session.' });
   const n = prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').run(nowISO(), id, req.user.id).changes;
   if (!n) return res.status(404).json({ error: 'No such session.' });
+  // A link code asked for there could still link a chat for ten minutes, as
+  // after signing all the others out (below); there is one per account, so
+  // it goes whichever device asked for it.
+  prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(req.user.id);
   if (id === req.sessionId) clearSessionCookie(res);
   logEvent(req, 'session_revoked', req.user.id);
   res.status(204).end();

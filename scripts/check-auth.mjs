@@ -271,6 +271,22 @@ await check('signing up with an address that has an account answers the same, an
 
 /* -------------------------------------------------------------- sign-in */
 
+await check('signing in with a sign-up\'s password answers the same whether its address was free or taken', async () => {
+  // A sign-up, then a sign-in with its password, read "do not match" for an
+  // address with an account and "confirm your email first" for a free one.
+  const S = 'probing password 77';
+  await browser().call('POST', '/api/auth/register', { name: 'Probe', email: 'ann@example.com', password: S, confirm: S });
+  await browser().call('POST', '/api/auth/register', { name: 'Probe', email: 'free-probe@example.com', password: S, confirm: S });
+  const taken = await browser().call('POST', '/api/auth/signin', { email: 'ann@example.com', password: S });
+  const free = await browser().call('POST', '/api/auth/signin', { email: 'free-probe@example.com', password: S });
+  assert.equal(free.status, 403);
+  assert.equal(taken.status, free.status);
+  assert.deepEqual(taken.data, free.data);
+  // The owner's own password still signs in, and the sign-up's never does.
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW })).status, 200);
+});
+
+
 await check('a failed sign-in reads the same for a known and an unknown address', async () => {
   const known = await browser().call('POST', '/api/auth/signin', { email: 'ann@example.com', password: 'wrong password 9' });
   const unknown = await browser().call('POST', '/api/auth/signin', { email: 'nobody@example.com', password: 'wrong password 9' });
@@ -380,6 +396,54 @@ await check('sessions are listed with this one marked, and signing the others ou
   const cookie = one.cookie;
   assert.equal((await one.call('POST', '/api/auth/signout', {})).status, 204);
   assert.equal((await fetch(`${BASE}/api/me`, { headers: { Cookie: cookie } })).status, 401);
+});
+
+await check('a sign-in checking the old password while a reset lands opens no session', async () => {
+  // The sign-in read the account, then spent most of a second on the
+  // password; the reset ended every session meanwhile, and the sign-in then
+  // opened one with the password just replaced.
+  const email = 'race-reset@example.com';
+  await account(email);
+  await browser().call('POST', '/api/auth/forgot', { email });
+  const { link } = await mailN(email, 'reset', 1);
+  const NEW = 'replaced while signing in';
+  const late = browser();
+  const reset = browser().call('POST', '/api/auth/reset', { token: tokenIn(link), password: NEW, confirm: NEW });
+  await wait(30);
+  const signin = late.call('POST', '/api/auth/signin', { email, password: PW });
+  assert.equal((await reset).status, 200);
+  await signin;
+  assert.equal((await late.call('GET', '/api/me')).status, 401, 'the old password opened a session after the reset');
+});
+
+await check('a request that slides a remembered session never sets its cookie back over a newer one', async () => {
+  // A slower request slid the session and sent the token it came with; a
+  // proof given meanwhile had replaced it, so the browser was left with a
+  // dead cookie and signed out on its next click.
+  const email = 'recookie@example.com';
+  await account(email);
+  const b = browser();
+  await b.call('POST', '/api/auth/signin', { email, password: PW, remember: true });
+  db.prepare("UPDATE sessions SET last_seen_at = '2026-01-01T00:00:00.000Z' WHERE user_id = (SELECT id FROM users WHERE email = ?)").run(email);
+  // Two comparisons (the current password, then the new one against it): slower than the proof.
+  const slow = b.call('POST', '/api/me/password', { current: PW, password: PW, confirm: PW });
+  await wait(30);
+  const proof = b.call('POST', '/api/me/reauth', { password: PW });
+  assert.equal((await proof).status, 200);
+  assert.equal((await slow).status, 400);
+  assert.equal((await b.call('GET', '/api/me')).status, 200, 'signed out by the slower answer');
+});
+
+await check('signing one device out voids a link code not used yet', async () => {
+  const email = 'onecode@example.com';
+  const owner = await account(email);
+  const other = browser();
+  await other.call('POST', '/api/auth/signin', { email, password: PW });
+  assert.equal((await other.call('POST', '/api/me/telegram/code', {})).status, 200);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  const theirs = (await owner.call('GET', '/api/me/sessions')).data.find((s) => !s.current);
+  assert.equal((await owner.call('DELETE', `/api/me/sessions/${theirs.id}`)).status, 204);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').get(id).n, 0);
 });
 
 /* ------------------------------------------------------------ passwords */

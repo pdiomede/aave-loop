@@ -390,8 +390,13 @@ server.js); only `/api/version` and the sign-in routes are not.
   reloads on that, and on another tab's sign-in or sign-out (`storage`).
 - **No answer says whether an address has an account.** Sign-up always answers "check
   your inbox" (an existing address gets an "already registered" mail); forgot always
-  answers the same; a failed sign-in reads the same either way. Mails to an address
-  are capped (`mayMail`), counted only when sent and silent when full.
+  answers the same; a failed sign-in reads the same either way. Every sign-up keeps
+  its password on a verify token, mailed or not, and a sign-in with it answers
+  "confirm your email first" whether the address was free or taken (`newestSignup`).
+  Mails to an address are capped (`mayMail`), counted only when sent and silent when
+  full. A password sign-in opens its session only while the password it checked is
+  still the account's (`startSession`'s `passwordHash`), and a slid session's cookie
+  is sent only while its token is still the session's (`beforeHeaders`).
 - **Links carry their token in the fragment** (`/login#verify=`, `#reset=`, `#setup=`),
   which never reaches nginx's log, single use by a conditional UPDATE. A verify link
   carries its own sign-up's password (`pending_hash`) and opens only with it, so a
