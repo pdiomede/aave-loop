@@ -21,6 +21,10 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 
 - **The logo is green** (#008000) instead of purple: the header, the browser tab's icon, the home-screen icon and the Statement PDF.
 
+#### Stats tab
+
+- **The Stats title sits beside its year tabs**, on one line, rather than on a line of its own above them.
+
 #### Wallets tab
 
 - **Wallets moved from the nav to the account menu**, beside Settings; the nav keeps Trades, Stats and Alerts. `#wallets` and `#settings` still open it, and the account button is highlighted while it shows.

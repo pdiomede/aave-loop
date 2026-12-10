@@ -2791,6 +2791,21 @@ th[aria-sort="ascending"] .th-sort__caret {
   gap: 12px;
 }
 
+/* Stats' title and its year tabs, side by side at the left of the bar, with
+   History's gap between its title and chips. The tabs may shrink and scroll
+   sideways (min-width: 0) rather than push the title off a narrow screen. */
+.years-bar__lead {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+
+.years-bar__lead .toolbar__title {
+  flex: none;
+  margin-right: 0;
+}
+
 /* Statement and Export CSV, side by side at the right of the bar. */
 .years-bar__actions {
   display: flex;

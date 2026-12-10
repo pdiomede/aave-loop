@@ -4687,15 +4687,28 @@ function perfNote(r) {
     : 'no closed trades yet';
 }
 
+/**
+ * The view's own "Stats" title, in index.html, shows only while the year bar
+ * is not drawn: the bar carries the title beside its tabs, on one line, so
+ * there is always exactly one heading - this one while loading or with an
+ * empty ledger, the bar's once there are years to pick.
+ */
+function showStatsToolbar(show) {
+  const bar = document.querySelector('#view-stats > .toolbar');
+  if (bar) bar.hidden = !show;
+}
+
 function renderStatsView() {
   const mount = document.getElementById('stats-mount');
   // Redrawn directly too, not only through `render`.
   if (!state.loaded) {
+    showStatsToolbar(true);
     mount.innerHTML = LOADING;
     return;
   }
 
   if (state.trades.length === 0) {
+    showStatsToolbar(true);
     mount.innerHTML = `<section class="card"><div class="empty">
       <h3>Nothing to summarize yet</h3>
       <p>Add a trade and the totals will build up here.</p>
@@ -4789,10 +4802,16 @@ function renderStatsView() {
   // The year as on Trades: its control over the panel, Statement and Export
   // CSV at the right of it, and every card for the year inside the panel.
   const scrolled = mount.querySelector('.years--folders')?.scrollLeft ?? 0;
+  showStatsToolbar(false);
+  // The title sits beside the tabs, "Stats 2026 2025 All" on one line: on a
+  // line of its own above them it took a row for one word.
   setKeepingFocus(mount, `
     ${fxBanner(whole.missingFx, year === 'all' ? null : { year, count: r.missingFx })}
     <div class="years-bar years-bar--folders">
-      ${yearTabs(years, year, 'stats-year', 'folders')}
+      <div class="years-bar__lead">
+        <h2 class="toolbar__title">Stats</h2>
+        ${yearTabs(years, year, 'stats-year', 'folders')}
+      </div>
       <div class="years-bar__actions">
         ${statement}
         <button class="btn btn--sm" type="button" data-export-csv data-tip="${esc(csvTip)}"
