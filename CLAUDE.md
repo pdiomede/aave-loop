@@ -13,8 +13,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm start                    # node server.js, no port hunting
 npm run check                # scripts/check-calc.mjs, check-input.mjs, check-statement.mjs, check-server.mjs, then check-auth.mjs
 node scripts/check-server.mjs  # one suite on its own; there is no per-check filter
-node scripts/set-platform.mjs --etherfi <id> [--apply]  # fill in old trades' platform; dry run without --apply
-node scripts/set-side.mjs [--apply]  # mark every trade with no side Long; dry run without --apply
+node scripts/set-platform.mjs [--user <email|id>] --etherfi <id> [--apply]  # fill in old trades' platform; dry run without --apply
+node scripts/set-side.mjs [--user <email|id>] [--apply]  # mark every trade with no side Long; dry run without --apply
+# both need --user once the ledger's trades belong to more than one account, and touch only that account's
 node scripts/audit-hashes.mjs [--apply] [--user <email|id>]  # check every stored hash against its trade; --apply forgets wrong searched ones
 node scripts/account.mjs list|create|setup-link|disable|enable|revoke-sessions [--email <a>] [--name "<n>"]  # accounts, from the server
 node scripts/claim-legacy.mjs --email <a> [--name "<n>"] [--apply]  # give a pre-4.0.0 ledger to its owner; dry run without --apply

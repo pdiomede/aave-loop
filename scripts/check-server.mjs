@@ -4448,6 +4448,50 @@ await check('set-side: a dry run writes nothing, --apply marks every trade witho
   }
 });
 
+await check("set-platform and set-side touch one account's trades: --user, and none of another's", async () => {
+  // Run over a ledger of two accounts, they set the other account's
+  // unrecorded trades and listed them in a dry run, and an --etherfi id
+  // mistyped by one wrote the other's trade.
+  const file = path.join(tmp, 'two-owners.db');
+  const runIt = (name, ...args) =>
+    execFileSync(process.execPath, [`scripts/${name}`, ...args], {
+      cwd: root,
+      env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: file },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  execFileSync(process.execPath, ['--input-type=module', '-e', "const { closeDb } = await import('./db.js'); closeDb();"], {
+    cwd: root,
+    env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: file },
+    stdio: 'ignore',
+  });
+  const db = new Database(file);
+  const now = new Date().toISOString();
+  const user = db.prepare('INSERT INTO users (name, email, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
+  const mine = Number(user.run('Mine', 'mine@example.com', now, now, now).lastInsertRowid);
+  const theirs = Number(user.run('Theirs', 'theirs@example.com', now, now, now).lastInsertRowid);
+  const add = db.prepare(`INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr,
+    platform, side, user_id, created_at, updated_at) VALUES ('2026-08-01', ?, 'USDC', 4, NULL, NULL, ?, ?, ?)`);
+  const a = Number(add.run(1000, mine, now, now).lastInsertRowid);
+  const b = Number(add.run(2222.22, theirs, now, now).lastInsertRowid);
+  const row = (id) => db.prepare('SELECT platform, side FROM trades WHERE id = ?').get(id);
+
+  for (const name of ['set-platform.mjs', 'set-side.mjs']) {
+    assert.throws(() => runIt(name), /belong to 2 accounts.*--user.*Nothing was written/s, `${name} without --user`);
+    assert.throws(() => runIt(name, '--user', 'nobody@example.com'), /No account "nobody@example.com"/);
+    const dry = runIt(name, '--user', 'Mine@Example.com');
+    assert.match(dry, new RegExp(`#${a}\\b`));
+    assert.doesNotMatch(dry, new RegExp(`#${b}\\b`), `${name}'s dry run lists none of theirs`);
+  }
+  // Their trade's id, named by me, is not mine to write.
+  assert.throws(() => runIt('set-platform.mjs', '--user', String(mine), '--etherfi', String(b), '--apply'), new RegExp(`No trade #${b} of that account`));
+  runIt('set-platform.mjs', '--user', 'mine@example.com', '--etherfi', String(a), '--apply');
+  runIt('set-side.mjs', '--user=mine@example.com', '--apply');
+  assert.deepEqual(row(a), { platform: 'etherfi', side: 'long' });
+  assert.deepEqual(row(b), { platform: null, side: null }, 'theirs untouched');
+  db.close();
+});
+
 await check('a new goal keeps a reached, unsent alert in the log as failed, not deleted', async () => {
   const t = holding();
   const first = saveAlert(t, 2400, 2500);

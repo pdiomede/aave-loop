@@ -122,6 +122,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 
 - **The sign-in, sign-up, mail and passkey limits count an IPv6 address by its /64.** Counted per address, a server sending from a new address of its /64 each time guessed passwords with no limit at all; Cloudflare passes IPv6 clients on as they are.
 - **Releases from before wallets (2.2.0 and older) cannot start on a 4.0.0 ledger either:** the 4.0.0 guard, on `idx_wallets_name`, missed them, and 2.2.0 started and served every account's trades with no sign-in. It stops now on `idx_trades_borrow_date`, a view; the index is `idx_trades_by_borrow_date`. **4.0.0 itself cannot start on a ledger 4.0.1 has opened**: roll back with the backup taken before the update.
+- **`set-platform.mjs` and `set-side.mjs` take `--user <email|id>`, and need it on a ledger of several accounts.** Run over all of them they set and listed every account's trades, and a mistyped `--etherfi` id wrote another account's.
 - **A sign-up never confirmed is deleted once it is a week old and its last link has run out:** every address, name and password hash typed into the form was kept for good. An account a script made, or one holding trades or wallets, is kept.
 
 ## [4.0.0] - 2026-12-10

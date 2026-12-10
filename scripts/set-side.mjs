@@ -4,6 +4,10 @@
  *
  *   node scripts/set-side.mjs          # dry run: what would change
  *   node scripts/set-side.mjs --apply  # write it
+ *   node scripts/set-side.mjs --user you@example.com --apply
+ *
+ * A ledger whose trades belong to more than one account needs --user (an
+ * email or an account id), and only that account's trades are touched.
  *
  * Every trade with no side, open or closed, is set to Long: until shorts, every
  * loop borrowed a stablecoin and bought the asset, which is a long. A trade that
@@ -16,18 +20,25 @@
  * writes in one transaction.
  */
 import { SIDES, SIDE_META } from '../lib/calc.js';
+import { normalEmail } from '../lib/input.js';
 import { openLedger } from './open-ledger.mjs';
 
 const args = process.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
-  console.log('Usage: node scripts/set-side.mjs [--apply]');
+  console.log('Usage: node scripts/set-side.mjs [--user <email or id>] [--apply]');
   process.exit(0);
 }
 
 let apply = false;
-for (const a of args) {
+let userArg = null;
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
   if (a === '--apply') apply = true;
-  else fail(`Unknown argument "${a}". Try --help.`);
+  else if (a === '--user' || a.startsWith('--user=')) {
+    if (userArg !== null) fail('--user is given twice. Give it once.');
+    userArg = a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++i];
+    if (userArg === undefined || !userArg.trim()) fail('--user needs an email or an account id.');
+  } else fail(`Unknown argument "${a}". Try --help.`);
 }
 
 function fail(message) {
@@ -52,8 +63,33 @@ const { db } = await openLedger('set-side.mjs', { preview: !apply });
 
 const label = (s) => (SIDES.includes(s) ? SIDE_META[s].label : '-');
 
+// Whose trades. Since 4.0.0 a ledger holds several accounts' trades, and run
+// over all of them this set every account's unrecorded trades and printed
+// every account's in its dry run, and an --etherfi id mistyped by one wrote
+// another account's trade. So a ledger whose trades have more than one owner
+// needs --user, and with it only that account's trades are read, listed and
+// written. Read inside the immediate transaction, so an account adding its
+// first trade meanwhile cannot slip in.
+const account =
+  userArg === null
+    ? null
+    : /^\d+$/.test(userArg)
+      ? db.prepare('SELECT id, email FROM users WHERE id = ?').get(Number(userArg))
+      : db.prepare('SELECT id, email FROM users WHERE email = ?').get(normalEmail(userArg));
+if (userArg !== null && !account) fail(`No account "${userArg}". scripts/account.mjs list shows them.`);
+if (account) console.log(`Account #${account.id} ${account.email} only.`);
+
+function tradesOf(columns) {
+  if (account) return db.prepare(`SELECT ${columns} FROM trades WHERE user_id = ? ORDER BY id`).all(account.id);
+  const owners = db.prepare('SELECT COUNT(DISTINCT IFNULL(user_id, 0)) AS n FROM trades').get().n;
+  if (owners > 1) {
+    throw new Error(`This ledger's trades belong to ${owners} accounts. Name one with --user <email or id> (scripts/account.mjs list shows them). Nothing was written.`);
+  }
+  return db.prepare(`SELECT ${columns} FROM trades ORDER BY id`).all();
+}
+
 const run = db.transaction(() => {
-  const trades = db.prepare('SELECT id, borrow_date, borrow_currency, repay_date, repay_amount, side FROM trades ORDER BY id').all();
+  const trades = tradesOf('id, borrow_date, borrow_currency, repay_date, repay_amount, side');
   // Only a trade with none is filled in. A side that is neither long nor short
   // (written by hand, or by a newer version) is not one to overwrite with Long
   // unseen: the whole run is refused, as set-platform refuses an unknown id.

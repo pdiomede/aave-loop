@@ -21,8 +21,8 @@ Opens on http://localhost:3000 (Node 20+), at the sign-in page. If the port is t
 | --- | --- |
 | `./resetDatabase.sh` | empties the ledger, after a backup to `data/backups` |
 | `./backupDatabase.sh` | backs up while the server runs (`--help` for the cron line) |
-| `node scripts/set-platform.mjs --etherfi <id> --apply` | fills in the platform on old trades (dry run without `--apply`) |
-| `node scripts/set-side.mjs --apply` | marks every trade with no side as Long (dry run without `--apply`) |
+| `node scripts/set-platform.mjs --etherfi <id> --apply` | fills in the platform on old trades (dry run without `--apply`; `--user <email or id>` once several accounts hold trades) |
+| `node scripts/set-side.mjs --apply` | marks every trade with no side as Long (dry run without `--apply`; `--user <email or id>` once several accounts hold trades) |
 | `node scripts/audit-hashes.mjs [--user <email>]` | checks stored transaction hashes against their trades |
 | `node scripts/account.mjs list` | lists the accounts; also `create`, `setup-link`, `disable`, `enable`, `revoke-sessions` |
 | `node scripts/claim-legacy.mjs --email <you> --apply` | gives a ledger from before 4.0.0 to its owner's account (dry run without `--apply`) |
