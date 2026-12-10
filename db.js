@@ -88,6 +88,7 @@ db.exec(`
     asset           TEXT    NOT NULL DEFAULT 'eth',
     wallet_id       INTEGER REFERENCES wallets(id),
     side            TEXT,
+    user_id         INTEGER REFERENCES users(id),
     created_at      TEXT    NOT NULL,
     updated_at      TEXT    NOT NULL
   );
@@ -155,15 +156,14 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS wallets (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER REFERENCES users(id),
     network    TEXT    NOT NULL DEFAULT 'ethereum',
     address    TEXT    NOT NULL,
     name       TEXT    NOT NULL,
     created_at TEXT    NOT NULL,
     updated_at TEXT    NOT NULL,
-    UNIQUE (network, address)
+    UNIQUE (user_id, network, address)
   );
-
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_name ON wallets (name COLLATE NOCASE);
 
   CREATE TABLE IF NOT EXISTS stage_tx (
     trade_id INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE,
@@ -173,7 +173,132 @@ db.exec(`
     found_at TEXT    NOT NULL,
     PRIMARY KEY (trade_id, stage)
   ) WITHOUT ROWID;
+
+  CREATE TABLE IF NOT EXISTS users (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                TEXT    NOT NULL,
+    email               TEXT    NOT NULL UNIQUE,
+    email_verified_at   TEXT,
+    password_hash       TEXT,
+    password_changed_at TEXT,
+    disabled_at         TEXT,
+    created_at          TEXT    NOT NULL,
+    updated_at          TEXT    NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash   TEXT    NOT NULL UNIQUE,
+    remember     INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT    NOT NULL,
+    last_seen_at TEXT    NOT NULL,
+    expires_at   TEXT    NOT NULL,
+    reauth_at    TEXT,
+    ip           TEXT,
+    user_agent   TEXT,
+    revoked_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
+
+  CREATE TABLE IF NOT EXISTS auth_tokens (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind       TEXT    NOT NULL,
+    token_hash TEXT    NOT NULL UNIQUE,
+    expires_at TEXT    NOT NULL,
+    used_at    TEXT,
+    created_at TEXT    NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens (user_id, kind);
+
+  CREATE TABLE IF NOT EXISTS passkeys (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id TEXT    NOT NULL UNIQUE,
+    public_key    BLOB    NOT NULL,
+    counter       INTEGER NOT NULL DEFAULT 0,
+    transports    TEXT,
+    device_type   TEXT,
+    backed_up     INTEGER NOT NULL DEFAULT 0,
+    name          TEXT    NOT NULL,
+    created_at    TEXT    NOT NULL,
+    last_used_at  TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys (user_id);
+
+  CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    kind       TEXT    NOT NULL,
+    challenge  TEXT    NOT NULL,
+    expires_at TEXT    NOT NULL,
+    used_at    TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS auth_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    kind       TEXT    NOT NULL,
+    ip         TEXT,
+    user_agent TEXT,
+    detail     TEXT,
+    at         TEXT    NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_auth_events_at ON auth_events (at);
+
+  CREATE TABLE IF NOT EXISTS telegram_links (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id    TEXT    NOT NULL UNIQUE,
+    title      TEXT,
+    kind       TEXT,
+    alerts     INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT    NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_telegram_links_user ON telegram_links (user_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_telegram_links_alerts
+    ON telegram_links (user_id) WHERE alerts = 1;
+
+  CREATE TABLE IF NOT EXISTS telegram_link_codes (
+    code_hash  TEXT    PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT    NOT NULL,
+    used_at    TEXT
+  ) WITHOUT ROWID;
+
+  CREATE TABLE IF NOT EXISTS telegram_watch (
+    chat_id TEXT    PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    next_at TEXT    NOT NULL
+  ) WITHOUT ROWID;
 `);
+
+/**
+ * Accounts, since 4.0.0. The ledger was one person's until then, guarded by
+ * nginx's basic auth; now the app signs people in itself and every trade and
+ * wallet belongs to one of them.
+ *
+ * Only `trades` and `wallets` carry `user_id`. Alerts and stage hashes hang off
+ * a trade (ON DELETE CASCADE), so they belong to whoever owns it, and the rate,
+ * price and close caches are market data shared by everyone. Stats, the CSV
+ * and the Statement are worked out in the browser from the reader's own
+ * trades, so nothing per user is stored for them.
+ *
+ * `email` is stored normalised (trimmed, NFC, lowercase: `normalEmail` in
+ * auth.js), so the plain UNIQUE is the one-account-per-address rule.
+ * `password_hash` is NULL on an account made by scripts/claim-legacy.mjs until
+ * its setup link is used: there is no default password to guess. A session or
+ * a one-time token stores only the SHA-256 of what the browser or the email
+ * holds, so a copy of this file signs nobody in.
+ *
+ * `telegram_links` is which chat belongs to whom: a chat is linked to one
+ * account (UNIQUE), by a code the account made (`telegram_link_codes`, hashed,
+ * single use), and at most one of an account's chats takes its alerts (the
+ * partial index). `telegram_watch` is /watch per chat, which bot_state's
+ * single `watch` could not be once several people use the bot; bot_state
+ * keeps the lease and the offset, which are the bot's own.
+ */
 
 /**
  * The transaction behind each stage of a trade, found on Etherscan
@@ -364,6 +489,71 @@ if (db.transaction(rebuildAlerts).immediate()) {
 }
 
 /**
+ * The second rebuild ALTER TABLE cannot do, for 4.0.0's accounts.
+ *
+ * A wallet's address was unique per network across the whole table, written
+ * inline as UNIQUE (network, address), and SQLite cannot change a table
+ * constraint in place. Left as it was, a second account saving an address the
+ * first had saved would be refused "That address is already saved" - which
+ * tells it someone else has that wallet. So the table is rebuilt once with
+ * `user_id` and UNIQUE (user_id, network, address). Rows copied across keep
+ * their ids (trades point at them) and get no owner: scripts/claim-legacy.mjs
+ * gives them one.
+ *
+ * Unlike alerts, `wallets` is a parent: trades.wallet_id references it. With
+ * foreign keys on, DROP TABLE wallets would first delete every row, which a
+ * trade naming one refuses; so this follows SQLite's own procedure for
+ * changing a parent - foreign keys off, which only takes effect outside a
+ * transaction, the copy, drop and rename inside one, `foreign_key_check`
+ * before the commit, then foreign keys back on. The rename leaves trades'
+ * REFERENCES wallets(id) pointing at the new table by name.
+ *
+ * Detected by shape, as the alerts were: a `wallets` with no `user_id` column.
+ */
+function walletsNeedRebuild() {
+  const cols = db.pragma('table_info(wallets)');
+  return cols.length > 0 && !cols.some((c) => c.name === 'user_id');
+}
+
+function rebuildWallets() {
+  // Read again under the write lock: another copy may have just done it.
+  if (!walletsNeedRebuild()) return false;
+  db.exec(`
+    CREATE TABLE wallets_rebuild (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER REFERENCES users(id),
+      network    TEXT    NOT NULL DEFAULT 'ethereum',
+      address    TEXT    NOT NULL,
+      name       TEXT    NOT NULL,
+      created_at TEXT    NOT NULL,
+      updated_at TEXT    NOT NULL,
+      UNIQUE (user_id, network, address)
+    )
+  `);
+  db.exec(`
+    INSERT INTO wallets_rebuild (id, user_id, network, address, name, created_at, updated_at)
+    SELECT id, NULL, network, address, name, created_at, updated_at FROM wallets ORDER BY id
+  `);
+  db.exec('DROP TABLE wallets');
+  db.exec('ALTER TABLE wallets_rebuild RENAME TO wallets');
+  const broken = db.pragma('foreign_key_check');
+  // Thrown inside the transaction, so nothing above is kept.
+  if (broken.length) throw new Error(`Rebuilding wallets left ${broken.length} broken reference(s); nothing was changed.`);
+  return true;
+}
+
+if (walletsNeedRebuild()) {
+  db.pragma('foreign_keys = OFF');
+  let rebuilt = false;
+  try {
+    rebuilt = db.transaction(rebuildWallets).immediate();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+  if (rebuilt) console.log('Wallets rebuilt: an address is now unique per account, not across the ledger.');
+}
+
+/**
  * After the rebuild, so a fresh database and a migrated one arrive here by the
  * same path.
  */
@@ -451,6 +641,45 @@ const ALERT_MARKET_COLUMNS = [['market', 'TEXT']];
 // before, which sends them to the group as they always went.
 const BOT_STATE_COLUMNS = [['watch_chat', 'TEXT']];
 
+// Who a trade belongs to, since 4.0.0. Nullable as a column, because a ledger
+// from before accounts has trades nobody owns until scripts/claim-legacy.mjs
+// gives them to their owner, and SQLite adds a REFERENCES column only with a
+// NULL default; rebuilding `trades` to make it NOT NULL would mean copying
+// every trade of a live ledger. The triggers below hold the rule instead: no
+// new row without an owner, and an owner, once set, never moves. Same pairing
+// again - the DDL and this list both carry it.
+const OWNER_COLUMNS = [['user_id', 'INTEGER REFERENCES users(id)']];
+
+/**
+ * NOT NULL for `user_id`, held by triggers rather than by the column (see
+ * OWNER_COLUMNS). A row is never inserted without an owner, an owner is never
+ * changed or cleared (only NULL -> an account, which is what the claim script
+ * does), and a trade can name only a wallet of its own owner's - the server
+ * checks that first in words; this is what holds if anything ever forgets.
+ */
+const OWNER_TRIGGERS = `
+  CREATE TRIGGER IF NOT EXISTS trades_owner_required BEFORE INSERT ON trades
+    WHEN NEW.user_id IS NULL
+    BEGIN SELECT RAISE(ABORT, 'A trade needs an owner (user_id).'); END;
+  CREATE TRIGGER IF NOT EXISTS trades_owner_fixed BEFORE UPDATE OF user_id ON trades
+    WHEN OLD.user_id IS NOT NULL AND NEW.user_id IS NOT OLD.user_id
+    BEGIN SELECT RAISE(ABORT, 'A trade''s owner cannot change.'); END;
+  CREATE TRIGGER IF NOT EXISTS wallets_owner_required BEFORE INSERT ON wallets
+    WHEN NEW.user_id IS NULL
+    BEGIN SELECT RAISE(ABORT, 'A wallet needs an owner (user_id).'); END;
+  CREATE TRIGGER IF NOT EXISTS wallets_owner_fixed BEFORE UPDATE OF user_id ON wallets
+    WHEN OLD.user_id IS NOT NULL AND NEW.user_id IS NOT OLD.user_id
+    BEGIN SELECT RAISE(ABORT, 'A wallet''s owner cannot change.'); END;
+  CREATE TRIGGER IF NOT EXISTS trades_wallet_same_owner_insert BEFORE INSERT ON trades
+    WHEN NEW.wallet_id IS NOT NULL
+     AND (SELECT user_id FROM wallets WHERE id = NEW.wallet_id) IS NOT NEW.user_id
+    BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END;
+  CREATE TRIGGER IF NOT EXISTS trades_wallet_same_owner_update BEFORE UPDATE OF wallet_id, user_id ON trades
+    WHEN NEW.wallet_id IS NOT NULL
+     AND (SELECT user_id FROM wallets WHERE id = NEW.wallet_id) IS NOT NEW.user_id
+    BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END;
+`;
+
 function addMissingColumns(table, columns) {
   const present = new Set(db.pragma(`table_info(${table})`).map((c) => c.name));
   const missing = columns.filter(([name]) => !present.has(name));
@@ -472,6 +701,14 @@ db.transaction(() => {
   addMissingColumns('trades', ASSET_COLUMNS);
   addMissingColumns('trades', WALLET_COLUMNS);
   addMissingColumns('trades', SIDE_COLUMNS);
+  addMissingColumns('trades', OWNER_COLUMNS);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_trades_user ON trades (user_id)');
+  // A name is unique per account now, as an address is. Before 4.0.0 it was
+  // unique across the table; that index went with the rebuild above on an old
+  // ledger, and is dropped here on one rebuilt by an earlier 4.0 build.
+  db.exec('DROP INDEX IF EXISTS idx_wallets_name');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_name ON wallets (user_id, name COLLATE NOCASE)');
+  db.exec(OWNER_TRIGGERS);
   // After the column, which an existing ledger has only from the line above.
   // Deleting a wallet looks its trades up by it, and so does the foreign key.
   db.exec('CREATE INDEX IF NOT EXISTS idx_trades_wallet ON trades (wallet_id)');
