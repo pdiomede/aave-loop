@@ -11,6 +11,8 @@ import { passkeysSupported, createPasskey, usePasskey, passkeyProblem } from '/w
 
 let api;
 let toast;
+// app.js's setView, for the menu's Wallets and Settings.
+let showView;
 let me = null;
 
 const esc = (s) =>
@@ -47,7 +49,7 @@ function forgetSavedChoices() {
  * already read that account's saved choices into its state.
  */
 export async function initAccount(helpers) {
-  ({ api, toast } = helpers);
+  ({ api, toast, setView: showView } = helpers);
   // Wired first: a boot whose /api/me failed left a menu that never opened,
   // with no way to sign out.
   wireMenu();
@@ -174,10 +176,20 @@ function wireMenu() {
       e.preventDefault();
       close({ focus: false });
       signOut();
-    } else {
-      // The link's own hash (#wallets, #account) does the rest, through
-      // app.js's hashchange; a Cmd-click still opens it in a new tab.
+    } else if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      // A Cmd, Ctrl, Shift or middle click opens the link's own hash in a new
+      // tab or window, as the nav's links do.
       close({ focus: false });
+    } else {
+      // Shown by setView, as a nav link's view is, and focus goes back to the
+      // account button, the place of these views in the header, as Back into
+      // them leaves it. Followed as a link, the menu hid the item that had
+      // focus and it fell to the page, so the next Tab started from the logo;
+      // and #account, also the id of the menu's own wrapper, is a fragment
+      // the browser navigated to, which took focus off the button again.
+      e.preventDefault();
+      close();
+      showView(item.getAttribute('href').slice(1));
     }
   });
   document.addEventListener('pointerdown', (e) => {
@@ -257,7 +269,7 @@ export function leaveAccountView() {
 const DRAW = {
   profile: () => `
     <form class="acct-form" data-acct-form="profile" novalidate>
-      ${input({ name: 'name', label: 'Name', value: me?.name ?? '', autocomplete: 'name' })}
+      ${input({ form: 'profile', name: 'name', label: 'Name', value: me?.name ?? '', autocomplete: 'name' })}
       <div class="field">
         <div class="field__head"><span class="field__label">Email</span></div>
         <div>${esc(me?.email)}</div>
@@ -268,9 +280,9 @@ const DRAW = {
   password: () => `
     <p class="acct-note">Changing it signs out every other device signed in to this account. We email you to say it changed.</p>
     <form class="acct-form" data-acct-form="password" novalidate>
-      ${input({ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' })}
-      ${input({ name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password', hint: 'At least 10 characters.' })}
-      ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
+      ${input({ form: 'password', name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' })}
+      ${input({ form: 'password', name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password', hint: 'At least 10 characters.' })}
+      ${input({ form: 'password', name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
       ${actions('Change password')}
     </form>`,
   passkeys: () => {
@@ -283,7 +295,7 @@ const DRAW = {
         if (state.renaming === p.id) {
           return `<li class="acct-row" data-passkey-row="${p.id}">
             <form class="acct-row__main acct-form" data-acct-form="rename" data-passkey-id="${p.id}" novalidate>
-              ${input({ name: 'name', label: 'Passkey name', value: p.name })}
+              ${input({ form: 'rename', name: 'name', label: 'Passkey name', value: p.name })}
               <div class="form__actions">
                 <span class="form__error" data-form-error role="alert"></span>
                 <button class="btn btn--ghost btn--sm" type="button" data-passkey-cancel="${p.id}">Cancel</button>
@@ -410,8 +422,15 @@ function card(key) {
   back?.focus();
 }
 
-function input({ name, label, type = 'text', value = '', autocomplete = 'off', hint = '' }) {
-  const id = `acct-f-${name}`;
+// The id names the form as well as the field: by name alone, the passkey
+// rename's "name" and the Confirm it is you window's "password" took the ids
+// of Profile's and the Password card's fields, so their labels and hints
+// belonged to those (getElementById finds the first). The rename box and the
+// window's password had no name for a screen reader, the window's error was
+// read as "At least 10 characters.", and a click on "Passkey name" put the
+// cursor in Profile's Name.
+function input({ form, name, label, type = 'text', value = '', autocomplete = 'off', hint = '' }) {
+  const id = `acct-f-${form}-${name}`;
   return `<div class="field" data-field="${name}">
     <div class="field__head"><label class="field__label" for="${id}">${esc(label)}</label></div>
     <div class="control"><input id="${id}" name="${name}" type="${type}" value="${esc(value)}"
@@ -477,7 +496,7 @@ function askReauth() {
     <div class="modal__body">
       <p class="acct-note">For your account's safety, enter your password${withKey ? ' or use a passkey' : ''} to go on.</p>
       <form class="acct-form" data-reauth-form novalidate>
-        ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
+        ${input({ form: 'reauth', name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
         <div class="form__actions">
           <span class="form__error" data-form-error role="alert"></span>
           <button class="btn btn--ghost btn--sm" type="button" data-reauth-cancel>Cancel</button>
@@ -586,7 +605,11 @@ function stopCodeWatch() {
 }
 function watchCode() {
   stopCodeWatch();
-  const before = state.telegram?.chats?.length ?? 0;
+  // A chat is new if it was not among those linked when the code was made
+  // (`known`), not if the list grew: one unlinked meanwhile - the old chat,
+  // replaced by the new one - left the count where it was, and the page went
+  // on offering the spent code over "No chat is linked yet" for ten minutes.
+  const known = new Set(state.code?.known ?? []);
   codeTimer = setInterval(async () => {
     if (!state.code || Date.now() > Date.parse(state.code.expiresAt)) {
       state.code = null;
@@ -596,12 +619,13 @@ function watchCode() {
     }
     try {
       const t = await api('/api/me/telegram');
-      if (t.chats.length > before) {
+      const added = t.chats.filter((c) => !known.has(c.id));
+      if (added.length) {
         state.telegram = t;
         state.code = null;
         stopCodeWatch();
         card('telegram');
-        toast(`Linked ${t.chats.at(-1)?.title ?? 'the chat'}.`);
+        toast(`Linked ${added.at(-1).title ?? 'the chat'}.`);
       }
     } catch {
       /* asked again on the next tick */
@@ -738,7 +762,7 @@ export function wireAccountView() {
         try {
           const code = await withReauth(() => api('/api/me/telegram/code', { method: 'POST', body: '{}' }));
           if (!code) return;
-          state.code = code;
+          state.code = { ...code, known: (state.telegram?.chats ?? []).map((c) => c.id) };
           card('telegram');
           watchCode();
         } catch (err) {

@@ -51,6 +51,14 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **Node 20 or later.**
 - **A release from before 4.0.0 will not start on a ledger 4.0.0 has opened** (it stops on `idx_wallets_name`); it used to start, unguarded, and send every account's alerts to one chat.
 
+### Fixed
+
+#### All tabs
+
+- **Settings' passkey rename box and the Confirm it is you password had no label** for a screen reader, shared as their ids were with Profile's and the Password card's fields; the window's error was read as "At least 10 characters.". Each field's id names its form now.
+- **A chat linked after another was unlinked never showed in Settings:** the page waited for the list to grow and kept offering the spent code. It now looks for a chat it did not know when the code was made.
+- **Choosing Wallets or Settings in the account menu dropped focus to the page;** it goes back to the account button.
+
 ### Removed
 
 #### Landing page
