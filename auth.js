@@ -1,0 +1,749 @@
+import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+import express from 'express';
+import { db, prepare } from './db.js';
+import { accountConfig } from './config.js';
+import { setting } from './env.js';
+import { intervalMs } from './lib/calc.js';
+import { sendMail } from './mail.js';
+
+/**
+ * Accounts, since 4.0.0: who is asking, and the routes that let them in.
+ *
+ * Until then nginx's basic auth was the ledger's only door, and everything
+ * behind it was one person's. Now the app signs people in itself and every
+ * request to /api carries a session, from which - and only from which - the
+ * server takes whose trades it may read. Nothing a request sends names a user.
+ *
+ * Server-only, at the root with the other modules that hold secrets.
+ *
+ * The rules, each of which a check in scripts/check-auth.mjs holds:
+ *
+ * - **A password is hashed with scrypt** (Node's own, so nothing native to
+ *   rebuild on a Node upgrade), at N=2^15, r=8, p=3: OWASP's 32 MiB setting,
+ *   as strong as its 128 MiB one and gentler on a small VPS that hosts other
+ *   sites. At most two hashes run at once.
+ * - **A session is a random token in an HttpOnly cookie**; the database keeps
+ *   only its SHA-256, so a copy of the file signs nobody in. Remember me keeps
+ *   it for 30 days of use (`Max-Age`, sliding); without it the browser drops
+ *   it on close and the server after 12 idle hours. Every sign-in is a new
+ *   token, a password change ends every other session and a reset every one.
+ * - **Nothing here says whether an address has an account.** Sign-up, Resend
+ *   and Forgot answer the same words either way, and send their email in the
+ *   background so they take the same time too; a failed sign-in is one
+ *   sentence whatever was wrong, and an unknown address still costs a hash.
+ * - **Sensitive changes need a recent sign-in** (`reauth_at`, ten minutes):
+ *   a new password, adding or removing a passkey.
+ * - **Tries are counted** per address and per IP (in memory, per process,
+ *   which is enough for production's one copy), and a failed sign-in is
+ *   logged with its IP alone - the line a fail2ban jail can watch.
+ */
+
+const scryptAsync = promisify(crypto.scrypt);
+const SCRYPT = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+const KEY_LEN = 32;
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+// How long a session lasts. Read through intervalMs, so the checks can shorten
+// them and a nonsense value falls back to the default rather than to 1 ms.
+const IDLE_MS = intervalMs(setting('SESSION_IDLE_MS'), 12 * HOUR);
+const REMEMBER_MS = intervalMs(setting('SESSION_REMEMBER_MS'), 30 * DAY);
+const MAX_AGE_MS = 90 * DAY;
+const REAUTH_MS = 10 * MINUTE;
+
+export const TOKEN_TTL = { verify: DAY, reset: 30 * MINUTE, setup: DAY };
+
+const PASSWORD_MIN = 10;
+const PASSWORD_MAX = 200;
+const NAME_MAX = 80;
+
+let config = null;
+
+/** Called once by server.js with the port it listens on. */
+export function initAuth(port) {
+  config = accountConfig(port);
+  return config;
+}
+
+export const authConfig = () => config;
+
+/* ------------------------------------------------------------- primitives */
+
+export const newToken = () => crypto.randomBytes(32).toString('base64url');
+export const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const nowISO = () => new Date().toISOString();
+const isoIn = (ms) => new Date(Date.now() + ms).toISOString();
+
+/**
+ * An email address as it is stored and compared: trimmed, NFC, lowercase.
+ * Lowercasing the local part is not what the RFC allows, but it is what every
+ * real mailbox does, and two accounts for Ana@ and ana@ would be one person
+ * locked out of the other. Null when it does not look like an address.
+ */
+export function normalEmail(raw) {
+  if (typeof raw !== 'string') return null;
+  const email = raw.trim().normalize('NFC').toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@.]+$/.test(email)) return null;
+  return email;
+}
+
+/** A display name: trimmed, one line, no control characters. */
+export function cleanName(raw) {
+  if (typeof raw !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const name = raw.normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return name && name.length <= NAME_MAX ? name : null;
+}
+
+/** Why a new password is refused, or null. */
+export function passwordError(password, email) {
+  if (typeof password !== 'string' || password.length < PASSWORD_MIN) {
+    return `Use at least ${PASSWORD_MIN} characters.`;
+  }
+  if (password.length > PASSWORD_MAX) return `Use at most ${PASSWORD_MAX} characters.`;
+  if (email && password.trim().toLowerCase() === email) return 'Do not use your email address as your password.';
+  return null;
+}
+
+// Two at a time: each scrypt holds 32 MiB, and a burst of sign-ins should
+// queue rather than take the memory of the sites sharing the server.
+let hashing = 0;
+const hashQueue = [];
+async function withHashSlot(fn) {
+  if (hashing >= 2) await new Promise((r) => hashQueue.push(r));
+  hashing++;
+  try {
+    return await fn();
+  } finally {
+    hashing--;
+    hashQueue.shift()?.();
+  }
+}
+
+export async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const key = await withHashSlot(() => scryptAsync(password, salt, KEY_LEN, SCRYPT));
+  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString('base64url')}$${key.toString('base64url')}`;
+}
+
+// What an unknown address is checked against, so it takes as long as a real
+// one. Made once, lazily.
+let dummyHash = null;
+
+export async function verifyPassword(password, stored) {
+  if (typeof password !== 'string' || password.length > PASSWORD_MAX) return false;
+  if (!stored) {
+    dummyHash ??= await hashPassword(crypto.randomBytes(12).toString('hex'));
+    await verifyPassword('x', dummyHash);
+    return false;
+  }
+  const [scheme, N, r, p, salt, key] = String(stored).split('$');
+  if (scheme !== 'scrypt' || !salt || !key) return false;
+  const want = Buffer.from(key, 'base64url');
+  const params = { N: Number(N), r: Number(r), p: Number(p), maxmem: SCRYPT.maxmem };
+  const got = await withHashSlot(() => scryptAsync(password, Buffer.from(salt, 'base64url'), want.length, params));
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+
+/* --------------------------------------------------------------- counting */
+
+/**
+ * Fixed windows per key. A key is a kind and an IP or an address; nothing is
+ * stored beyond the window, and the map is swept as it is read.
+ */
+const buckets = new Map();
+const LIMITS = {
+  'signin:ip': [30, 15 * MINUTE],
+  'signin:email': [8, 15 * MINUTE],
+  'register:ip': [10, HOUR],
+  'mail:ip': [10, HOUR],
+  'mail:email': [3, HOUR],
+  'token:ip': [30, 15 * MINUTE],
+  'passkey:ip': [30, 15 * MINUTE],
+  'reauth:user': [8, 15 * MINUTE],
+  'link:user': [10, HOUR],
+};
+
+/** Counts one try; answers the minutes to wait when over the limit, else 0. */
+export function overLimit(kind, who) {
+  const [limit, windowMs] = LIMITS[kind];
+  const key = `${kind}:${who}`;
+  const now = Date.now();
+  if (buckets.size > 10_000) for (const [k, b] of buckets) if (b.until <= now) buckets.delete(k);
+  let b = buckets.get(key);
+  if (!b || b.until <= now) {
+    b = { n: 0, until: now + windowMs };
+    buckets.set(key, b);
+  }
+  b.n++;
+  return b.n > limit ? Math.max(1, Math.ceil((b.until - now) / MINUTE)) : 0;
+}
+
+/** Forgets the tries of `kind` for `who`, after a sign-in that worked. */
+const forgetTries = (kind, who) => buckets.delete(`${kind}:${who}`);
+
+class TooMany extends Error {
+  constructor(minutes) {
+    super(`Too many tries. Wait ${minutes} minute${minutes === 1 ? '' : 's'} and try again.`);
+    this.status = 429;
+    this.public = true;
+  }
+}
+
+function limit(kind, who) {
+  const minutes = overLimit(kind, who);
+  if (minutes) throw new TooMany(minutes);
+}
+
+/* ---------------------------------------------------------------- events */
+
+const insertEvent = () =>
+  prepare('INSERT INTO auth_events (user_id, kind, ip, user_agent, detail, at) VALUES (?, ?, ?, ?, ?, ?)');
+
+/** A line in auth_events. Never a password, a token or a code. */
+export function logEvent(req, kind, userId = null, detail = null) {
+  try {
+    insertEvent().run(userId, kind, req?.ip ?? null, uaOf(req), detail, nowISO());
+  } catch {
+    /* the audit trail must not take a sign-in down with it */
+  }
+}
+
+const uaOf = (req) => (req?.headers?.['user-agent'] ? String(req.headers['user-agent']).slice(0, 300) : null);
+
+/* --------------------------------------------------------------- sessions */
+
+const cookieName = () => (config.secureCookies ? '__Host-ert_sid' : 'ert_sid');
+
+function readCookie(req, name) {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() === name) {
+      const v = part.slice(i + 1).trim();
+      return /^[\w-]{20,100}$/.test(v) ? v : null;
+    }
+  }
+  return null;
+}
+
+function setSessionCookie(res, token, remember) {
+  const parts = [`${cookieName()}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax'];
+  if (config.secureCookies) parts.push('Secure');
+  if (remember) parts.push(`Max-Age=${Math.floor(REMEMBER_MS / 1000)}`);
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(res) {
+  const parts = [`${cookieName()}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (config.secureCookies) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+const idleOf = (remember) => (remember ? REMEMBER_MS : IDLE_MS);
+
+/** Where a session ends if nothing touches it: idle, but never past its cap. */
+function expiryOf(createdAt, remember) {
+  const cap = Date.parse(createdAt) + MAX_AGE_MS;
+  return new Date(Math.min(Date.now() + idleOf(remember), cap)).toISOString();
+}
+
+/** Opens a session for `userId` and sets its cookie. */
+export function startSession(req, res, userId, remember) {
+  const token = newToken();
+  const now = nowISO();
+  prepare(`
+    INSERT INTO sessions (user_id, token_hash, remember, created_at, last_seen_at, expires_at, reauth_at, ip, user_agent)
+    VALUES (@user, @hash, @remember, @now, @now, @expires, @now, @ip, @ua)
+  `).run({ user: userId, hash: hashToken(token), remember: remember ? 1 : 0, now, expires: expiryOf(now, remember), ip: req.ip ?? null, ua: uaOf(req) });
+  setSessionCookie(res, token, remember);
+}
+
+const selectSession = () =>
+  prepare(`
+    SELECT s.id AS session_id, s.remember, s.created_at, s.last_seen_at, s.expires_at, s.reauth_at,
+           u.id, u.name, u.email, u.password_hash, u.email_verified_at, u.disabled_at, u.created_at AS user_created_at
+      FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+       AND u.disabled_at IS NULL AND u.email_verified_at IS NOT NULL
+  `);
+
+// How often a session's last use is written: often enough for the Sessions
+// list to be right to the minute that matters, rarely enough that reading the
+// ledger is not a write per request.
+const TOUCH_MS = Math.min(5 * MINUTE, Math.floor(IDLE_MS / 4));
+
+/** The signed-in reader of `req`, or null. Slides the session's expiry. */
+export function sessionOf(req) {
+  const token = readCookie(req, cookieName());
+  if (!token) return null;
+  const row = selectSession().get(hashToken(token), nowISO());
+  if (!row) return null;
+  if (Date.now() - Date.parse(row.last_seen_at) >= TOUCH_MS) {
+    try {
+      prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ? AND revoked_at IS NULL').run(
+        nowISO(),
+        expiryOf(row.created_at, row.remember),
+        row.session_id,
+      );
+    } catch {
+      /* a busy ledger must not sign anyone out; the next request tries again */
+    }
+  }
+  return row;
+}
+
+/**
+ * The gate. Sets `req.user` ({ id, name, email }) and `req.sessionId` from the
+ * session cookie, or answers 401. `auth: true` tells the page to go to sign-in
+ * rather than show the error.
+ */
+export function requireUser(req, res, next) {
+  const row = sessionOf(req);
+  if (!row) return res.status(401).json({ error: 'Sign in to continue.', auth: true });
+  req.user = { id: row.id, name: row.name, email: row.email };
+  req.sessionId = row.session_id;
+  req.reauthAt = row.reauth_at;
+  req.remember = Boolean(row.remember);
+  next();
+}
+
+/** True when the reader signed in, or proved it again, in the last ten minutes. */
+export const recentlyAuthed = (req) => Boolean(req.reauthAt) && Date.now() - Date.parse(req.reauthAt) < REAUTH_MS;
+
+export function needRecentAuth(req) {
+  if (!recentlyAuthed(req)) {
+    const err = new Error('Confirm it is you first.');
+    err.status = 403;
+    err.reauth = true;
+    err.public = true;
+    throw err;
+  }
+}
+
+/**
+ * Proving it again swaps the session's token for a new one, so a token that
+ * leaked before it is worth nothing after.
+ */
+export function refreshSession(req, res) {
+  const token = newToken();
+  const now = nowISO();
+  prepare('UPDATE sessions SET token_hash = ?, reauth_at = ?, last_seen_at = ? WHERE id = ?').run(hashToken(token), now, now, req.sessionId);
+  setSessionCookie(res, token, req.remember);
+  req.reauthAt = now;
+}
+
+/** Ends every session of `userId` but `exceptId` (null ends them all). */
+export function revokeSessions(userId, exceptId = null) {
+  return prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id IS NOT ?').run(nowISO(), userId, exceptId).changes;
+}
+
+/* ------------------------------------------------------- one-time tokens */
+
+/**
+ * A token for a link in an email (or, for `setup`, printed by
+ * scripts/account.mjs). A new one voids the account's older ones of the same
+ * kind, so only the latest email works.
+ */
+export function issueToken(userId, kind) {
+  const token = newToken();
+  const now = nowISO();
+  db.transaction(() => {
+    prepare('UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = ? AND used_at IS NULL').run(now, userId, kind);
+    prepare('INSERT INTO auth_tokens (user_id, kind, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)').run(
+      userId,
+      kind,
+      hashToken(token),
+      isoIn(TOKEN_TTL[kind]),
+      now,
+    );
+  }).immediate();
+  return token;
+}
+
+/**
+ * Uses a token once: the conditional UPDATE is the claim, so of two tabs
+ * opening the same link one gets the account and the other a refusal.
+ * Answers the user id, or null.
+ */
+function useToken(token, kinds) {
+  if (typeof token !== 'string' || !/^[\w-]{20,100}$/.test(token)) return null;
+  const hash = hashToken(token);
+  const row = prepare(`SELECT id, user_id, kind FROM auth_tokens WHERE token_hash = ?`).get(hash);
+  if (!row || !kinds.includes(row.kind)) return null;
+  const won = prepare('UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?').run(nowISO(), row.id, nowISO()).changes;
+  return won === 1 ? { userId: row.user_id, kind: row.kind } : null;
+}
+
+const linkTo = (kind, token) => `${config.baseUrl}/login#${kind}=${token}`;
+
+/* ----------------------------------------------------------------- users */
+
+const userByEmail = () => prepare('SELECT * FROM users WHERE email = ?');
+const userById = () => prepare('SELECT * FROM users WHERE id = ?');
+
+export const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email });
+
+const when = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+/* ---------------------------------------------------------------- routes */
+
+// An error thrown with `public` set carries words meant for the reader; the
+// server's error handler sends them as they are, with `field` and `reauth`.
+
+export const authRouter = express.Router();
+
+// The routes below run before the gate. Errors thrown here reach the
+// server's own handler, which knows a 4xx from a 500.
+const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+function bad(message, field) {
+  const err = new Error(message);
+  err.status = 400;
+  err.field = field;
+  err.public = true;
+  return err;
+}
+
+const SENT = 'If that address can be used, an email is on its way. It can take a minute; check spam too.';
+
+/** What the sign-in page needs to know before anyone signs in. */
+authRouter.get('/auth/state', (req, res) => {
+  res.json({ registration: config.registrationEnabled, signedIn: Boolean(sessionOf(req)) });
+});
+
+authRouter.post(
+  '/auth/register',
+  route(async (req, res) => {
+    if (!config.registrationEnabled) {
+      return res.status(403).json({ error: 'Sign-up is closed on this ledger for now.' });
+    }
+    limit('register:ip', req.ip);
+    const name = cleanName(req.body?.name);
+    if (!name) throw bad(`Enter your name, up to ${NAME_MAX} characters.`, 'name');
+    const email = normalEmail(req.body?.email);
+    if (!email) throw bad('Enter a valid email address.', 'email');
+    const password = req.body?.password;
+    const why = passwordError(password, email);
+    if (why) throw bad(why, 'password');
+    if (password !== req.body?.confirm) throw bad('The two passwords are not the same.', 'confirm');
+    limit('mail:email', email);
+
+    // Hashed whether or not the address is free, so both take as long.
+    const hash = await hashPassword(password);
+    const existing = userByEmail().get(email);
+    if (existing) {
+      // A verified account hears that someone tried; an unverified one gets a
+      // fresh confirmation, so a sign-up whose email was lost is not stuck.
+      // The account keeps the password it had: a stranger typing an address
+      // must not set it.
+      if (existing.email_verified_at || !existing.password_hash) {
+        sendMail('already', email, { link: `${config.baseUrl}/login` }, config);
+      } else {
+        sendMail('verify', email, { name: existing.name, link: linkTo('verify', issueToken(existing.id, 'verify')) }, config);
+      }
+      logEvent(req, 'register_existing', existing.id);
+    } else {
+      const now = nowISO();
+      let id;
+      try {
+        id = prepare(
+          'INSERT INTO users (name, email, password_hash, password_changed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(name, email, hash, now, now, now).lastInsertRowid;
+      } catch (err) {
+        // The other copy, or a double click, made it a moment ago.
+        if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(202).json({ ok: true, message: SENT });
+        throw err;
+      }
+      sendMail('verify', email, { name, link: linkTo('verify', issueToken(id, 'verify')) }, config);
+      logEvent(req, 'register', id);
+    }
+    res.status(202).json({ ok: true, message: SENT });
+  }),
+);
+
+authRouter.post(
+  '/auth/verify',
+  route(async (req, res) => {
+    limit('token:ip', req.ip);
+    const used = useToken(req.body?.token, ['verify']);
+    if (!used) return res.status(400).json({ error: 'This link has expired or was already used. Sign in to get a new one.' });
+    prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?').run(nowISO(), nowISO(), used.userId);
+    logEvent(req, 'verify', used.userId);
+    res.json({ ok: true });
+  }),
+);
+
+authRouter.post(
+  '/auth/resend',
+  route(async (req, res) => {
+    limit('mail:ip', req.ip);
+    const email = normalEmail(req.body?.email);
+    if (!email) throw bad('Enter a valid email address.', 'email');
+    limit('mail:email', email);
+    const u = userByEmail().get(email);
+    if (u && !u.email_verified_at && u.password_hash && !u.disabled_at) {
+      sendMail('verify', email, { name: u.name, link: linkTo('verify', issueToken(u.id, 'verify')) }, config);
+    }
+    res.status(202).json({ ok: true, message: SENT });
+  }),
+);
+
+const SIGNIN_FAILED = 'That email and password do not match an account.';
+
+authRouter.post(
+  '/auth/signin',
+  route(async (req, res) => {
+    limit('signin:ip', req.ip);
+    const email = normalEmail(req.body?.email);
+    const password = req.body?.password;
+    if (!email || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Enter your email and password.' });
+    }
+    limit('signin:email', email);
+    const u = userByEmail().get(email);
+    const ok = await verifyPassword(password, u?.password_hash ?? null);
+    if (!u || !ok) {
+      logEvent(req, 'signin_failed', u?.id ?? null);
+      console.warn(`auth: failed sign-in from ${req.ip}`);
+      return res.status(401).json({ error: SIGNIN_FAILED });
+    }
+    // Only now, with the password right, does the answer say more.
+    if (u.disabled_at) return res.status(403).json({ error: 'This account is switched off. Ask the ledger\'s owner.' });
+    if (!u.email_verified_at) {
+      return res.status(403).json({ error: 'Confirm your email first: use the link we sent you.', unverified: true });
+    }
+    forgetTries('signin:email', email);
+    startSession(req, res, u.id, Boolean(req.body?.remember));
+    logEvent(req, 'signin', u.id, 'password');
+    res.json({ user: publicUser(u) });
+  }),
+);
+
+authRouter.post('/auth/signout', (req, res) => {
+  const row = sessionOf(req);
+  if (row) {
+    prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(nowISO(), row.session_id);
+    logEvent(req, 'signout', row.id);
+  }
+  clearSessionCookie(res);
+  res.status(204).end();
+});
+
+authRouter.post(
+  '/auth/forgot',
+  route(async (req, res) => {
+    limit('mail:ip', req.ip);
+    const email = normalEmail(req.body?.email);
+    if (!email) throw bad('Enter a valid email address.', 'email');
+    limit('mail:email', email);
+    const u = userByEmail().get(email);
+    if (u && !u.disabled_at) {
+      sendMail('reset', email, { link: linkTo('reset', issueToken(u.id, 'reset')) }, config);
+      logEvent(req, 'reset_asked', u.id);
+    }
+    res.status(202).json({ ok: true, message: SENT });
+  }),
+);
+
+/**
+ * Choosing a password from a link: a reset, or the first password of an
+ * account made by a script (`setup`). Either way the reader proved they hold
+ * the inbox or the server, so the address counts as confirmed, and every
+ * session the account had ends - whoever had the old password is out.
+ */
+authRouter.post(
+  '/auth/reset',
+  route(async (req, res) => {
+    limit('token:ip', req.ip);
+    const password = req.body?.password;
+    if (typeof password !== 'string') throw bad('Choose a new password.', 'password');
+    if (password !== req.body?.confirm) throw bad('The two passwords are not the same.', 'confirm');
+    // Judged before the token is spent, so a typo does not cost the link. The
+    // address is not known yet, so "not your email" is checked again below.
+    const shape = passwordError(password, null);
+    if (shape) throw bad(shape, 'password');
+    const tokenHash = typeof req.body?.token === 'string' ? hashToken(req.body.token) : null;
+    const pending = tokenHash && prepare('SELECT u.email FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.used_at IS NULL').get(tokenHash);
+    if (pending && passwordError(password, pending.email)) throw bad(passwordError(password, pending.email), 'password');
+    const hash = await hashPassword(password);
+    const used = useToken(req.body?.token, ['reset', 'setup']);
+    if (!used) return res.status(400).json({ error: 'This link has expired or was already used. Ask for a new one.' });
+    const now = nowISO();
+    const u = db.transaction(() => {
+      prepare(
+        'UPDATE users SET password_hash = ?, password_changed_at = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
+      ).run(hash, now, now, now, used.userId);
+      revokeSessions(used.userId);
+      return userById().get(used.userId);
+    }).immediate();
+    if (used.kind === 'reset') sendMail('passwordChanged', u.email, { when: when() }, config);
+    logEvent(req, used.kind === 'reset' ? 'reset_done' : 'setup_done', used.userId);
+    res.json({ ok: true });
+  }),
+);
+
+/* -------------------------------------------------- the signed-in reader */
+
+authRouter.use('/me', requireUser);
+
+authRouter.get('/me', (req, res) => {
+  const u = userById().get(req.user.id);
+  res.json({ ...publicUser(u), createdAt: u.created_at, recentAuth: recentlyAuthed(req) });
+});
+
+authRouter.patch('/me', (req, res) => {
+  const name = cleanName(req.body?.name);
+  if (!name) throw bad(`Enter your name, up to ${NAME_MAX} characters.`, 'name');
+  prepare('UPDATE users SET name = ?, updated_at = ? WHERE id = ?').run(name, nowISO(), req.user.id);
+  res.json(publicUser(userById().get(req.user.id)));
+});
+
+/** Proves it is still you, with the password; a passkey can too (passkeys.js). */
+authRouter.post(
+  '/me/reauth',
+  route(async (req, res) => {
+    limit('reauth:user', req.user.id);
+    const u = userById().get(req.user.id);
+    if (!(await verifyPassword(req.body?.password, u.password_hash))) {
+      logEvent(req, 'reauth_failed', u.id);
+      return res.status(401).json({ error: 'That is not your password.', field: 'password' });
+    }
+    refreshSession(req, res);
+    logEvent(req, 'reauth', u.id, 'password');
+    res.json({ ok: true });
+  }),
+);
+
+authRouter.post(
+  '/me/password',
+  route(async (req, res) => {
+    limit('reauth:user', req.user.id);
+    const u = userById().get(req.user.id);
+    if (!(await verifyPassword(req.body?.current, u.password_hash))) {
+      logEvent(req, 'password_change_failed', u.id);
+      throw bad('That is not your current password.', 'current');
+    }
+    const password = req.body?.password;
+    const why = passwordError(password, u.email);
+    if (why) throw bad(why, 'password');
+    if (password !== req.body?.confirm) throw bad('The two passwords are not the same.', 'confirm');
+    if (await verifyPassword(password, u.password_hash)) throw bad('That is your current password. Choose a new one.', 'password');
+    const hash = await hashPassword(password);
+    const now = nowISO();
+    db.transaction(() => {
+      prepare('UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?').run(hash, now, now, u.id);
+      revokeSessions(u.id, req.sessionId);
+      // A reset link asked for before the change must not undo it.
+      prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'reset' AND used_at IS NULL").run(now, u.id);
+    }).immediate();
+    refreshSession(req, res);
+    sendMail('passwordChanged', u.email, { when: when() }, config);
+    logEvent(req, 'password_changed', u.id);
+    res.json({ ok: true });
+  }),
+);
+
+/** A short description of a browser from its user agent, for the Sessions list. */
+export function deviceOf(ua) {
+  if (!ua) return 'Unknown device';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Firefox\//.test(ua)
+      ? 'Firefox'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : /curl|node/i.test(ua)
+            ? 'Script'
+            : 'Browser';
+  const os = /iPhone|iPad/.test(ua)
+    ? 'iOS'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /Mac OS X/.test(ua)
+        ? 'macOS'
+        : /Windows/.test(ua)
+          ? 'Windows'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : null;
+  return os ? `${browser} on ${os}` : browser;
+}
+
+authRouter.get('/me/sessions', (req, res) => {
+  const rows = prepare(`
+    SELECT id, remember, created_at, last_seen_at, expires_at, ip, user_agent
+      FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+     ORDER BY last_seen_at DESC
+  `).all(req.user.id, nowISO());
+  res.json(
+    rows.map((s) => ({
+      id: s.id,
+      current: s.id === req.sessionId,
+      device: deviceOf(s.user_agent),
+      ip: s.ip,
+      remember: Boolean(s.remember),
+      createdAt: s.created_at,
+      lastSeenAt: s.last_seen_at,
+      expiresAt: s.expires_at,
+    })),
+  );
+});
+
+authRouter.delete('/me/sessions/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) return res.status(404).json({ error: 'No such session.' });
+  const n = prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL').run(nowISO(), id, req.user.id).changes;
+  if (!n) return res.status(404).json({ error: 'No such session.' });
+  if (id === req.sessionId) clearSessionCookie(res);
+  logEvent(req, 'session_revoked', req.user.id);
+  res.status(204).end();
+});
+
+authRouter.delete('/me/sessions', (req, res) => {
+  const n = revokeSessions(req.user.id, req.sessionId);
+  logEvent(req, 'sessions_revoked', req.user.id, String(n));
+  res.json({ revoked: n });
+});
+
+/* ----------------------------------------------------------- tidying up */
+
+/**
+ * Drops what can never be used again: sessions and tokens past their end,
+ * spent challenges, and audit lines older than 180 days. Hourly, unref'd, so
+ * it never keeps the process alive.
+ */
+export function sweepAuth() {
+  const now = nowISO();
+  const longAgo = new Date(Date.now() - 180 * DAY).toISOString();
+  const weekAgo = new Date(Date.now() - 7 * DAY).toISOString();
+  try {
+    db.transaction(() => {
+      prepare('DELETE FROM sessions WHERE expires_at < ? OR revoked_at < ?').run(weekAgo, weekAgo);
+      prepare('DELETE FROM auth_tokens WHERE expires_at < ?').run(weekAgo);
+      prepare('DELETE FROM webauthn_challenges WHERE expires_at < ?').run(now);
+      prepare('DELETE FROM telegram_link_codes WHERE expires_at < ?').run(now);
+      prepare('DELETE FROM auth_events WHERE at < ?').run(longAgo);
+    }).immediate();
+  } catch (err) {
+    console.error('Could not tidy expired sessions:', err.message);
+  }
+}
+
+let sweeper = null;
+export function startAuthSweeper() {
+  sweepAuth();
+  sweeper = setInterval(sweepAuth, HOUR);
+  sweeper.unref();
+}
+export function stopAuthSweeper() {
+  if (sweeper) clearInterval(sweeper);
+  sweeper = null;
+}

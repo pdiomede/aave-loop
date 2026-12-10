@@ -231,3 +231,58 @@ export function solanaNode() {
   const name = path.basename(FILE);
   return { url: null, secret: null, reason: fileProblem || `No HELIUS_API_KEY in ${name}, so Solana cannot be searched.` };
 }
+
+/**
+ * Accounts, since 4.0.0: sign-up, the email the app sends, and passkeys.
+ * Read like everything else in this file - the shell first, then the file -
+ * and, like the Telegram token, the Gmail password never leaves the process.
+ *
+ * `REGISTRATION_ENABLED` is off unless it says true (1, yes, on): a ledger
+ * that holds one person's trades does not open sign-up to the internet by
+ * leaving a line out. `APP_BASE_URL` is where the links in an email point and
+ * what decides whether the session cookie is Secure; without it the app
+ * assumes it is being run on this machine, at http://localhost and its port.
+ * `WEBAUTHN_RP_ID` defaults to that URL's host, and `WEBAUTHN_ORIGIN` (a comma
+ * list) to its origin: a passkey is bound to the site it was made on, so
+ * these must name the address the reader actually types.
+ */
+const truthy = (v) => /^(1|true|yes|on)$/i.test(String(v ?? ''));
+
+export function accountConfig(port) {
+  const local = `http://localhost:${port}`;
+  let base = get('APP_BASE_URL') || local;
+  let url;
+  try {
+    url = new URL(base);
+  } catch {
+    console.warn(`APP_BASE_URL is not a URL (${base}); using ${local}.`);
+    base = local;
+    url = new URL(local);
+  }
+  base = url.origin;
+  const origins = (get('WEBAUTHN_ORIGIN') || base)
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  // Run on this machine, the page is also reached at localhost on the port the
+  // launcher found, which a passkey made there is bound to.
+  if (url.hostname === 'localhost' && !origins.includes(local)) origins.push(local);
+  const gmailUser = get('GMAIL_USER');
+  const gmailPassword = get('GMAIL_APP_PASSWORD');
+  return {
+    registrationEnabled: truthy(get('REGISTRATION_ENABLED')),
+    baseUrl: base,
+    secureCookies: url.protocol === 'https:',
+    mail: {
+      configured: Boolean(gmailUser && gmailPassword),
+      user: gmailUser,
+      password: gmailPassword,
+      fromName: get('EMAIL_FROM_NAME') || 'ETH Roundtrip',
+    },
+    webauthn: {
+      rpId: get('WEBAUTHN_RP_ID') || url.hostname,
+      rpName: get('WEBAUTHN_RP_NAME') || 'ETH Roundtrip',
+      origins,
+    },
+  };
+}

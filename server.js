@@ -73,6 +73,7 @@ import {
 } from './alerts.js';
 import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
+import { initAuth, authRouter, requireUser, sessionOf, startAuthSweeper, stopAuthSweeper } from './auth.js';
 import { labelOf } from './lib/input.js';
 import { fmtDate, n2, qty } from './format.js';
 import { NETWORKS, NETWORK_META, networkOf, parseAddress, parseTxHash, walletName, walletNameError } from './lib/address.js';
@@ -98,6 +99,15 @@ const app = express();
 
 // Says nothing about the stack to anyone who asks.
 app.disable('x-powered-by');
+
+// nginx sits in front in production and says who connected in
+// X-Forwarded-For; only a proxy on this machine is believed, so a request
+// from anywhere else cannot name its own IP and dodge the sign-in limits.
+app.set('trust proxy', 'loopback');
+
+// Accounts (auth.js): the settings are read once, against the port this
+// process listens on, which is what a link in an email falls back to.
+const accounts = initAuth(PORT);
 
 /**
  * How this page may be embedded, and what a browser may assume about it.
@@ -156,21 +166,47 @@ app.use((req, res, next) => {
   next();
 });
 
-// Cross-site requests. In production the app sits behind basic auth, and a
-// browser sends those credentials with any request to the origin - including
-// a form another site posts at it. A hidden form on any page could press Send
-// test message or Fetch rates on your behalf. Every write here is therefore
-// required to come as JSON: an HTML form cannot send that content type, and a
-// script on another site cannot either without a CORS preflight, which this
-// server never answers. The app's own `api()` sends it on every call.
+// Cross-site requests. A browser sends the session cookie with any request
+// to the origin - including a form another site posts at it - so a hidden
+// form on any page could press Send test message or Delete trade on your
+// behalf. (Before 4.0.0 the same was true of basic auth's credentials.)
+// Every write here is therefore required to come as JSON: an HTML form cannot
+// send that content type, and a script on another site cannot either without
+// a CORS preflight, which this server never answers. The app's own `api()`
+// sends it on every call.
 //
 // Read from the header rather than through `req.is`, which answers null for a
 // request with no body - and the app's own DELETEs have none.
+//
+// Since accounts, a write must also come from a page of this site, when the
+// browser says where it came from: `Sec-Fetch-Site` of another site, or an
+// `Origin` whose host is not one this server answers to, is refused. The
+// cookie's SameSite=Lax already keeps it off cross-site writes; this is the
+// second lock on the same door, for a browser that ignores the first.
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 app.use('/api', (req, res, next) => {
   const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  if (READS.has(req.method) || type === 'application/json') return next();
-  res.status(415).json({ error: 'Send this request as JSON, with Content-Type: application/json.' });
+  if (READS.has(req.method)) return next();
+  if (type !== 'application/json') {
+    return res.status(415).json({ error: 'Send this request as JSON, with Content-Type: application/json.' });
+  }
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') {
+    return res.status(403).json({ error: 'This request did not come from this site.' });
+  }
+  const origin = req.headers.origin;
+  if (origin) {
+    let host = null;
+    try {
+      host = new URL(origin).host.toLowerCase();
+    } catch {
+      /* "null" or garbage: refused below */
+    }
+    if (!host || !ALLOWED_HOSTS.has(host)) {
+      return res.status(403).json({ error: 'This request did not come from this site.' });
+    }
+  }
+  next();
 });
 
 app.use(express.json());
@@ -186,7 +222,32 @@ const staticOptions = {
   },
 };
 
-app.use(express.static(path.join(root, 'public'), staticOptions));
+/**
+ * The ledger's page, to a reader signed in; anyone else is sent to sign in.
+ * The page itself holds no figures - they come from /api, which the gate below
+ * guards - but a stranger has no reason to load an empty ledger that then
+ * bounces them. A redirect keeps the URL's fragment, so /app#stats comes back
+ * to Stats after signing in.
+ */
+function ledgerPage(req, res, next) {
+  if (!sessionOf(req)) return res.redirect(302, '/login');
+  res.sendFile(path.join(root, 'public', 'index.html'), (err) => {
+    if (err) next(err);
+  });
+}
+
+// Before the static mount, which would otherwise hand out index.html at / to
+// anyone.
+app.get('/', ledgerPage);
+app.get(['/index.html'], ledgerPage);
+
+app.get('/login', (req, res, next) => {
+  res.sendFile(path.join(root, 'public', 'login.html'), (err) => {
+    if (err) next(err);
+  });
+});
+
+app.use(express.static(path.join(root, 'public'), { ...staticOptions, index: false }));
 app.use('/lib', express.static(path.join(root, 'lib'), staticOptions));
 // In production nginx serves landing/ itself and requests never arrive here.
 // This is for running without a proxy, where the 404 page below would otherwise
@@ -199,11 +260,7 @@ app.use('/landing', express.static(path.join(root, 'landing'), staticOptions));
 // every one of them answered with the 404 page - including the one on the 404
 // page itself. Same file the static mount serves at /, so there is one ledger
 // at two paths rather than a redirect that argues with the link.
-app.get('/app', (_req, res, next) => {
-  res.sendFile(path.join(root, 'public', 'index.html'), (err) => {
-    if (err) next(err);
-  });
-});
+app.get('/app', ledgerPage);
 
 // API responses carried an ETag but no Cache-Control, which let the browser
 // heuristically cache them and show a stale ledger after a change. These are
@@ -212,6 +269,14 @@ app.use('/api', (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
+
+// Sign-up, sign-in and the reader's own account (auth.js), then the gate:
+// every other /api route answers only a signed-in reader, and reads whose
+// trades it may touch from `req.user`, never from the request. /api/version
+// stays open - it is printed on the landing page anyway - so an uptime
+// monitor needs no account.
+app.use('/api', authRouter);
+app.use('/api', (req, res, next) => (req.path.toLowerCase() === '/version' ? next() : requireUser(req, res, next)));
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -1969,6 +2034,11 @@ app.use((req, res, next) => {
 });
 
 app.use((err, _req, res, _next) => {
+  // Refusals from auth.js, written for the reader: a wrong field, too many
+  // tries, a change that needs the password again.
+  if (err && err.public && Number.isInteger(err.status)) {
+    return res.status(err.status).json({ error: err.message, field: err.field, reauth: err.reauth || undefined });
+  }
   if (err instanceof BadRequest) {
     return res.status(400).json({ error: err.message, field: err.field });
   }
@@ -2028,8 +2098,8 @@ function calendarNote() {
   );
 }
 
-// Loopback only. This is a personal ledger with no authentication, so it has
-// no business being reachable from the rest of the network.
+// Loopback only. Even with accounts, the app is meant to sit behind nginx,
+// which holds the certificate; nothing else on the network should reach it.
 const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`ETH Roundtrip v${pkg.version} running at http://localhost:${PORT}`);
   const oldNames = oldSettingsNote();
@@ -2038,6 +2108,15 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   // Started here rather than at import, so the port being taken below cannot
   // leave a poller running in a process that is on its way out.
   reportConfig();
+  console.log(
+    `Accounts: sign-up is ${accounts.registrationEnabled ? 'open' : 'closed'}; links in email point at ${accounts.baseUrl}` +
+      (setting('MAIL_DIR')
+        ? `; email is written to ${setting('MAIL_DIR')}, not sent.`
+        : accounts.mail.configured
+          ? '.'
+          : '; email is not configured (GMAIL_USER, GMAIL_APP_PASSWORD), so none is sent.'),
+  );
+  startAuthSweeper();
   // Alerts left armed on trades sold before alerts were closed on a sale.
   const closed = closeUnwatched();
   if (closed) console.log(`Closed ${closed} alert${closed === 1 ? '' : 's'} on trades no longer holding what they bought.`);
@@ -2055,6 +2134,7 @@ server.on('error', (err) => {
   stopAlertPoller();
   stopBotPoller();
   stopFxRefresher();
+  stopAuthSweeper();
   closeDb();
   process.exit(1);
 });
@@ -2070,6 +2150,7 @@ function shutdown(signal) {
   stopAlertPoller();
   stopBotPoller();
   stopFxRefresher();
+  stopAuthSweeper();
   // A sweep mid-send is let finish before the database closes, so its result
   // is written: closed under it, an alert claimed as fired stayed fired though
   // the send failed or never completed (`alertSweepDone`). So is a bot batch
