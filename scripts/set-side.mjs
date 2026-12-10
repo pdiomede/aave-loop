@@ -15,11 +15,8 @@
  * restarted on this version yet. Take a backup first (./backupDatabase.sh); it
  * writes in one transaction.
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { SIDES, SIDE_META } from '../lib/calc.js';
-import { setting } from '../env.js';
+import { openLedger } from './open-ledger.mjs';
 
 const args = process.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
@@ -38,37 +35,20 @@ function fail(message) {
   process.exit(1);
 }
 
-// The ledger has to exist before db.js is loaded, because loading it creates
-// one, as in set-platform.mjs: a typo in ETHROUNDTRIP_DB made an empty ledger
-// there and answered "Nothing to change.".
-const dbFile = setting('DB') || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'myaave.db');
-if (!fs.existsSync(dbFile)) fail(`No database at ${dbFile}. Set ETHROUNDTRIP_DB to the ledger's path.`);
-// Asked before db.js is loaded, and never left to it: a user who can read the
-// ledger but not write it - anyone but the service's own - was answered with
-// SQLite's stack trace. db.js used to refuse such a user on opening, but only
-// by accident (a cache migration wrote every time), and since 3.1.3 opening an
-// up-to-date ledger writes nothing: a dry run went ahead and --apply died in
-// its first write. A ledger whose file or folder this user cannot write (the
-// folder holds its -wal and -shm) is refused here; db.js's own refusal below
-// stays for what this cannot see. Nothing has been written by then.
-const unwritable = () =>
-  fail(
-    `Cannot write ${dbFile} as this user. Run it as the user the service runs as, ` +
-      'for example: sudo -u <that user> node scripts/set-side.mjs. Nothing was written.',
-  );
-try {
-  fs.accessSync(dbFile, fs.constants.R_OK | fs.constants.W_OK);
-  fs.accessSync(path.dirname(dbFile), fs.constants.W_OK);
-} catch {
-  unwritable();
-}
-let db;
-try {
-  ({ db } = await import('../db.js'));
-} catch (err) {
-  if (err?.code === 'SQLITE_READONLY' || err?.code === 'SQLITE_CANTOPEN') unwritable();
-  throw err;
-}
+// Opened as the account scripts open it (open-ledger.mjs), which keeps what
+// this did by hand: the ledger has to exist before db.js is loaded, because
+// loading it creates one - run without the service's ETHROUNDTRIP_DB, or with
+// a typo in it, this made an empty ledger and answered "Nothing to change." -
+// and a ledger this user cannot write (its file, or the folder that holds its
+// -wal and -shm) is refused in a sentence before anything is written, never
+// with SQLite's stack trace (db.js refused one only by accident, and since
+// 3.1.3 not at all: a dry run went ahead and --apply died in its first write).
+//
+// A dry run on a ledger from before 4.0.0 runs on a copy (`preview`). Opened
+// itself, db.js upgraded it to accounts while the dry run said nothing was
+// written, and the release still serving it could save no trade or wallet
+// after that: each one failed "needs an owner", answered 500.
+const { db } = await openLedger('set-side.mjs', { preview: !apply });
 
 const label = (s) => (SIDES.includes(s) ? SIDE_META[s].label : '-');
 

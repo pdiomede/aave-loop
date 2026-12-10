@@ -1276,6 +1276,39 @@ await check('deleting a trade takes its alerts with it', async () => {
   assert.equal((await api('GET', '/api/alerts/log')).data.alerts.length, 0);
 });
 
+await check('a goal is judged again inside its write: a trade deleted or sold while it waited gets none', async () => {
+  // The other copy of the app holds the write lock while the save is on its
+  // way, and deletes the trade (or records its sale) before letting go. The
+  // save had judged the trade before waiting for the lock: the delete was
+  // answered 409 "That wallet was deleted", and the sale left an armed goal.
+  const held = async () => {
+    const t = (await api('POST', '/api/trades', borrow({ borrow_date: today }))).data;
+    await api('PATCH', `/api/trades/${t.id}`, { asset: 'eth', buy_date: today, buy_amount: '30000', buy_eth: '10', buy_gas_usd: '3' });
+    return t;
+  };
+  const meanwhile = async (t, sql) => {
+    const other = new Database(path.join(tmp, 'api.db'));
+    other.pragma('foreign_keys = ON');
+    other.exec('BEGIN IMMEDIATE');
+    const pending = api('PUT', `/api/trades/${t.id}/alert`, { goal_price: '3500', market: 'ETH' });
+    await wait(300);
+    other.prepare(sql).run(today, t.id);
+    other.exec('COMMIT');
+    other.close();
+    return pending;
+  };
+  const gone = await held();
+  const deleted = await meanwhile(gone, 'DELETE FROM trades WHERE ? IS NOT NULL AND id = ?');
+  assert.equal(deleted.status, 404, JSON.stringify(deleted.data));
+  assert.equal(deleted.data.error, 'Trade not found.');
+  const sold = await held();
+  const r = await meanwhile(sold, "UPDATE trades SET sell_date = ?, sell_amount = 31000, sell_eth = 10, sell_gas_usd = 3 WHERE id = ?");
+  assert.equal(r.status, 400, JSON.stringify(r.data));
+  assert.equal(r.data.field, 'goal_price');
+  assert.equal((await api('GET', '/api/alerts/log')).data.alerts.filter((a) => a.tradeId === sold.id).length, 0, 'no goal saved on it');
+  await api('DELETE', `/api/trades/${sold.id}`);
+});
+
 await check('Delete all deletes only up to the newest alert the page showed', async () => {
   // Two holding trades, a goal on each; the page saw only the first.
   const held = async () => {

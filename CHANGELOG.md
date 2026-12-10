@@ -56,6 +56,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 #### Alerts tab
 
 - **A test message refused for want of a linked chat no longer makes the first test after linking one wait.**
+- **A goal saved while the other copy of the app deletes or sells its trade is refused as such:** the delete answered "That wallet was deleted", and the sale showed an armed goal that was closed a moment later.
 
 #### Telegram bot
 
@@ -77,6 +78,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **An account name drops invisible characters** (zero-width, bidi overrides, control characters), as a passkey name does: a name of zero-width spaces was accepted as a blank-looking one, and an override reversed the bot's "Linked to" reply and `account.mjs list`.
 - **`claim-legacy.mjs` makes no new account on a ledger already claimed:** run there with another address, it made that account and linked config.env's chats to it.
 - **Sign-ins that work no longer count towards their address's limit:** thirty from one office address in a quarter hour, or fifteen by passkey, locked every account there out. Wrong passwords still count.
+- **`set-side.mjs` and `set-platform.mjs` dry runs leave a ledger from before 4.0.0 as it was**, as `claim-legacy.mjs` does: they upgraded it to accounts, and the release still serving it then failed every save with "needs an owner".
 
 ### Removed
 
@@ -101,6 +103,7 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 
 - **The sign-in, sign-up, mail and passkey limits count an IPv6 address by its /64.** Counted per address, a server sending from a new address of its /64 each time guessed passwords with no limit at all; Cloudflare passes IPv6 clients on as they are.
 - **Releases from before wallets (2.2.0 and older) cannot start on a 4.0.0 ledger either:** the 4.0.0 guard, on `idx_wallets_name`, missed them, and 2.2.0 started and served every account's trades with no sign-in. It stops now on `idx_trades_borrow_date`, a view; the index is `idx_trades_by_borrow_date`. **4.0.0 itself cannot start on a ledger 4.0.1 has opened**: roll back with the backup taken before the update.
+- **A sign-up never confirmed is deleted once it is a week old and its last link has run out:** every address, name and password hash typed into the form was kept for good. An account a script made, or one holding trades or wallets, is kept.
 
 ## [4.0.0] - 2026-12-10
 

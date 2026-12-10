@@ -1062,6 +1062,13 @@ await check('a dry run, or a list, leaves a ledger from before 4.0.0 as it was',
   assert.match(dry.stdout, /1 wallet/);
   const list = script('account.mjs', ['list'], extra);
   assert.match(list.stdout, /1 wallet with no owner/);
+  // The two older scripts' dry runs too: they opened db.js on the ledger
+  // itself, and the release serving it then failed every save "needs an owner".
+  for (const name of ['set-side.mjs', 'set-platform.mjs']) {
+    const r = script(name, [], extra);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /ran on a copy/, name);
+  }
   assert.ok(fs.readFileSync(old).equals(before), 'the file is byte for byte as it was');
   assert.ok(!fs.existsSync(`${old}-wal`) || fs.statSync(`${old}-wal`).size === 0);
 });
@@ -1228,6 +1235,48 @@ await check('sign-ins that work never fill the limit of the address they come fr
   // Wrong ones still count.
   for (let i = 0; i < 30; i += 1) await browser(ip).call('POST', '/api/auth/signin', { email: `nobody${i}@example.com`, password: 'a wrong guess' });
   assert.equal((await browser(ip).call('POST', '/api/auth/signin', { email, password: PW })).status, 429);
+});
+
+await check('a sign-up never confirmed is forgotten once its links are long gone; a made, claimed or waiting one is kept', async () => {
+  // Kept for good, every address typed into the sign-up form stayed in the
+  // ledger with its name and a password hash.
+  const signUp = async (email) => {
+    const r = await browser().call('POST', '/api/auth/register', { name: 'Someone', email, password: PW, confirm: PW });
+    assert.equal(r.status, 202);
+    return db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  };
+  const longAgo = '2026-01-01T00:00:00.000Z';
+  const age = (id) => db.prepare('UPDATE users SET created_at = ? WHERE id = ?').run(longAgo, id);
+  const stale = await signUp('stale@example.com');
+  age(stale);
+  db.prepare('UPDATE auth_tokens SET expires_at = ? WHERE user_id = ?').run('2026-01-02T00:00:00.000Z', stale);
+  // Signed up again since: its new link is still good.
+  const waiting = await signUp('waiting@example.com');
+  age(waiting);
+  // Made by a script, waiting for its setup link: no password of its own.
+  assert.equal(script('account.mjs', ['create', '--email', 'made-long-ago@example.com', '--name', 'Made']).status, 0);
+  const made = db.prepare("SELECT id FROM users WHERE email = 'made-long-ago@example.com'").get().id;
+  age(made);
+  db.prepare('UPDATE auth_tokens SET expires_at = ? WHERE user_id = ?').run('2026-01-02T00:00:00.000Z', made);
+  // Given rows by a claim before anyone confirmed it.
+  const holder = await signUp('holder@example.com');
+  age(holder);
+  db.prepare('UPDATE auth_tokens SET expires_at = ? WHERE user_id = ?').run('2026-01-02T00:00:00.000Z', holder);
+  db.prepare("INSERT INTO wallets (user_id, network, address, name, created_at, updated_at) VALUES (?, 'ethereum', ?, 'Held', ?, ?)").run(holder, WALLET, longAgo, longAgo);
+  // The sweep runs as a server starts, and hourly after.
+  const swept = await startServer(env);
+  swept.child.kill();
+  await new Promise((r) => swept.child.once('exit', r));
+  const there = (id) => Boolean(db.prepare('SELECT 1 FROM users WHERE id = ?').get(id));
+  assert.equal(there(stale), false, 'the stale sign-up is gone');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_tokens WHERE user_id = ?').get(stale).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?').get(stale).n, 0);
+  assert.ok(there(waiting), 'one with a link still good is kept');
+  assert.ok(there(made), 'one a script made is kept');
+  assert.ok(there(holder), 'one holding rows is kept');
+  // Its address can be signed up again, as any free one.
+  assert.equal((await browser().call('POST', '/api/auth/register', { name: 'Again', email: 'stale@example.com', password: PW, confirm: PW })).status, 202);
+  assert.ok(db.prepare("SELECT 1 FROM users WHERE email = 'stale@example.com'").get());
 });
 
 /* ------------------------------------------------------------------ the end */

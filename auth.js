@@ -999,7 +999,8 @@ authRouter.delete('/me/sessions', (req, res) => {
 
 /**
  * Drops what can never be used again: sessions and tokens past their end,
- * spent challenges, and audit lines older than 180 days. Hourly, unref'd, so
+ * spent challenges, audit lines older than 180 days, and sign-ups never
+ * confirmed, a week old and with no link left to open. Hourly, unref'd, so
  * it never keeps the process alive.
  */
 export function sweepAuth() {
@@ -1013,6 +1014,22 @@ export function sweepAuth() {
       prepare('DELETE FROM webauthn_challenges WHERE expires_at < ?').run(now);
       prepare('DELETE FROM telegram_link_codes WHERE expires_at < ?').run(now);
       prepare('DELETE FROM auth_events WHERE at < ?').run(longAgo);
+      // A sign-up never confirmed, once no link of it can be opened any more.
+      // Kept, every address anyone typed into the sign-up form stayed in the
+      // ledger for good, with the name typed beside it and a password hash -
+      // ten an hour from each address, and `account.mjs list` listing them
+      // all. Only one with a password of its own: an account a script made
+      // (`account.mjs create`, the claim) has none until its setup link is
+      // used, and is the owner's to keep. Nor one that holds rows - a claim
+      // can give them to an account not confirmed yet - nor one switched off.
+      prepare(`
+        DELETE FROM users
+         WHERE email_verified_at IS NULL AND password_hash IS NOT NULL AND disabled_at IS NULL
+           AND created_at < @weekAgo
+           AND NOT EXISTS (SELECT 1 FROM auth_tokens t WHERE t.user_id = users.id AND t.used_at IS NULL AND t.expires_at > @now)
+           AND NOT EXISTS (SELECT 1 FROM trades WHERE user_id = users.id)
+           AND NOT EXISTS (SELECT 1 FROM wallets WHERE user_id = users.id)
+      `).run({ weekAgo, now });
     }).immediate();
   } catch (err) {
     console.error('Could not tidy expired sessions:', err.message);

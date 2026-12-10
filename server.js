@@ -1410,19 +1410,32 @@ app.put('/api/trades/:id/alert', async (req, res, next) => {
     // Asked again after the wait, which can be seconds: a sale recorded in the
     // meantime still had a goal saved on it - an armed alert on a sold trade -
     // and a delete made the insert fail its foreign key and answer 500.
-    const live = selectOne.get(id, req.user.id);
-    if (!live) return res.status(404).json({ error: 'Trade not found.' });
-    if (derive(live).status !== STATUS.HOLDING) throw new BadRequest(notHeldText(live), 'goal_price');
-    // Nor across a change of asset meanwhile: the price read above was the
-    // other market's, and the goal was typed against it.
-    if (marketOf(live) !== market) {
-      throw new BadRequest('The trade changed while the alert was being saved. Try again.', 'goal_price');
-    }
-    // A stale quote is no price: the direction comes from what was paid, as
-    // it does when no price could be had at all (`freshPrice`).
-    const saved = saveAlert(live, goal, freshPrice(quote));
-    // A second copy of the app can still sell it between that read and this
-    // save; the sweep would close the alert, but there is no reason to wait.
+    //
+    // Inside the write's own immediate transaction, not before it. The save
+    // waits for the write lock while the other copy of the app holds it, and
+    // a trade deleted there in that wait failed the insert's foreign key all
+    // the same - answered 409 "That wallet was deleted", about a wallet
+    // nobody touched - while a sale recorded there left the window showing
+    // an armed goal the next line closed.
+    const saved = db
+      .transaction(() => {
+        const live = selectOne.get(id, req.user.id);
+        if (!live) return null;
+        if (derive(live).status !== STATUS.HOLDING) throw new BadRequest(notHeldText(live), 'goal_price');
+        // Nor across a change of asset meanwhile: the price read above was the
+        // other market's, and the goal was typed against it.
+        if (marketOf(live) !== market) {
+          throw new BadRequest('The trade changed while the alert was being saved. Try again.', 'goal_price');
+        }
+        // A stale quote is no price: the direction comes from what was paid, as
+        // it does when no price could be had at all (`freshPrice`).
+        return saveAlert(live, goal, freshPrice(quote));
+      })
+      .immediate();
+    if (!saved) return res.status(404).json({ error: 'Trade not found.' });
+    // This trade was judged inside the lock above; any other goal an edit
+    // elsewhere left armed on a trade that no longer holds is closed now, as
+    // the sweep would close it.
     closeUnwatched();
     res.json(saved);
   } catch (err) {
