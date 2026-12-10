@@ -1227,6 +1227,8 @@ async function api(path, options = {}) {
     err.status = res.status;
     // A 409 sends the row as it is now, for the form to be shown against.
     err.current = body.current;
+    // A 403 that asks the reader to prove it is them again (Settings).
+    err.reauth = Boolean(body.reauth);
     throw err;
   }
   return body;

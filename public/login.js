@@ -9,6 +9,8 @@
  * not hold a working link.
  */
 
+import { passkeysSupported, usePasskey, passkeyProblem } from '/webauthn.js';
+
 const mount = document.getElementById('auth-mount');
 
 const esc = (s) =>
@@ -74,6 +76,7 @@ const SCREENS = {
       <label class="auth__check"><input type="checkbox" name="remember" /> Remember me on this device for 30 days</label>
       <p class="form__error" data-form-error role="alert"></p>
       <button class="btn btn--primary auth__submit" type="submit">Sign in</button>
+      ${passkeysSupported() ? '<button class="btn btn--ghost auth__submit" type="button" data-passkey>Sign in with a passkey</button>' : ''}
       <div class="auth__links">
         <a href="#forgot" data-go="forgot">Forgot password?</a>
         ${registration ? '<a href="#register" data-go="register">Create an account</a>' : ''}
@@ -246,6 +249,29 @@ mount.addEventListener('click', async (e) => {
     e.preventDefault();
     show(go.dataset.go);
     history.replaceState(null, '', `${location.pathname}${location.search}`);
+    return;
+  }
+  // A passkey names its own account, so no email is asked for; Remember me is
+  // read from the box above it.
+  if (e.target.closest('[data-passkey]') && !busy) {
+    busy = true;
+    const form = mount.querySelector('form[data-form="signin"]');
+    clearErrors(form);
+    try {
+      const options = await post('/api/auth/passkey/options', {});
+      let response;
+      try {
+        response = await usePasskey(options);
+      } catch (err) {
+        throw new Error(passkeyProblem(err));
+      }
+      await post('/api/auth/passkey/verify', { response, remember: Boolean(form.elements.remember?.checked) });
+      location.replace(nextPath());
+    } catch (err) {
+      if (form.isConnected) showError(form, { message: err.message });
+    } finally {
+      busy = false;
+    }
     return;
   }
   if (e.target.closest('[data-resend]') && !busy) {

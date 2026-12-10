@@ -7,6 +7,8 @@
  * wholesale on a price wiped a half-typed password.
  */
 
+import { passkeysSupported, createPasskey, usePasskey, passkeyProblem } from '/webauthn.js';
+
 let api;
 let toast;
 let me = null;
@@ -154,11 +156,12 @@ function wireMenu() {
 const CARDS = [
   ['profile', 'Profile'],
   ['password', 'Password'],
+  ['passkeys', 'Passkeys'],
   ['telegram', 'Telegram'],
   ['sessions', 'Signed-in devices'],
 ];
 
-const state = { telegram: null, sessions: null, code: null };
+const state = { telegram: null, sessions: null, code: null, passkeys: null, renaming: null, removing: null };
 let drawn = false;
 
 /** app.js's `render` for this view: draws the cards once per visit. */
@@ -173,6 +176,7 @@ export function renderAccountView() {
     </section>`,
   ).join('');
   for (const [key] of CARDS) card(key);
+  loadPasskeys();
   loadTelegram();
   loadSessions();
 }
@@ -180,6 +184,8 @@ export function renderAccountView() {
 /** Called when the view is left, so the next visit reads everything again. */
 export function leaveAccountView() {
   drawn = false;
+  state.renaming = null;
+  state.removing = null;
   stopCodeWatch();
 }
 
@@ -202,6 +208,51 @@ const DRAW = {
       ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
       ${actions('Change password')}
     </form>`,
+  passkeys: () => {
+    const list = state.passkeys;
+    const intro = `<p class="acct-note">A passkey signs you in with this device's fingerprint, face or PIN instead of your password. Synced passkeys (iCloud Keychain, Google Password Manager) work on your other devices too.</p>`;
+    if (!list) return `${intro}<p class="muted">Reading your passkeys...</p>`;
+    if (list.error) return `${intro}<p class="form__error">${esc(list.error)}</p>`;
+    const rows = list
+      .map((p) => {
+        if (state.renaming === p.id) {
+          return `<li class="acct-row" data-passkey-row="${p.id}">
+            <form class="acct-row__main acct-form" data-acct-form="rename" data-passkey-id="${p.id}" novalidate>
+              ${input({ name: 'name', label: 'Passkey name', value: p.name })}
+              <div class="form__actions">
+                <span class="form__error" data-form-error role="alert"></span>
+                <button class="btn btn--ghost btn--sm" type="button" data-passkey-cancel="${p.id}">Cancel</button>
+                <button class="btn btn--primary btn--sm" type="submit">Save name</button>
+              </div>
+            </form>
+          </li>`;
+        }
+        const actions =
+          state.removing === p.id
+            ? `<span class="acct-row__meta">Remove this passkey?</span>
+               <button class="btn btn--ghost btn--sm" type="button" data-passkey-cancel="${p.id}">Keep</button>
+               <button class="btn btn--danger btn--sm" type="button" data-passkey-remove-yes="${p.id}">Remove</button>`
+            : `<button class="btn btn--ghost btn--sm" type="button" data-passkey-rename="${p.id}">Rename</button>
+               <button class="btn btn--ghost btn--sm" type="button" data-passkey-remove="${p.id}">Remove</button>`;
+        return `<li class="acct-row" data-passkey-row="${p.id}">
+          <div class="acct-row__main">
+            <div class="acct-row__title">${esc(p.name)} <span class="chip">${p.synced ? 'Synced' : 'This device only'}</span></div>
+            <div class="acct-row__meta">Added ${esc(when(p.createdAt))}; ${p.lastUsedAt ? `last used ${esc(when(p.lastUsedAt))}` : 'not used yet'}</div>
+          </div>
+          <div class="acct-row__actions">${actions}</div>
+        </li>`;
+      })
+      .join('');
+    return `${intro}${list.length ? `<ul class="acct-list">${rows}</ul>` : '<p class="acct-note">No passkey yet.</p>'}
+      <div class="form__actions">
+        <span class="form__error" data-form-error role="alert"></span>
+        ${
+          passkeysSupported()
+            ? '<button class="btn btn--primary btn--sm" type="button" data-passkey-add>Add a passkey</button>'
+            : '<span class="muted">This browser cannot make passkeys.</span>'
+        }
+      </div>`;
+  },
   telegram: () => {
     const t = state.telegram;
     if (!t) return '<p class="muted">Reading your chats...</p>';
@@ -337,6 +388,110 @@ function showError(box, err) {
 
 /* ----------------------------------------------------------------- loads */
 
+async function loadPasskeys() {
+  try {
+    state.passkeys = await api('/api/me/passkeys');
+  } catch (err) {
+    state.passkeys = { error: err.message };
+  }
+  card('passkeys');
+}
+
+/* ---------------------------------------------------- confirm it is you */
+
+/**
+ * Adding or removing a passkey asks for proof from the last ten minutes. On
+ * the server's 403 (`reauth`), this window asks for the password - or a
+ * passkey - and the action runs again once it is given. Answers false when
+ * the reader closes it.
+ */
+function askReauth() {
+  const dlg = document.getElementById('account-dialog');
+  const withKey = passkeysSupported() && Array.isArray(state.passkeys) && state.passkeys.length > 0;
+  dlg.innerHTML = `<div class="modal__head"><h3 class="modal__title" id="account-dialog-title">Confirm it is you</h3></div>
+    <div class="modal__body">
+      <p class="acct-note">For your account's safety, enter your password${withKey ? ' or use a passkey' : ''} to go on.</p>
+      <form class="acct-form" data-reauth-form novalidate>
+        ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
+        <div class="form__actions">
+          <span class="form__error" data-form-error role="alert"></span>
+          <button class="btn btn--ghost btn--sm" type="button" data-reauth-cancel>Cancel</button>
+          ${withKey ? '<button class="btn btn--ghost btn--sm" type="button" data-reauth-passkey>Use a passkey</button>' : ''}
+          <button class="btn btn--primary btn--sm" type="submit">Confirm</button>
+        </div>
+      </form>
+    </div>`;
+  const back = document.activeElement;
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      dlg.removeEventListener('cancel', onCancel);
+      dlg.removeEventListener('click', onClick);
+      dlg.removeEventListener('submit', onSubmit);
+      if (dlg.open) dlg.close();
+      if (back?.isConnected) back.focus();
+      resolve(ok);
+    };
+    const form = dlg.querySelector('form');
+    let working = false;
+    const attempt = async (fn) => {
+      if (working) return;
+      working = true;
+      clearErrors(form);
+      try {
+        await fn();
+        finish(true);
+      } catch (err) {
+        showError(form, err);
+      } finally {
+        working = false;
+      }
+    };
+    const onCancel = (e) => {
+      e.preventDefault();
+      finish(false);
+    };
+    const onSubmit = (e) => {
+      e.preventDefault();
+      const password = new FormData(form).get('password');
+      attempt(() => api('/api/me/reauth', { method: 'POST', body: JSON.stringify({ password }) }));
+    };
+    const onClick = (e) => {
+      if (e.target.closest('[data-reauth-cancel]')) finish(false);
+      else if (e.target.closest('[data-reauth-passkey]')) {
+        attempt(async () => {
+          const options = await api('/api/me/reauth/passkey/options', { method: 'POST', body: '{}' });
+          let response;
+          try {
+            response = await usePasskey(options);
+          } catch (err) {
+            throw new Error(passkeyProblem(err));
+          }
+          await api('/api/me/reauth/passkey', { method: 'POST', body: JSON.stringify({ response }) });
+        });
+      }
+    };
+    dlg.addEventListener('cancel', onCancel);
+    dlg.addEventListener('click', onClick);
+    dlg.addEventListener('submit', onSubmit);
+    dlg.showModal();
+    form.querySelector('input')?.focus();
+  });
+}
+
+/** Runs `fn`, and once more after the reader confirms it is them, if asked. */
+async function withReauth(fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!(err.status === 403 && err.reauth)) throw err;
+    if (!(await askReauth())) return undefined;
+    return fn();
+  }
+}
+
 async function loadTelegram() {
   try {
     state.telegram = await api('/api/me/telegram');
@@ -406,6 +561,14 @@ async function once(key, el, fn) {
 }
 
 const FORMS = {
+  async rename(form) {
+    const id = form.dataset.passkeyId;
+    const name = new FormData(form).get('name');
+    state.passkeys = await api(`/api/me/passkeys/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+    state.renaming = null;
+    card('passkeys');
+    toast('Passkey renamed.');
+  },
   async profile(form) {
     const name = new FormData(form).get('name');
     me = { ...me, ...(await api('/api/me', { method: 'PATCH', body: JSON.stringify({ name }) })) };
@@ -447,6 +610,53 @@ export function wireAccountView() {
       if (box?.isConnected) showError(box, err);
     };
 
+    if (t.matches('[data-passkey-add]')) {
+      once('passkey-add', t, async () => {
+        try {
+          const list = await withReauth(async () => {
+            const options = await api('/api/me/passkeys/options', { method: 'POST', body: '{}' });
+            let response;
+            try {
+              response = await createPasskey(options);
+            } catch (err) {
+              throw new Error(passkeyProblem(err));
+            }
+            return api('/api/me/passkeys', { method: 'POST', body: JSON.stringify({ response }) });
+          });
+          if (!list) return;
+          state.passkeys = list;
+          card('passkeys');
+          toast('Passkey added. You can sign in with it now.');
+        } catch (err) {
+          fail(err);
+        }
+      });
+      return;
+    }
+    if (t.dataset.passkeyRename || t.dataset.passkeyRemove || t.dataset.passkeyCancel) {
+      state.renaming = t.dataset.passkeyRename ? Number(t.dataset.passkeyRename) : null;
+      state.removing = t.dataset.passkeyRemove ? Number(t.dataset.passkeyRemove) : null;
+      card('passkeys');
+      const row = document.querySelector(`[data-passkey-row="${CSS.escape(t.dataset.passkeyRename || t.dataset.passkeyRemove || t.dataset.passkeyCancel)}"]`);
+      row?.querySelector(state.renaming ? 'input' : 'button')?.focus();
+      return;
+    }
+    if (t.dataset.passkeyRemoveYes) {
+      const id = t.dataset.passkeyRemoveYes;
+      once(`passkey:${id}`, t, async () => {
+        try {
+          const list = await withReauth(() => api(`/api/me/passkeys/${id}`, { method: 'DELETE' }));
+          if (!list) return;
+          state.passkeys = list;
+          state.removing = null;
+          card('passkeys');
+          toast('Passkey removed.');
+        } catch (err) {
+          fail(err);
+        }
+      });
+      return;
+    }
     if (t.matches('[data-chat-code]')) {
       once('chat-code', t, async () => {
         try {

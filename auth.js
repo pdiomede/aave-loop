@@ -203,7 +203,7 @@ class TooMany extends Error {
   }
 }
 
-function limit(kind, who) {
+export function limit(kind, who) {
   const minutes = overLimit(kind, who);
   if (minutes) throw new TooMany(minutes);
 }

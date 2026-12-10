@@ -76,6 +76,7 @@ import {
 import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
 import { initAuth, authRouter, requireUser, sessionOf, startAuthSweeper, stopAuthSweeper } from './auth.js';
+import { passkeyRouter } from './passkeys.js';
 import { labelOf } from './lib/input.js';
 import { fmtDate, n2, qty } from './format.js';
 import { NETWORKS, NETWORK_META, networkOf, parseAddress, parseTxHash, walletName, walletNameError } from './lib/address.js';
@@ -278,6 +279,7 @@ app.use('/api', (_req, res, next) => {
 // stays open - it is printed on the landing page anyway - so an uptime
 // monitor needs no account.
 app.use('/api', authRouter);
+app.use('/api', passkeyRouter);
 app.use('/api', (req, res, next) => (req.path.toLowerCase() === '/version' ? next() : requireUser(req, res, next)));
 
 /* ---------------------------------------------------------------- helpers */
