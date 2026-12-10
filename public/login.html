@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in - ETH Roundtrip</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#9896ff" />
+    <meta name="robots" content="noindex, nofollow" />
+    <!-- Links in emails carry their token after the #, which no server sees;
+         nor should a page they open tell another site where it came from. -->
+    <meta name="referrer" content="no-referrer" />
+    <!-- No inline script, as on the ledger page: production's CSP admits an
+         inline script only by its hash. -->
+    <script src="/theme.js"></script>
+  </head>
+  <body class="auth-page">
+    <main class="auth">
+      <a class="brand auth__brand" href="/">
+        <img class="brand__mark" src="/ETHRoundtrip_logo_96.png" alt="" width="28" height="28" />
+        <span class="brand__name">ETH Roundtrip</span>
+      </a>
+      <!-- Every screen (sign in, sign up, check your inbox, confirm, forgot,
+           new password) is drawn here by login.js. -->
+      <section class="card auth__card" id="auth-mount" aria-live="polite">
+        <div class="card__body"><p class="muted">Loading...</p></div>
+      </section>
+      <p class="auth__foot muted"><a href="/">About ETH Roundtrip</a></p>
+    </main>
+    <script type="module" src="/login.js"></script>
+  </body>
+</html>

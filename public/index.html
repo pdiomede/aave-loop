@@ -15,7 +15,7 @@
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="theme-color" content="#9896ff" />
-    <!-- Behind basic auth, so nothing should try to index or preview it. -->
+    <!-- Behind sign-in, so nothing should try to index or preview it. -->
     <meta name="robots" content="noindex, nofollow" />
     <!-- A file, not an inline script: production's CSP admits inline scripts by
          hash, so every edit to one broke it until nginx was told the new hash.
@@ -46,6 +46,23 @@
           <span class="sr-only">Switch theme</span>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true" id="theme-icon"></svg>
         </button>
+        <!-- The signed-in reader's menu (public/account.js): who, Settings, Log out. -->
+        <div class="account" id="account">
+          <button class="btn btn--icon" id="account-button" type="button" title="Account" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
+            <span class="sr-only">Account</span>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+              <circle cx="12" cy="8.5" r="3.8" /><path d="M4.5 20.5c1.2-3.6 4.1-5.5 7.5-5.5s6.3 1.9 7.5 5.5" />
+            </svg>
+          </button>
+          <div class="account__menu" id="account-menu" role="menu" aria-labelledby="account-button" hidden>
+            <div class="account__who" role="presentation">
+              <div class="account__name" id="account-name"></div>
+              <div class="account__email" id="account-email"></div>
+            </div>
+            <a class="account__item" role="menuitem" href="#account" data-account-item="settings" tabindex="-1">Settings</a>
+            <button class="account__item" role="menuitem" type="button" data-account-item="signout" tabindex="-1">Log out</button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -180,6 +197,15 @@
               <div id="onchain-mount"></div>
             </div>
           </section>
+        </section>
+
+        <!-- Settings (public/account.js): reached from the account menu, not
+             the nav. `#account`, since `#settings` is an old name of Wallets. -->
+        <section id="view-account" hidden>
+          <div class="toolbar">
+            <h2 class="toolbar__title">Settings</h2>
+          </div>
+          <div id="account-mount"></div>
         </section>
       </div>
     </main>

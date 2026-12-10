@@ -65,7 +65,8 @@
           <span class="sr-only">Switch theme</span>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true" id="theme-icon"></svg>
         </button>
-        <a class="btn btn--ink btn--sm" href="/app">Use ETH Roundtrip</a>
+        <!-- The sign-in page sends a reader already signed in straight on to the ledger. -->
+        <a class="btn btn--ink btn--sm" href="/login">Sign in</a>
       </div>
     </header>
 
@@ -174,7 +175,7 @@
 
           <!-- Where the loop runs and what it buys, each mark named under it.
                Copies of the app's logos, in landing/ like the coins above: the
-               app's own sit behind the password. -->
+               app's own sit behind sign-in. -->
           <div class="coins coins--named">
             <span class="coins__label">Run the loop on</span>
             <!-- Each platform's own home page, in a new tab. -->
@@ -255,7 +256,7 @@
         <div class="shell">
           <h2 class="cta__title">Open the ledger.</h2>
           <p class="cta__sub cta__sub--oneline">
-            The app is private and asks for a password. If you do not have one, ask.
+            Each ledger is private to its own account. Sign in to open yours; if you do not have an account, ask.
           </p>
           <div class="hero__actions">
             <a class="btn btn--violet" href="/app">Use ETH Roundtrip</a>

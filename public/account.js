@@ -1,0 +1,509 @@
+/**
+ * The signed-in reader: the header's account menu and the Settings view
+ * (`#account`). Its own module, so app.js only adds a view and a call.
+ *
+ * Settings is drawn once per visit and each card then redraws only itself
+ * (`card(...)`): app.js calls `render` on every price, and a view redrawn
+ * wholesale on a price wiped a half-typed password.
+ */
+
+let api;
+let toast;
+let me = null;
+
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const when = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? '-'
+    : d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+/* ------------------------------------------------------------ the reader */
+
+/**
+ * Browser storage another account left: sort, filters, folded cards. Kept
+ * per browser, not per account, so the next reader of a shared computer
+ * opened on the last one's choices - and they say what was looked at. The
+ * theme is the browser's, not the account's, and stays.
+ */
+function forgetSavedChoices() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (/^(ethroundtrip|myaave)-/.test(key) && !/-theme$/.test(key)) localStorage.removeItem(key);
+    }
+  } catch {
+    /* blocked storage holds nothing to forget */
+  }
+}
+
+/**
+ * Reads who is signed in and fills the menu. Answers false when the page
+ * must start over: another account used this browser last, and app.js had
+ * already read that account's saved choices into its state.
+ */
+export async function initAccount(helpers) {
+  ({ api, toast } = helpers);
+  me = await api('/api/me');
+  let last = null;
+  try {
+    last = localStorage.getItem('ethroundtrip-user');
+  } catch {
+    /* nothing saved, nothing to compare */
+  }
+  if (last !== null && last !== String(me.id)) {
+    forgetSavedChoices();
+    try {
+      localStorage.setItem('ethroundtrip-user', String(me.id));
+    } catch {
+      /* ignore */
+    }
+    location.reload();
+    return false;
+  }
+  try {
+    localStorage.setItem('ethroundtrip-user', String(me.id));
+  } catch {
+    /* ignore */
+  }
+  drawWho();
+  wireMenu();
+  return true;
+}
+
+function drawWho() {
+  document.getElementById('account-name').textContent = me?.name ?? '';
+  document.getElementById('account-email').textContent = me?.email ?? '';
+}
+
+async function signOut() {
+  try {
+    await api('/api/auth/signout', { method: 'POST', body: '{}' });
+  } catch {
+    /* the cookie may already be gone; the sign-in page is the place either way */
+  }
+  forgetSavedChoices();
+  location.replace('/login');
+}
+
+/* ------------------------------------------------------------------ menu */
+
+function wireMenu() {
+  const button = document.getElementById('account-button');
+  const menu = document.getElementById('account-menu');
+  const items = () => [...menu.querySelectorAll('[role="menuitem"]')];
+
+  const open = (focusAt = 0) => {
+    menu.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    const list = items();
+    list.at(focusAt)?.focus();
+  };
+  const close = ({ focus = true } = {}) => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    if (focus) button.focus();
+  };
+
+  button.addEventListener('click', () => (menu.hidden ? open() : close()));
+  button.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      open(e.key === 'ArrowUp' ? -1 : 0);
+    }
+  });
+  menu.addEventListener('keydown', (e) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      list[(i + step + list.length) % list.length].focus();
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      list.at(e.key === 'Home' ? 0 : -1).focus();
+    } else if (e.key === 'Tab') {
+      close({ focus: false });
+    }
+  });
+  menu.addEventListener('click', (e) => {
+    const item = e.target.closest('[data-account-item]');
+    if (!item) return;
+    if (item.dataset.accountItem === 'signout') {
+      e.preventDefault();
+      close({ focus: false });
+      signOut();
+    } else {
+      // The link's own #account does the rest, through app.js's hashchange.
+      close({ focus: false });
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!menu.hidden && !e.target.closest('#account')) close({ focus: false });
+  });
+}
+
+/* -------------------------------------------------------------- Settings */
+
+const CARDS = [
+  ['profile', 'Profile'],
+  ['password', 'Password'],
+  ['telegram', 'Telegram'],
+  ['sessions', 'Signed-in devices'],
+];
+
+const state = { telegram: null, sessions: null, code: null };
+let drawn = false;
+
+/** app.js's `render` for this view: draws the cards once per visit. */
+export function renderAccountView() {
+  const mount = document.getElementById('account-mount');
+  if (drawn && mount.childElementCount) return;
+  drawn = true;
+  mount.innerHTML = CARDS.map(
+    ([key, title]) => `<section class="card" aria-labelledby="acct-${key}-title">
+      <div class="card__head"><h3 class="card__title" id="acct-${key}-title">${title}</h3></div>
+      <div class="card__body" id="acct-${key}"></div>
+    </section>`,
+  ).join('');
+  for (const [key] of CARDS) card(key);
+  loadTelegram();
+  loadSessions();
+}
+
+/** Called when the view is left, so the next visit reads everything again. */
+export function leaveAccountView() {
+  drawn = false;
+  stopCodeWatch();
+}
+
+const DRAW = {
+  profile: () => `
+    <form class="acct-form" data-acct-form="profile" novalidate>
+      ${input({ name: 'name', label: 'Name', value: me?.name ?? '', autocomplete: 'name' })}
+      <div class="field">
+        <div class="field__head"><span class="field__label">Email</span></div>
+        <div>${esc(me?.email)}</div>
+        <div class="field__hint">Your email cannot be changed here yet.</div>
+      </div>
+      ${actions('Save name')}
+    </form>`,
+  password: () => `
+    <p class="acct-note">Changing it signs out every other device signed in to this account. We email you to say it changed.</p>
+    <form class="acct-form" data-acct-form="password" novalidate>
+      ${input({ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' })}
+      ${input({ name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password', hint: 'At least 10 characters.' })}
+      ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
+      ${actions('Change password')}
+    </form>`,
+  telegram: () => {
+    const t = state.telegram;
+    if (!t) return '<p class="muted">Reading your chats...</p>';
+    if (t.error) return `<p class="form__error">${esc(t.error)}</p>`;
+    if (!t.bot) return `<p class="acct-note">${esc(t.reason || 'Telegram is not set up on this server.')}</p>`;
+    const chats = t.chats.length
+      ? `<ul class="acct-list">${t.chats
+          .map(
+            (c) => `<li class="acct-row" data-chat="${c.id}">
+          <div class="acct-row__main">
+            <div class="acct-row__title">${esc(c.title)}</div>
+            <div class="acct-row__meta">${c.kind === 'private' ? 'Private chat' : 'Group'}, linked ${esc(when(c.createdAt))}${
+              c.watching ? ' - /watch is on' : ''
+            }</div>
+          </div>
+          ${c.alerts ? '<span class="chip">Alerts go here</span>' : ''}
+          <div class="acct-row__actions">
+            ${c.alerts ? '' : `<button class="btn btn--ghost btn--sm" type="button" data-chat-alerts="${c.id}">Send alerts here</button>`}
+            <button class="btn btn--ghost btn--sm" type="button" data-chat-unlink="${c.id}">Unlink</button>
+          </div>
+        </li>`,
+          )
+          .join('')}</ul>`
+      : '<p class="acct-note">No chat is linked yet. Link one to get price alerts and to ask the bot about your positions.</p>';
+    const code = state.code
+      ? `<div class="acct-code" role="status">
+          <div>Send this to ${t.botName ? `<strong>@${esc(t.botName)}</strong>` : 'the bot'} within 10 minutes:</div>
+          <code>/start ${esc(state.code.code)}</code>
+          ${
+            state.code.privateUrl
+              ? `<div class="acct-code__links">
+                  <a class="btn btn--primary btn--sm" href="${esc(state.code.privateUrl)}" target="_blank" rel="noopener noreferrer">Open a private chat</a>
+                  <a class="btn btn--ghost btn--sm" href="${esc(state.code.groupUrl)}" target="_blank" rel="noopener noreferrer">Add to a group</a>
+                </div>`
+              : ''
+          }
+          <div class="muted">This page updates when the chat is linked.</div>
+        </div>`
+      : '';
+    return `${code}${chats}
+      <p class="acct-note">In a linked group, anyone in it can ask the bot for this account's positions.</p>
+      <div class="form__actions">
+        <span class="form__error" data-form-error role="alert"></span>
+        <button class="btn btn--primary btn--sm" type="button" data-chat-code>${t.chats.length ? 'Link another chat' : 'Link a chat'}</button>
+      </div>`;
+  },
+  sessions: () => {
+    const list = state.sessions;
+    if (!list) return '<p class="muted">Reading your devices...</p>';
+    if (list.error) return `<p class="form__error">${esc(list.error)}</p>`;
+    const others = list.filter((s) => !s.current).length;
+    return `<ul class="acct-list">${list
+      .map(
+        (s) => `<li class="acct-row" data-session="${s.id}">
+        <div class="acct-row__main">
+          <div class="acct-row__title">${esc(s.device)}${s.current ? ' <span class="chip">This device</span>' : ''}</div>
+          <div class="acct-row__meta">Last used ${esc(when(s.lastSeenAt))}${s.ip ? `, from ${esc(s.ip)}` : ''}; signed in ${esc(
+            when(s.createdAt),
+          )}${s.remember ? ', remembered' : ''}</div>
+        </div>
+        <div class="acct-row__actions">
+          <button class="btn btn--ghost btn--sm" type="button" data-session-revoke="${s.id}">${s.current ? 'Sign out' : 'Sign out device'}</button>
+        </div>
+      </li>`,
+      )
+      .join('')}</ul>
+      <div class="form__actions">
+        <span class="form__error" data-form-error role="alert"></span>
+        ${
+          others
+            ? `<button class="btn btn--ghost btn--sm" type="button" data-session-others>Sign out ${others} other device${others === 1 ? '' : 's'}</button>`
+            : '<span class="muted">No other device is signed in.</span>'
+        }
+      </div>`;
+  },
+};
+
+/** Redraws one card's body, putting focus back on the same kind of control. */
+function card(key) {
+  const body = document.getElementById(`acct-${key}`);
+  if (!body) return;
+  const had = body.contains(document.activeElement) ? document.activeElement : null;
+  const keyOf = had && [...had.attributes].find((a) => a.name.startsWith('data-') && a.name !== 'data-hint');
+  body.innerHTML = DRAW[key]();
+  if (!had) return;
+  const back =
+    (keyOf && body.querySelector(`[${keyOf.name}="${CSS.escape(keyOf.value)}"]`)) ||
+    body.querySelector('button, a[href], input') ||
+    null;
+  back?.focus();
+}
+
+function input({ name, label, type = 'text', value = '', autocomplete = 'off', hint = '' }) {
+  const id = `acct-f-${name}`;
+  return `<div class="field" data-field="${name}">
+    <div class="field__head"><label class="field__label" for="${id}">${esc(label)}</label></div>
+    <div class="control"><input id="${id}" name="${name}" type="${type}" value="${esc(value)}"
+      autocomplete="${autocomplete}" aria-describedby="${id}-hint" spellcheck="false" /></div>
+    <div class="field__hint" id="${id}-hint" data-hint="${name}" data-base="${esc(hint)}">${esc(hint)}</div>
+  </div>`;
+}
+
+const actions = (label) => `<div class="form__actions">
+    <span class="form__error" data-form-error role="alert"></span>
+    <button class="btn btn--primary btn--sm" type="submit">${esc(label)}</button>
+  </div>`;
+
+function clearErrors(box) {
+  for (const wrap of box.querySelectorAll('.field.is-invalid')) {
+    wrap.classList.remove('is-invalid');
+    wrap.querySelector('input')?.removeAttribute('aria-invalid');
+    const hint = wrap.querySelector('[data-hint]');
+    hint.textContent = hint.dataset.base ?? '';
+  }
+  const general = box.querySelector('[data-form-error]');
+  if (general) general.textContent = '';
+}
+
+function showError(box, err) {
+  const wrap = err.field ? box.querySelector(`[data-field="${err.field}"]`) : null;
+  if (wrap) {
+    wrap.classList.add('is-invalid');
+    wrap.querySelector('[data-hint]').textContent = err.message;
+    const control = wrap.querySelector('input');
+    control.setAttribute('aria-invalid', 'true');
+    control.focus();
+  } else {
+    const general = box.querySelector('[data-form-error]');
+    if (general) general.textContent = err.message;
+    else toast(err.message);
+  }
+}
+
+/* ----------------------------------------------------------------- loads */
+
+async function loadTelegram() {
+  try {
+    state.telegram = await api('/api/me/telegram');
+  } catch (err) {
+    state.telegram = { error: err.message };
+  }
+  card('telegram');
+}
+
+async function loadSessions() {
+  try {
+    state.sessions = await api('/api/me/sessions');
+  } catch (err) {
+    state.sessions = { error: err.message };
+  }
+  card('sessions');
+}
+
+/**
+ * While a link code is on screen, asks every few seconds whether a chat came
+ * in with it, and stops at its expiry or on leaving the view.
+ */
+let codeTimer = null;
+function stopCodeWatch() {
+  clearInterval(codeTimer);
+  codeTimer = null;
+}
+function watchCode() {
+  stopCodeWatch();
+  const before = state.telegram?.chats?.length ?? 0;
+  codeTimer = setInterval(async () => {
+    if (!state.code || Date.now() > Date.parse(state.code.expiresAt)) {
+      state.code = null;
+      stopCodeWatch();
+      card('telegram');
+      return;
+    }
+    try {
+      const t = await api('/api/me/telegram');
+      if (t.chats.length > before) {
+        state.telegram = t;
+        state.code = null;
+        stopCodeWatch();
+        card('telegram');
+        toast(`Linked ${t.chats.at(-1)?.title ?? 'the chat'}.`);
+      }
+    } catch {
+      /* asked again on the next tick */
+    }
+  }, 4000);
+}
+
+/* --------------------------------------------------------------- actions */
+
+const busy = new Set();
+
+async function once(key, el, fn) {
+  if (busy.has(key)) return;
+  busy.add(key);
+  el?.setAttribute('aria-disabled', 'true');
+  try {
+    await fn();
+  } finally {
+    busy.delete(key);
+    el?.removeAttribute('aria-disabled');
+  }
+}
+
+const FORMS = {
+  async profile(form) {
+    const name = new FormData(form).get('name');
+    me = { ...me, ...(await api('/api/me', { method: 'PATCH', body: JSON.stringify({ name }) })) };
+    drawWho();
+    toast('Name saved.');
+  },
+  async password(form) {
+    const v = Object.fromEntries(new FormData(form));
+    await api('/api/me/password', { method: 'POST', body: JSON.stringify(v) });
+    form.reset();
+    toast('Password changed. Other devices are signed out.');
+    loadSessions();
+  },
+};
+
+/** Wired once by app.js: Settings' own submits and clicks. */
+export function wireAccountView() {
+  const mount = document.getElementById('account-mount');
+  mount.addEventListener('submit', (e) => {
+    const form = e.target.closest('[data-acct-form]');
+    if (!form) return;
+    e.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    once(`form:${form.dataset.acctForm}`, button, async () => {
+      clearErrors(form);
+      try {
+        await FORMS[form.dataset.acctForm](form);
+      } catch (err) {
+        if (form.isConnected) showError(form, err);
+      }
+    });
+  });
+
+  mount.addEventListener('click', (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    const box = t.closest('.card__body');
+    const fail = (err) => {
+      if (box?.isConnected) showError(box, err);
+    };
+
+    if (t.matches('[data-chat-code]')) {
+      once('chat-code', t, async () => {
+        try {
+          state.code = await api('/api/me/telegram/code', { method: 'POST', body: '{}' });
+          card('telegram');
+          watchCode();
+        } catch (err) {
+          fail(err);
+        }
+      });
+    } else if (t.dataset.chatAlerts) {
+      once(`chat:${t.dataset.chatAlerts}`, t, async () => {
+        try {
+          state.telegram = { ...state.telegram, ...(await api(`/api/me/telegram/${t.dataset.chatAlerts}/alerts`, { method: 'PUT', body: '{}' })) };
+          card('telegram');
+          toast('Alerts will go to that chat.');
+        } catch (err) {
+          fail(err);
+        }
+      });
+    } else if (t.dataset.chatUnlink) {
+      once(`chat:${t.dataset.chatUnlink}`, t, async () => {
+        try {
+          state.telegram = { ...state.telegram, ...(await api(`/api/me/telegram/${t.dataset.chatUnlink}`, { method: 'DELETE' })) };
+          card('telegram');
+          toast('Chat unlinked.');
+        } catch (err) {
+          fail(err);
+        }
+      });
+    } else if (t.dataset.sessionRevoke) {
+      const id = Number(t.dataset.sessionRevoke);
+      const current = state.sessions?.find?.((s) => s.id === id)?.current;
+      once(`session:${id}`, t, async () => {
+        try {
+          await api(`/api/me/sessions/${id}`, { method: 'DELETE' });
+          if (current) {
+            forgetSavedChoices();
+            location.replace('/login');
+            return;
+          }
+          await loadSessions();
+          toast('That device is signed out.');
+        } catch (err) {
+          fail(err);
+        }
+      });
+    } else if (t.matches('[data-session-others]')) {
+      once('session-others', t, async () => {
+        try {
+          const r = await api('/api/me/sessions', { method: 'DELETE' });
+          await loadSessions();
+          toast(`${r.revoked} device${r.revoked === 1 ? '' : 's'} signed out.`);
+        } catch (err) {
+          fail(err);
+        }
+      });
+    }
+  });
+}

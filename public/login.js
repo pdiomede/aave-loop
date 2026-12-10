@@ -1,0 +1,313 @@
+/**
+ * The sign-in page: sign in, sign up, confirm an email, forgot and reset a
+ * password, and an account's first password from a setup link. One page and
+ * one mount; the screen is picked from the address.
+ *
+ * Links in emails carry their token in the fragment (`/login#verify=...`),
+ * which no server and no proxy log ever sees. It is read once, then wiped from
+ * the address bar and the history entry, so Back or a shared screenshot does
+ * not hold a working link.
+ */
+
+const mount = document.getElementById('auth-mount');
+
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// A view of the ledger, carried here in the fragment by the server's redirect
+// from /app#stats (a redirect keeps the fragment, but sends no `next`).
+const LEDGER_VIEWS = ['trades', 'stats', 'alerts', 'wallets', 'account'];
+let viewAsked = null;
+
+/** Where to go once signed in: only a page of this ledger, never another site. */
+function nextPath() {
+  const raw = new URLSearchParams(location.search).get('next') || (viewAsked ? `/app#${viewAsked}` : '');
+  // `/app` or `/`, with an optional view (#stats). Anything else - another
+  // origin, `//evil.example`, a path with a query - falls back to /app, or the
+  // sign-in page became a way to bounce a reader anywhere.
+  return /^\/(app)?(#[a-z]{1,20})?$/.test(raw) ? raw : '/app';
+}
+
+let token = null;
+let tokenKind = null;
+let registration = false;
+let busy = false;
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || 'Something went wrong. Try again.');
+    err.field = data.field;
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+/* ---------------------------------------------------------------- markup */
+
+function input({ name, label, type = 'text', autocomplete = 'off', value = '', hint = '' }) {
+  const id = `a-${name}`;
+  return `<div class="field" data-field="${name}">
+    <div class="field__head"><label class="field__label" for="${id}">${esc(label)}</label></div>
+    <div class="control"><input id="${id}" name="${name}" type="${type}" value="${esc(value)}"
+      autocomplete="${autocomplete}" aria-describedby="${id}-hint" spellcheck="false" required /></div>
+    <div class="field__hint" id="${id}-hint" data-hint="${name}">${esc(hint)}</div>
+  </div>`;
+}
+
+const PASSWORD_HINT = 'At least 10 characters.';
+
+const SCREENS = {
+  signin: () => `
+    <div class="card__head"><h1 class="card__title">Sign in</h1></div>
+    <form class="card__body auth__form" data-form="signin" novalidate>
+      ${input({ name: 'email', label: 'Email', type: 'email', autocomplete: 'username' })}
+      ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
+      <label class="auth__check"><input type="checkbox" name="remember" /> Remember me on this device for 30 days</label>
+      <p class="form__error" data-form-error role="alert"></p>
+      <button class="btn btn--primary auth__submit" type="submit">Sign in</button>
+      <div class="auth__links">
+        <a href="#forgot" data-go="forgot">Forgot password?</a>
+        ${registration ? '<a href="#register" data-go="register">Create an account</a>' : ''}
+      </div>
+    </form>`,
+  register: () => `
+    <div class="card__head"><h1 class="card__title">Create an account</h1></div>
+    <form class="card__body auth__form" data-form="register" novalidate>
+      ${input({ name: 'name', label: 'Name', autocomplete: 'name' })}
+      ${input({ name: 'email', label: 'Email', type: 'email', autocomplete: 'email' })}
+      ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'new-password', hint: PASSWORD_HINT })}
+      ${input({ name: 'confirm', label: 'Password again', type: 'password', autocomplete: 'new-password' })}
+      <p class="form__error" data-form-error role="alert"></p>
+      <button class="btn btn--primary auth__submit" type="submit">Create account</button>
+      <div class="auth__links"><a href="#signin" data-go="signin">I have an account</a></div>
+    </form>`,
+  inbox: (d = {}) => `
+    <div class="card__head"><h1 class="card__title">Check your inbox</h1></div>
+    <div class="card__body auth__form">
+      <p>${esc(d.message || 'If that address can be used, an email is on its way.')}</p>
+      <p class="muted">It can take a minute; look in spam too. The link works once.</p>
+      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
+    </div>`,
+  verify: () => `
+    <div class="card__head"><h1 class="card__title">Confirm your email</h1></div>
+    <form class="card__body auth__form" data-form="verify" novalidate>
+      <p class="muted">Enter the password you chose when you signed up. It confirms this sign-up is yours.</p>
+      ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
+      <p class="form__error" data-form-error role="alert"></p>
+      <button class="btn btn--primary auth__submit" type="submit">Confirm and sign in</button>
+    </form>`,
+  forgot: () => `
+    <div class="card__head"><h1 class="card__title">Forgot your password?</h1></div>
+    <form class="card__body auth__form" data-form="forgot" novalidate>
+      <p class="muted">We will email you a link to choose a new one. It works for 30 minutes.</p>
+      ${input({ name: 'email', label: 'Email', type: 'email', autocomplete: 'username' })}
+      <p class="form__error" data-form-error role="alert"></p>
+      <button class="btn btn--primary auth__submit" type="submit">Send the link</button>
+      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
+    </form>`,
+  reset: () => `
+    <div class="card__head"><h1 class="card__title">${tokenKind === 'setup' ? 'Choose your password' : 'Choose a new password'}</h1></div>
+    <form class="card__body auth__form" data-form="reset" novalidate>
+      ${tokenKind === 'reset' ? '<p class="muted">Every device signed in to this account will be signed out.</p>' : ''}
+      ${input({ name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password', hint: PASSWORD_HINT })}
+      ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
+      <p class="form__error" data-form-error role="alert"></p>
+      <button class="btn btn--primary auth__submit" type="submit">Save password</button>
+    </form>`,
+  unverified: (d = {}) => `
+    <div class="card__head"><h1 class="card__title">Confirm your email first</h1></div>
+    <div class="card__body auth__form">
+      <p>Your account is waiting for you to confirm <strong>${esc(d.email)}</strong>, with the link we emailed you.</p>
+      <p class="muted">No email? We can send a new link.</p>
+      <p class="form__error" data-form-error role="alert"></p>
+      <button class="btn btn--primary auth__submit" type="button" data-resend>Send a new link</button>
+      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
+    </div>`,
+};
+
+let screen = 'signin';
+let screenData = {};
+
+function show(name, data = {}, { note = '' } = {}) {
+  screen = name;
+  screenData = data;
+  mount.innerHTML = SCREENS[name](data);
+  if (note) {
+    const body = mount.querySelector('.card__body');
+    body?.insertAdjacentHTML('afterbegin', `<p class="auth__note" role="status">${esc(note)}</p>`);
+  }
+  document.title = `${mount.querySelector('.card__title')?.textContent ?? 'Sign in'} - ETH Roundtrip`;
+  mount.querySelector('input:not([type="checkbox"]), button')?.focus();
+}
+
+/* ----------------------------------------------------------------- errors */
+
+function clearErrors(form) {
+  for (const wrap of form.querySelectorAll('.field.is-invalid')) {
+    wrap.classList.remove('is-invalid');
+    wrap.querySelector('input')?.removeAttribute('aria-invalid');
+  }
+  for (const hint of form.querySelectorAll('[data-hint]')) hint.textContent = hint.dataset.base ?? '';
+  const general = form.querySelector('[data-form-error]');
+  if (general) general.textContent = '';
+}
+
+/** On the field the server named, else under the form. */
+function showError(form, err) {
+  const wrap = err.field ? form.querySelector(`[data-field="${err.field}"]`) : null;
+  if (wrap) {
+    const hint = wrap.querySelector('[data-hint]');
+    hint.dataset.base ??= hint.textContent;
+    hint.textContent = err.message;
+    wrap.classList.add('is-invalid');
+    const control = wrap.querySelector('input');
+    control.setAttribute('aria-invalid', 'true');
+    control.focus();
+  } else {
+    const general = form.querySelector('[data-form-error]');
+    if (general) general.textContent = err.message;
+  }
+}
+
+const values = (form) => Object.fromEntries(new FormData(form));
+
+/* ---------------------------------------------------------------- actions */
+
+const ACTIONS = {
+  async signin(form) {
+    const v = values(form);
+    try {
+      await post('/api/auth/signin', { email: v.email, password: v.password, remember: Boolean(v.remember) });
+    } catch (err) {
+      if (err.data?.unverified) {
+        // Kept for the resend, which asks for the password a new link carries.
+        show('unverified', { email: v.email, password: v.password });
+        return;
+      }
+      throw err;
+    }
+    location.replace(nextPath());
+  },
+  async register(form) {
+    const v = values(form);
+    const r = await post('/api/auth/register', v);
+    show('inbox', { message: r.message });
+  },
+  async verify(form) {
+    const v = values(form);
+    const r = await post('/api/auth/verify', { token, password: v.password });
+    token = null;
+    if (r.user) location.replace(nextPath());
+    else show('signin', {}, { note: 'Your email is confirmed. Sign in.' });
+  },
+  async forgot(form) {
+    const r = await post('/api/auth/forgot', values(form));
+    show('inbox', { message: r.message });
+  },
+  async reset(form) {
+    const v = values(form);
+    await post('/api/auth/reset', { token, password: v.password, confirm: v.confirm });
+    token = null;
+    show('signin', {}, { note: 'Your password is saved. Sign in with it.' });
+  },
+};
+
+mount.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form[data-form]');
+  if (!form) return;
+  e.preventDefault();
+  if (busy) return;
+  busy = true;
+  const button = form.querySelector('[type="submit"]');
+  button?.setAttribute('aria-disabled', 'true');
+  clearErrors(form);
+  try {
+    await ACTIONS[form.dataset.form](form);
+  } catch (err) {
+    if (form.isConnected) showError(form, err);
+  } finally {
+    busy = false;
+    button?.removeAttribute('aria-disabled');
+  }
+});
+
+mount.addEventListener('click', async (e) => {
+  const go = e.target.closest('[data-go]');
+  if (go) {
+    e.preventDefault();
+    show(go.dataset.go);
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    return;
+  }
+  if (e.target.closest('[data-resend]') && !busy) {
+    busy = true;
+    const box = mount.querySelector('.card__body');
+    try {
+      const r = await post('/api/auth/resend', { email: screenData.email, password: screenData.password });
+      show('inbox', { message: r.message });
+    } catch (err) {
+      showError(box, err);
+    } finally {
+      busy = false;
+    }
+  }
+});
+
+/* ------------------------------------------------------------------ start */
+
+/**
+ * Reads the fragment: a link's token, a screen, or the ledger view to return
+ * to. Run on load and on every change of fragment, since a link from an email
+ * pasted into a tab already on this page changes only the fragment, and the
+ * page went on showing Sign in with the token left in the address bar.
+ */
+function readFragment() {
+  const m = /^#(verify|reset|setup)=([\w-]{20,100})$/.exec(location.hash);
+  if (m) {
+    [, tokenKind, token] = m;
+    // Off the address bar and out of the history entry before anything else.
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    return 'token';
+  }
+  const asked = location.hash.replace(/^#/, '');
+  if (LEDGER_VIEWS.includes(asked)) viewAsked = asked;
+  return asked;
+}
+
+window.addEventListener('hashchange', () => {
+  const asked = readFragment();
+  if (asked === 'token') show(tokenKind === 'verify' ? 'verify' : 'reset');
+  else if (asked === 'forgot' || asked === 'signin' || (asked === 'register' && registration)) show(asked);
+});
+
+async function start() {
+  const asked = readFragment();
+  let state = { registration: false, signedIn: false };
+  try {
+    const res = await fetch('/api/auth/state', { cache: 'no-store' });
+    if (res.ok) state = await res.json();
+  } catch {
+    /* drawn as closed; signing in still works */
+  }
+  registration = Boolean(state.registration);
+  if (token) {
+    show(tokenKind === 'verify' ? 'verify' : 'reset');
+    return;
+  }
+  if (state.signedIn) {
+    location.replace(nextPath());
+    return;
+  }
+  show(asked === 'forgot' || (asked === 'register' && registration) ? asked : 'signin');
+}
+
+start();

@@ -4530,3 +4530,214 @@ th[aria-sort="ascending"] .th-sort__caret {
     right: 0;
   }
 }
+
+/* ------------------------------------------------------------ sign-in page */
+
+/* public/login.html: one card in the middle, every screen drawn into it. */
+.auth {
+  width: min(420px, calc(100% - 32px));
+  margin: 10vh auto 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.auth__brand {
+  align-self: center;
+}
+
+.auth__brand .brand__mark {
+  width: 28px;
+  height: 28px;
+}
+
+.auth__card .card__title {
+  margin: 0;
+}
+
+.auth__form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.auth__form p {
+  margin: 0;
+}
+
+.auth__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.auth__submit {
+  width: 100%;
+  justify-content: center;
+}
+
+.auth__links {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.auth__note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-btn);
+  background: var(--positive-soft);
+  color: var(--positive-on-soft);
+  font-size: 13.5px;
+}
+
+.auth__foot {
+  text-align: center;
+  font-size: 13px;
+  margin: 0;
+}
+
+/* ------------------------------------------------------------ account menu */
+
+/* After the theme switch, the header's last item; its list drops below it,
+   right-aligned so it never runs off the screen's edge. */
+.account {
+  position: relative;
+  flex: none;
+}
+
+.account__menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 6px;
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--ring-raised);
+  z-index: 60;
+}
+
+.account__who {
+  padding: 8px 10px 10px;
+  margin-bottom: 4px;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+
+.account__name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.account__email {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account__item {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.account__item:hover,
+.account__item:focus-visible {
+  background: var(--surface-sunken);
+  color: var(--text);
+  outline: none;
+}
+
+/* ---------------------------------------------------------- Settings view */
+
+.acct-form {
+  display: grid;
+  gap: 14px;
+  max-width: 440px;
+}
+
+.acct-form .form__actions {
+  justify-content: flex-start;
+}
+
+.acct-note {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  max-width: 64ch;
+}
+
+.acct-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.acct-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 0;
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
+
+.acct-row:first-child {
+  box-shadow: none;
+}
+
+.acct-row__main {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.acct-row__title {
+  font-weight: 500;
+}
+
+.acct-row__meta {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.acct-row__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.acct-code {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-field);
+  background: var(--surface-sunken);
+  font-size: 13.5px;
+}
+
+.acct-code code {
+  font-size: 14px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.acct-code__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

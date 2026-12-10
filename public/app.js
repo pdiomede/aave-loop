@@ -46,6 +46,7 @@ import {
   statusLabel,
 } from '/lib/calc.js';
 import { tradesCsv, csvFileName } from '/lib/csv.js';
+import { initAccount, renderAccountView, leaveAccountView, wireAccountView } from '/account.js';
 import { statementPdf, statementFileName, closedTrades } from '/lib/statement.js';
 import {
   EARLIEST_DATE,
@@ -1213,6 +1214,11 @@ async function api(path, options = {}) {
   });
   if (res.status === 204) return null;
   const body = await res.json().catch(() => ({}));
+  // Signed out underneath the page - the session expired, or was ended from
+  // another device - so to sign-in, coming back to this view after.
+  if (res.status === 401 && body.auth) {
+    location.assign(`/login?next=${encodeURIComponent(location.pathname + location.hash)}`);
+  }
   if (!res.ok) {
     const err = new Error(body.error || 'Request failed.');
     err.field = body.field;
@@ -6828,6 +6834,11 @@ function render() {
   // the band stood blank above "Reading your trades" - and above "Could not
   // load" for good - with the folder jumping in under it on load.
   document.querySelector('.hero').hidden = state.view !== 'trades' || !state.loaded || state.loadFailed;
+  // Settings needs no ledger, and draws itself once per visit (account.js).
+  if (state.view === 'account') {
+    renderAccountView();
+    return;
+  }
   if (state.loadFailed) {
     document.getElementById('hero-stats').innerHTML = '';
     if (state.view === 'alerts') renderAlerts();
@@ -7267,7 +7278,13 @@ function alertDialogBody(t, d, a) {
     ? `<p class="modal__note">We will send this to
         <strong>${esc(cfg.chatName)}</strong> on Telegram once, when ${market} reaches this price.
         It will read:</p>`
-    : `<p class="modal__note"><span class="chip chip--warn">not connected</span>
+    : cfg?.bot && !cfg.linked
+      ? // The bot works; this account has no chat for it yet, which the
+        // reader fixes in Settings, not the server's owner in config.env.
+        `<p class="modal__note"><span class="chip chip--warn">not linked</span>
+        No Telegram chat is linked to your account. The goal is still saved, and will be sent once you
+        <a href="#account" data-to-settings>link a chat in Settings</a>.</p>`
+      : `<p class="modal__note"><span class="chip chip--warn">not connected</span>
         ${esc(cfg?.reason || 'Nothing is configured to send an alert.')}
         The goal is still saved, and will be sent once ${esc(cfg?.file || 'config.env')} is filled in.</p>`;
 
@@ -7747,7 +7764,8 @@ function toast(message) {
 
 /* ------------------------------------------------------------------ views */
 
-const VIEWS = ['trades', 'stats', 'alerts', 'wallets'];
+// `account` is Settings, opened from the account menu rather than the nav.
+const VIEWS = ['trades', 'stats', 'alerts', 'wallets', 'account'];
 
 /**
  * `#summary` is what the Stats view was called before it had year tabs, and
@@ -7773,6 +7791,7 @@ function viewFromHash() {
  * tiles belongs to both views, so only the panels below it change.
  */
 function setView(view, { updateHash = true } = {}) {
+  if (state.view === 'account' && view !== 'account') leaveAccountView();
   state.view = VIEWS.includes(view) ? view : 'trades';
 
   for (const name of VIEWS) {
@@ -8194,6 +8213,13 @@ function wire() {
     }
 
     if (e.target.closest('[data-close-alert]')) {
+      closeAlertDialog();
+      return;
+    }
+
+    // The window's link to Settings: the hash moves the view under it, and the
+    // window would otherwise stay open on top.
+    if (e.target.closest('[data-to-settings]')) {
       closeAlertDialog();
       return;
     }
@@ -8755,6 +8781,15 @@ async function boot() {
   applyTheme(document.documentElement.dataset.theme || 'light', { persist: false });
   followSystemTheme();
   trackHeaderHeight();
+  // Who is signed in, first: a different account from the last one here
+  // means this page read that one's saved sort and filters, and starts over
+  // without them. A 401 has already sent the page to sign in.
+  try {
+    if (!(await initAccount({ api, toast }))) return;
+  } catch (err) {
+    if (err.status === 401) return;
+  }
+  wireAccountView();
   wire();
   // Not awaited, for the same reason the ticker below is not: the number in
   // the markup is stamped at release and is already right, so this only ever
