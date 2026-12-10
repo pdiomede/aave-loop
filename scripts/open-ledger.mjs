@@ -7,7 +7,9 @@
  * the schema is brought up to date first, as the server would.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { fileURLToPath } from 'node:url';
 import { setting } from '../env.js';
 
@@ -16,7 +18,39 @@ export function fail(message) {
   process.exit(1);
 }
 
-export async function openLedger(script) {
+/**
+ * True for a ledger the v4 server has not opened yet: no accounts table, or
+ * wallets without owners. Opening it through db.js upgrades it, and the
+ * version before 4.0.0 can no longer save a trade or a wallet after that.
+ */
+function beforeAccounts(file) {
+  let probe;
+  try {
+    probe = new Database(file, { readonly: true, fileMustExist: true });
+    const users = probe.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+    const owned = probe.pragma('table_info(wallets)').some((c) => c.name === 'user_id');
+    return !users || !owned;
+  } catch (err) {
+    refuseOpen(err, file);
+  } finally {
+    probe?.close();
+  }
+}
+
+function refuseOpen(err, file) {
+  if (err?.code === 'SQLITE_NOTADB') fail(`${file} is not a ledger (not an SQLite database). Check ETHROUNDTRIP_DB.`);
+  if (err?.code === 'SQLITE_BUSY' || err?.code === 'SQLITE_LOCKED') {
+    fail(`The ledger is busy: another program held it too long. Try again, or stop the service first. Nothing was written.`);
+  }
+}
+
+/**
+ * `preview`: the caller writes nothing (a dry run, a list). A ledger from
+ * before 4.0.0 is then copied and the copy opened, so the upgrade db.js does
+ * on opening is not done to the real one either: a dry run that upgraded it
+ * broke the old version still serving it, while saying nothing was written.
+ */
+export async function openLedger(script, { preview = false } = {}) {
   const dbFile = setting('DB') || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'myaave.db');
   if (!fs.existsSync(dbFile)) fail(`No database at ${dbFile}. Set ETHROUNDTRIP_DB to the ledger's path.`);
   const unwritable = () =>
@@ -30,11 +64,22 @@ export async function openLedger(script) {
   } catch {
     unwritable();
   }
+  let copied = null;
+  if (preview && beforeAccounts(dbFile)) {
+    copied = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ethroundtrip-preview-')), 'ledger.db');
+    const src = new Database(dbFile, { readonly: true });
+    await src.backup(copied);
+    src.close();
+    process.env.ETHROUNDTRIP_DB = copied;
+    process.on('exit', () => fs.rmSync(path.dirname(copied), { recursive: true, force: true }));
+    console.log('This ledger is from before 4.0.0, so this ran on a copy of it, brought up to date there; the ledger itself was not opened for writing.\n');
+  }
   try {
     const mod = await import('../db.js');
-    return { ...mod, dbFile };
+    return { ...mod, dbFile, copied };
   } catch (err) {
     if (err?.code === 'SQLITE_READONLY' || err?.code === 'SQLITE_CANTOPEN') unwritable();
+    refuseOpen(err, dbFile);
     throw err;
   }
 }

@@ -38,7 +38,7 @@ if (args.help || !command) {
 if (!COMMANDS.includes(command)) fail(`Unknown command "${command}". Try --help.`);
 if (extra.length) fail(`Unknown argument "${extra[0]}". Try --help.`);
 
-const { db } = await openLedger('account.mjs');
+const { db } = await openLedger('account.mjs', { preview: command === 'list' });
 const { normalEmail, cleanName, issueToken, revokeSessions } = await import('../auth.js');
 const { accountConfig } = await import('../config.js');
 
@@ -65,8 +65,15 @@ const pl = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 switch (command) {
   case 'list': {
     const users = db.prepare('SELECT * FROM users ORDER BY id').all();
+    // Said whether or not there are accounts: a ledger not claimed yet, the
+    // cutover's own state, answered only "No accounts yet.".
+    const ownerless = ['trade', 'wallet']
+      .map((t) => [t, db.prepare(`SELECT COUNT(*) AS n FROM ${t}s WHERE user_id IS NULL`).get().n])
+      .filter(([, k]) => k)
+      .map(([t, k]) => pl(k, t));
+    const orphanLine = ownerless.length ? `\n${ownerless.join(' and ')} with no owner: run scripts/claim-legacy.mjs.` : '';
     if (!users.length) {
-      console.log('No accounts yet.');
+      console.log(`No accounts yet.${orphanLine}`);
       break;
     }
     const now = nowISO();
@@ -81,8 +88,7 @@ switch (command) {
           `${db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?').get(u.id, now).n} signed in`,
       );
     }
-    const orphans = db.prepare('SELECT COUNT(*) AS n FROM trades WHERE user_id IS NULL').get().n;
-    if (orphans) console.log(`\n${orphans} trade${orphans === 1 ? ' has' : 's have'} no owner: run scripts/claim-legacy.mjs.`);
+    if (orphanLine) console.log(orphanLine);
     break;
   }
   case 'create': {
@@ -110,6 +116,9 @@ switch (command) {
     const ended = db
       .transaction(() => {
         db.prepare('UPDATE users SET disabled_at = ?, updated_at = ? WHERE id = ?').run(nowISO(), nowISO(), u.id);
+        // Every link it had is void, so one that leaked is no way back in
+        // after `enable` either.
+        db.prepare('UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(nowISO(), u.id);
         return revokeSessions(u.id);
       })
       .immediate();

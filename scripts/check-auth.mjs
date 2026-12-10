@@ -442,7 +442,16 @@ await check('account.mjs disable signs an account out everywhere and keeps it ou
   assert.equal(off.status, 0, off.stderr);
   assert.equal((await b.call('GET', '/api/me')).status, 401);
   assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'off@example.com', password: PW })).status, 403);
+  // A link printed before the switch-off is void: it set a password while
+  // the account was off, and that password opened it once it was on again.
+  const link = script('account.mjs', ['setup-link', '--email', 'off@example.com']);
+  assert.equal(link.status, 1, 'no link for an account that is off');
   assert.equal(script('account.mjs', ['enable', '--email', 'off@example.com']).status, 0);
+  const early = tokenIn(script('account.mjs', ['setup-link', '--email', 'off@example.com']).stdout.trim().split('\n').pop());
+  assert.equal(script('account.mjs', ['disable', '--email', 'off@example.com']).status, 0);
+  assert.equal((await browser().call('POST', '/api/auth/reset', { token: early, password: 'set while off', confirm: 'set while off' })).status, 400);
+  assert.equal(script('account.mjs', ['enable', '--email', 'off@example.com']).status, 0);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'off@example.com', password: 'set while off' })).status, 401);
   assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'off@example.com', password: PW })).status, 200);
 });
 
@@ -681,10 +690,15 @@ await check('claim-legacy gives the ownerless rows to one account, a dry run wri
   assert.equal(look.prepare('SELECT COUNT(*) AS n FROM telegram_watch').get().n, 1, '/watch carried across');
   assert.equal(look.prepare('SELECT watch FROM bot_state WHERE id = 1').get().watch, 0, 'and the old switch off, so nothing reports twice');
 
+  // The owner unlinks the group; a rerun, which claims nothing, must not
+  // link it again for its members to ask for the owner's positions.
+  const rw = new Database(legacy);
+  rw.prepare("DELETE FROM telegram_links WHERE chat_id = '-100'").run();
+  rw.close();
   const rerun = run('--apply');
   assert.equal(rerun.status, 0, rerun.stderr);
   assert.match(rerun.stdout, /0 trades, 0 wallets/);
-  assert.equal(look.prepare('SELECT COUNT(*) AS n FROM telegram_links').get().n, 2);
+  assert.deepEqual(look.prepare('SELECT chat_id FROM telegram_links').all().map((x) => x.chat_id), ['77']);
   look.close();
 
   // And from now on a row with no owner cannot be written.
@@ -695,6 +709,27 @@ await check('claim-legacy gives the ownerless rows to one account, a dry run wri
   );
   assert.throws(() => w.prepare('UPDATE trades SET user_id = ? WHERE id = ?').run(owner.id, others), /cannot change/);
   w.close();
+});
+
+await check('a dry run, or a list, leaves a ledger from before 4.0.0 as it was', async () => {
+  // Opening it upgrades it, after which the version still serving it can no
+  // longer save a wallet or a trade - so a preview runs on a copy.
+  const old = path.join(tmp, 'v3.db');
+  const v3 = new Database(old);
+  v3.exec(`CREATE TABLE wallets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, network TEXT NOT NULL DEFAULT 'ethereum', address TEXT NOT NULL,
+    name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (network, address))`);
+  v3.prepare("INSERT INTO wallets (address, name, created_at, updated_at) VALUES (?, 'Old', 'x', 'x')").run(WALLET);
+  v3.close();
+  const before = fs.readFileSync(old);
+  const extra = { ETHROUNDTRIP_DB: old, ETHROUNDTRIP_CONFIG: closedConfig };
+  const dry = script('claim-legacy.mjs', ['--email', 'owner@example.com'], extra);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /1 wallet/);
+  const list = script('account.mjs', ['list'], extra);
+  assert.match(list.stdout, /1 wallet with no owner/);
+  assert.ok(fs.readFileSync(old).equals(before), 'the file is byte for byte as it was');
+  assert.ok(!fs.existsSync(`${old}-wal`) || fs.statSync(`${old}-wal`).size === 0);
 });
 
 /* ------------------------------------------------------------------ the end */

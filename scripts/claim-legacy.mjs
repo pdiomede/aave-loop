@@ -34,7 +34,7 @@ if (args.help) {
 if (args._.length) fail(`Unknown argument "${args._[0]}". Try --help.`);
 if (!args.email) fail('Give the owner\'s address: --email you@example.com');
 
-const { db } = await openLedger('claim-legacy.mjs');
+const { db } = await openLedger('claim-legacy.mjs', { preview: !args.apply });
 const { normalEmail, cleanName } = await import('../auth.js');
 const { telegramConfig } = await import('../config.js');
 
@@ -63,6 +63,16 @@ try {
         user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
       }
       report.push(made ? `Account: new, #${user.id} ${email} (${name}), no password yet.` : `Account: #${user.id} ${email} (${user.name}), already there.`);
+      // Signed up but never confirmed: its password, if any, was typed by
+      // whoever signed up with this address, who may not be its owner.
+      if (!made && !user.email_verified_at) {
+        report.push('  It is not confirmed: its password, if it has one, was not necessarily chosen by you. Open it with a setup link.');
+        if (args.name) db.prepare('UPDATE users SET name = ?, updated_at = ? WHERE id = ?').run(name, now, user.id);
+      }
+      // Links already broken before the claim (rows deleted with foreign keys
+      // off) are the ledger's own: only new ones stop the claim.
+      const fkKey = (r) => `${r.table}:${r.rowid}:${r.parent}`;
+      const brokenBefore = new Set(db.pragma('foreign_key_check').map(fkKey));
 
       const n = {
         wallets: count('SELECT COUNT(*) AS n FROM wallets WHERE user_id IS NULL'),
@@ -89,9 +99,12 @@ try {
           ` and with the trades ${n.alerts} alert${n.alerts === 1 ? '' : 's'} and ${n.hashes} stage hash${n.hashes === 1 ? '' : 'es'}.`,
       );
 
-      // The chats config.env named. The group took the alerts before; it
-      // still does, unless the account already chose an alerts chat.
-      const { chatId, ownerId, chatName } = telegramConfig();
+      // The chats config.env named, only on the run that gives the rows: a
+      // rerun linked again a group its owner had since unlinked, whose
+      // members could then ask for the owner's positions once more.
+      const claiming = made || n.trades + n.wallets > 0;
+      const { chatId, ownerId, chatName } = claiming ? telegramConfig() : {};
+      if (!claiming) report.push('Telegram: nothing was claimed, so no chat was linked.');
       const linkChat = (chat, title, wantAlerts) => {
         const held = db.prepare('SELECT * FROM telegram_links WHERE chat_id = ?').get(String(chat));
         if (held && held.user_id !== user.id) {
@@ -111,17 +124,22 @@ try {
         report.push(`Telegram: linked chat ${chat} (${title})${alerts ? ', for alerts' : ', for commands'}.`);
         return db.prepare('SELECT * FROM telegram_links WHERE id = ?').get(id);
       };
+      // The group took the alerts before; it still does, unless the account
+      // already chose an alerts chat. If the group is another account's, the
+      // private chat takes them, or the owner had none.
       const links = {};
-      if (chatId) links[chatId] = linkChat(chatId, chatName || 'Telegram group', true);
-      if (ownerId && ownerId !== chatId) links[ownerId] = linkChat(ownerId, 'Private chat', !chatId);
-      if (!chatId && !ownerId) report.push('Telegram: config.env names no chat; link one later in Settings > Telegram.');
+      if (chatId) links[chatId] = linkChat(chatId, String(chatName || 'Telegram group').slice(0, 80), true);
+      if (ownerId && ownerId !== chatId) links[ownerId] = linkChat(ownerId, 'Private chat', !links[chatId]);
+      if (claiming && !chatId && !ownerId) report.push('Telegram: config.env names no chat; link one later in Settings > Telegram.');
 
       // /watch, which was one switch for the whole bot, and its chat (the
       // group when none was stored).
-      const bot = db.prepare('SELECT watch, watch_next_at, watch_chat FROM bot_state WHERE id = 1').get();
+      const bot = claiming ? db.prepare('SELECT watch, watch_next_at, watch_chat FROM bot_state WHERE id = 1').get() : null;
       if (bot?.watch) {
-        const chat = bot.watch_chat || chatId;
-        const link = chat ? (links[chat] ?? db.prepare('SELECT * FROM telegram_links WHERE chat_id = ? AND user_id = ?').get(String(chat), user.id)) : null;
+        // A stored chat that left the config fell back to the group in the
+        // old bot; so it does here.
+        const chat = bot.watch_chat && [chatId, ownerId].includes(bot.watch_chat) ? bot.watch_chat : chatId;
+        const link = chat ? links[chat] : null;
         if (link) {
           db.prepare('INSERT INTO telegram_watch (link_id, next_at) VALUES (?, ?) ON CONFLICT (link_id) DO NOTHING').run(
             link.id,
@@ -130,7 +148,11 @@ try {
           db.prepare('UPDATE bot_state SET watch = 0, watch_chat = NULL WHERE id = 1').run();
           report.push(`Telegram: /watch carried across to chat ${chat}.`);
         } else {
-          report.push(`Telegram: /watch was on for chat ${chat ?? '(none)'}, which is not linked to this account; send /watch again there.`);
+          report.push(
+            chat
+              ? `Telegram: /watch was on for chat ${chat}, which is another account's; send /watch from one of this account's chats.`
+              : 'Telegram: /watch was on, but config.env names no chat; send /watch from a chat linked to this account.',
+          );
         }
       }
 
@@ -138,8 +160,13 @@ try {
       // not there. Either fails: the whole run is undone.
       const orphans = count('SELECT COUNT(*) AS n FROM trades WHERE user_id IS NULL') + count('SELECT COUNT(*) AS n FROM wallets WHERE user_id IS NULL');
       if (orphans) throw new Error(`${orphans} row${orphans === 1 ? '' : 's'} still had no owner after the claim; nothing was written.`);
-      const broken = db.pragma('foreign_key_check').filter((r) => ['trades', 'wallets', 'alerts', 'stage_tx', 'telegram_links', 'telegram_watch'].includes(r.table));
-      if (broken.length) throw new Error(`The ledger's links do not hold after the claim (${broken.length} problem${broken.length === 1 ? '' : 's'}); nothing was written.`);
+      const broken = db.pragma('foreign_key_check').filter((r) => !brokenBefore.has(fkKey(r)));
+      if (broken.length) {
+        throw new Error(
+          `The claim would break the ledger's links (${broken.map((r) => `${r.table} row ${r.rowid} -> ${r.parent}`).join(', ')}); nothing was written.`,
+        );
+      }
+      if (brokenBefore.size) report.push(`Note: ${brokenBefore.size} link${brokenBefore.size === 1 ? ' was' : 's were'} already broken before the claim (PRAGMA foreign_key_check) and left alone.`);
 
       if (!args.apply) throw DRY;
       return { user, made };
@@ -154,7 +181,7 @@ if (!args.apply) {
   console.log('\nDry run: nothing was written. Run again with --apply to do it.');
 } else {
   console.log('\nDone.');
-  if (outcome.made || !outcome.user.password_hash) {
+  if (outcome.made || !outcome.user.password_hash || !outcome.user.email_verified_at) {
     console.log(`Next: node scripts/account.mjs setup-link --email ${email}`);
   }
 }

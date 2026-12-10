@@ -413,7 +413,12 @@ function useToken(token, kinds) {
   const hash = hashToken(token);
   const row = prepare(`SELECT id, user_id, kind FROM auth_tokens WHERE token_hash = ?`).get(hash);
   if (!row || !kinds.includes(row.kind)) return null;
-  const won = prepare('UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?').run(nowISO(), row.id, nowISO()).changes;
+  // Not for a switched-off account: a setup link printed before `disable`
+  // set a password after it, and that password opened the account once it
+  // was turned on again.
+  const won = prepare(
+    'UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ? AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NOT NULL)',
+  ).run(nowISO(), row.id, nowISO(), row.user_id).changes;
   return won === 1 ? { userId: row.user_id, kind: row.kind } : null;
 }
 
