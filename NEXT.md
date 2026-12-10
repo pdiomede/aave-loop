@@ -12,7 +12,8 @@ until the branch is merged. Do nothing on the VPS before that merge.
 **Never run a release older than 4.0.0 on a ledger 4.0.0 has opened, and never restore a
 backup taken since onto an older install.** Its first start adds owners and rebuilds
 `wallets`. An older release now stops at once on such a ledger, with "there is already
-a table named idx_wallets_name" (a view 4.0.0 keeps for that purpose); before that guard
+a table named idx_trades_borrow_date" (a view 4.0.0 keeps for that purpose, as it keeps
+`idx_wallets_name`); before that guard
 it started, showed every account's trades without a sign-in and sent every account's
 alerts to `TELEGRAM_CHAT_ID`. Rolling back means the older code *with the backup from
 step 1*. On the Mac too: `git switch main` with `data/myaave.db` opened by 4.0.0 will

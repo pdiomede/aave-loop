@@ -526,6 +526,9 @@ await check('a release from before 4.0.0 cannot start on a ledger 4.0.0 has open
   // It started, served every account's trades with no sign-in and sent every
   // account's alerts to TELEGRAM_CHAT_ID. Its first wallet statement now fails.
   assert.throws(() => db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_name ON wallets (name COLLATE NOCASE)'), /already a table named idx_wallets_name/);
+  // A release from before wallets never asks for that name: 2.2.0 started on
+  // this ledger. Every release since 0.0.1 makes this index as it starts.
+  assert.throws(() => db.exec('CREATE INDEX IF NOT EXISTS idx_trades_borrow_date ON trades (borrow_date)'), /already a table named idx_trades_borrow_date/);
 });
 
 /* ---------------------------------------------------------------- scripts */

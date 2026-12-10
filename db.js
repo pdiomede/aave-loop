@@ -93,7 +93,9 @@ db.exec(`
     updated_at      TEXT    NOT NULL
   );
 
-  CREATE INDEX IF NOT EXISTS idx_trades_borrow_date ON trades (borrow_date);
+  -- Not idx_trades_borrow_date, its name before 4.0.0: that name is a view
+  -- now (the release guard below).
+  CREATE INDEX IF NOT EXISTS idx_trades_by_borrow_date ON trades (borrow_date);
 
   CREATE TABLE IF NOT EXISTS fx_rates (
     base       TEXT NOT NULL,
@@ -751,6 +753,12 @@ db.transaction(() => {
   // fails on the name. It used to start, serve every account's trades with
   // no sign-in, and send every account's alerts to TELEGRAM_CHAT_ID.
   db.exec('CREATE VIEW IF NOT EXISTS idx_wallets_name AS SELECT 1 AS v4_needs_this_release');
+  // The same for the releases from before wallets (2.2.0 and older), which
+  // never ask for idx_wallets_name: 2.2.0 started on a 4.0.0 ledger and served
+  // its trades with no sign-in. Every release since 0.0.1 creates this index
+  // as it starts, so a view of its name stops all of them.
+  db.exec('DROP INDEX IF EXISTS idx_trades_borrow_date');
+  db.exec('CREATE VIEW IF NOT EXISTS idx_trades_borrow_date AS SELECT 1 AS v4_needs_this_release');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_name ON wallets (user_id, name COLLATE NOCASE)');
   // SQLite counts NULLs as distinct in a UNIQUE, so the two keys above hold
   // nothing among wallets nobody owns yet - a ledger from before accounts,

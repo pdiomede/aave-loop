@@ -49,7 +49,7 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **`TELEGRAM_CHAT_ID` and `TELEGRAM_OWNER_ID` no longer route anything;** only the claim script reads them.
 - **Wallets are unique per account:** the table was rebuilt with an owner, so a name or an address taken by another account is no refusal.
 - **Node 20 or later.**
-- **A release from before 4.0.0 will not start on a ledger 4.0.0 has opened** (it stops on `idx_wallets_name`); it used to start, unguarded, and send every account's alerts to one chat.
+- **A release from before 4.0.0 will not start on a ledger 4.0.0 has opened** (it stops on `idx_trades_borrow_date`, a view now; the index is `idx_trades_by_borrow_date`); it used to start, unguarded, and send every account's alerts to one chat. The first guard, on `idx_wallets_name`, missed the releases from before wallets: 2.2.0 started and served every account's trades with no sign-in.
 
 ### Fixed
 

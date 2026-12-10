@@ -362,9 +362,10 @@ caches in `etherscan.js` and `solana.js` hold public chain data. Triggers in db.
 (`OWNER_TRIGGERS`, made again on every start) refuse a trade or wallet with no owner,
 any change of owner but NULL to an id, and a trade naming another owner's wallet:
 `user_id` is a column added nullable for the rows from before, so the triggers are what
-NOT NULL would be. A view keeps the name `idx_wallets_name`, the old name index, so a
-release from before 4.0.0 fails on its first wallet statement rather than start
-unguarded on an accounts ledger; never drop it. `wallets` was rebuilt for it (its unique key was inline): a name and
+NOT NULL would be. Views keep the names `idx_trades_borrow_date` (the trades index every
+release since 0.0.1 creates as it starts; the index is `idx_trades_by_borrow_date` now)
+and `idx_wallets_name`, the old name index, so a release from before 4.0.0 fails as it
+starts rather than run unguarded on an accounts ledger; never drop either. `wallets` was rebuilt for it (its unique key was inline): a name and
 an address are unique per account, so one account can save what another has.
 
 **The rule for a route:** take the owner from `req.user.id`, never from the body, and
