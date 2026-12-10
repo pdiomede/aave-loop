@@ -18,9 +18,9 @@ curl -s https://ethroundtrip.com/api/version
 The last line should print `{"version":"4.0.1"}`. Then sign in and open Settings and
 Wallets from the account menu.
 
-Until `GMAIL_USER` and `GMAIL_APP_PASSWORD` are in `config.env`, Forgot password (and
-sign-up, while `REGISTRATION_ENABLED` is off it is closed anyway) answers "This ledger
-cannot send email yet" rather than promise a mail; open or reopen an account with
+Until `GMAIL_USER` and `GMAIL_APP_PASSWORD` are in `config.env`, Forgot password answers
+"This ledger cannot send email yet" rather than promise a mail (sign-up would too, but
+`REGISTRATION_ENABLED` is off); open or reopen an account with
 `node scripts/account.mjs setup-link --email <address>`. Unconfirmed sign-ups older
 than a week, with no trades or wallets, are now deleted by the hourly tidy-up.
 
