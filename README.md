@@ -7,7 +7,7 @@ Track leveraged trade cycles: borrow a stablecoin, buy an asset, sell it, repay 
 - **Sides:** each trade is marked Long or Short (a label for now: every figure is worked out as a long).
 - **Borrowed in:** USDC, USDT, DAI, GHO or EURC. Every total is in US dollars, to the cent.
 
-A local web app on SQLite: no account, no wallet connection. Release notes in [CHANGELOG.md](CHANGELOG.md), licence [MIT](LICENSE.md).
+A web app on SQLite, with no wallet connection. Each reader signs in to an account of their own (email and password, or a passkey), and sees only their own trades, wallets and alerts. Release notes in [CHANGELOG.md](CHANGELOG.md), licence [MIT](LICENSE.md).
 
 ## Run
 
@@ -15,7 +15,7 @@ A local web app on SQLite: no account, no wallet connection. Release notes in [C
 ./runETHRoundTrip.sh
 ```
 
-Opens on http://localhost:3000 (Node 18+). If the port is taken it moves to the next free one; `--kill` stops the other program instead, `--port N` picks one.
+Opens on http://localhost:3000 (Node 20+), at the sign-in page. If the port is taken it moves to the next free one; `--kill` stops the other program instead, `--port N` picks one.
 
 | Command | Does |
 | --- | --- |
@@ -23,8 +23,18 @@ Opens on http://localhost:3000 (Node 18+). If the port is taken it moves to the 
 | `./backupDatabase.sh` | backs up while the server runs (`--help` for the cron line) |
 | `node scripts/set-platform.mjs --etherfi <id> --apply` | fills in the platform on old trades (dry run without `--apply`) |
 | `node scripts/set-side.mjs --apply` | marks every trade with no side as Long (dry run without `--apply`) |
-| `node scripts/audit-hashes.mjs` | checks stored transaction hashes against their trades |
+| `node scripts/audit-hashes.mjs [--user <email>]` | checks stored transaction hashes against their trades |
+| `node scripts/account.mjs list` | lists the accounts; also `create`, `setup-link`, `disable`, `enable`, `revoke-sessions` |
+| `node scripts/claim-legacy.mjs --email <you> --apply` | gives a ledger from before 4.0.0 to its owner's account (dry run without `--apply`) |
 | `npm run check` | runs the offline test suites |
+
+## Accounts
+
+Sign-up is closed until `REGISTRATION_ENABLED=true`. Without it, accounts are made on the server: `node scripts/account.mjs create --email <address> --name "<name>"` prints a one-time link to choose a password. With sign-up open, a new account confirms its address by email (Gmail, `GMAIL_*` in config.env); **Forgot password** mails a reset link.
+
+**Settings** (the account menu at the top right) changes the name and password, adds passkeys, links Telegram chats, and lists the devices signed in, each of which can be signed out. Adding or removing a passkey asks for the password (or a passkey) again if the last proof is over ten minutes old. A password reset signs every device out and removes the passkeys.
+
+To try it on a laptop with no mail set up, `ETHROUNDTRIP_MAIL_DIR=/some/folder` writes each email to that folder as JSON instead of sending it.
 
 ## A trade, stage by stage
 
@@ -72,7 +82,7 @@ While a trade holds its asset, the bell on its **Bought** card sets one goal pri
 | `/summary` | realized gain, annualized, closed and open trades, holdings, what shorts have to buy back |
 | `/watch` / `/unwatch` | prices every 20 minutes while something is held, or stop |
 
-The bot answers only in `TELEGRAM_CHAT_ID`'s chat, and in your private chat if `TELEGRAM_OWNER_ID` is set. To fill the `/` menu, send `/setcommands` to [@BotFather](https://t.me/BotFather) and paste:
+One bot serves every account. Link a chat in **Settings > Telegram**: it gives a code to send the bot (`/start <code>` in a private chat, `/link <code>` in a group), and the chat then answers for your account alone. One linked chat takes the alerts. The bot ignores chats no account has linked. Anyone in a linked group can ask it for your positions. To fill the `/` menu, send `/setcommands` to [@BotFather](https://t.me/BotFather) and paste:
 
 ```
 price - BTC, ETH, SOL and PSOL prices now, with 24h, 7d and 30d change
@@ -91,24 +101,16 @@ cp config.env.example config.env && chmod 600 config.env
 
 | Key | What it is |
 | --- | --- |
+| `APP_BASE_URL` | where the app is reached; links in emails point here, and https makes the cookie Secure |
+| `REGISTRATION_ENABLED` | `true` lets anyone create an account; off by default |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | the Gmail account and App Password that send the emails |
 | `TELEGRAM_BOT_TOKEN` | from `/newbot` at [@BotFather](https://t.me/BotFather); keep it secret |
-| `TELEGRAM_CHAT_ID` | your user id ([@userinfobot](https://t.me/userinfobot)) or a group's negative id |
-| `TELEGRAM_OWNER_ID` | optional: your id, so a group bot also answers you privately |
+| `TELEGRAM_CHAT_ID`, `TELEGRAM_OWNER_ID` | before 4.0.0, the alerts chat and the owner's; read only by `claim-legacy.mjs` |
 | `ETHERSCAN_API_KEY` | free key from etherscan.io, for Ethereum and Arbitrum transactions |
 | `HELIUS_API_KEY` or `SOLANA_RPC_URL` | for Solana transactions |
 | `BASE_RPC_URL` | a Base node; without one, Base hashes are pasted by hand |
 
-To find a group's id, add the bot, post a `/` message, and with the app stopped run:
-
-```bash
-curl -s "https://api.telegram.org/bot<token>/getUpdates" | grep -o '"id":-[0-9]*'
-```
-
-Restart after editing; the startup log says whether alerts can be sent. Test with:
-
-```bash
-curl -X POST -H 'Content-Type: application/json' http://localhost:3000/api/alerts/test
-```
+Restart after editing; the startup log says whether alerts can be sent and email delivered. The Alerts tab sends a test message to your account's alerts chat.
 
 An exported variable overrides the file for one run, and `ETHROUNDTRIP_CONFIG` points at a file elsewhere. The file is gitignored and the token never appears in a log.
 
@@ -116,11 +118,12 @@ An exported variable overrides the file for one run, and `ETHROUNDTRIP_CONFIG` p
 
 ```
 server.js      Express API and static host
+auth.js passkeys.js mail.js   accounts: sessions, sign-in, passkeys, email
 db.js          SQLite schema
 lib/           shared with the browser: calc.js (every formula), input.js, csv.js, statement.js
 public/        the app's interface
 landing/       the public page, served by nginx
-alerts.js bot.js telegram.js report.js   alerts and the Telegram bot
+alerts.js bot.js telegram.js report.js tglinks.js   alerts, the Telegram bot and its linked chats
 fx.js prices.js                          exchange rates and market prices
 etherscan.js chainnode.js solana.js      finding transactions on chain
 scripts/       checks and release tooling

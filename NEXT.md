@@ -3,6 +3,65 @@
 What is left to do on the VPS, and what to build next. Written 20 Nov 2026, after
 the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
+## 4.0.0: accounts (branch `nextVersionV4`, not deployed)
+
+4.0.0 adds sign-in, and every trade, wallet and alert now belongs to one account. It is
+on `nextVersionV4` until the cutover; production pulls `main`, so nothing reaches the VPS
+until the branch is merged. Do nothing on the VPS before that merge.
+
+**Never run a release older than 4.0.0 on a ledger 4.0.0 has opened, and never restore a
+backup taken since onto an older install.** Its first start adds owners and rebuilds
+`wallets`, and triggers refuse a row with no owner: the older version cannot save a
+trade or a wallet there. Rolling back means the older code *with the backup from step 1*.
+
+### The cutover, in order
+
+1. **Back up.** As paolo: `./backupDatabase.sh --dest /home/paolo/backup/aaveloop`. Note
+   the file it names: it is the way back.
+2. **Deploy 4.0.0 with basic auth still on.** Merge `nextVersionV4` into `main` and push,
+   then the usual deploy command with an install for the two new packages (nodemailer,
+   @simplewebauthn/server; both pure JS, so better-sqlite3 is left as it is):
+   `cd /var/www/aave && sudo -u www-data git pull origin main && sudo -u www-data npm install --omit=dev --no-audit --no-fund && sudo systemctl restart aaveloop`.
+   The schema is upgraded at startup. Until step 4 the old rows have no owner, so they
+   show to nobody, and their armed alerts wait without counting a try.
+3. **config.env** (`sudo -u myaave nano /var/www/aave/config.env`), add:
+   - `APP_BASE_URL=https://ethroundtrip.com`
+   - `REGISTRATION_ENABLED=false`
+   - `GMAIL_USER=...` and `GMAIL_APP_PASSWORD=...` (an App Password; needs 2-Step
+     Verification on that Google account). Optional for the cutover: step 5 needs no mail.
+
+   Keep `TELEGRAM_CHAT_ID` and `TELEGRAM_OWNER_ID` until step 4 has run. Restart.
+4. **Give the ledger to your account**, as the service user, dry run first:
+   `cd /var/www/aave && sudo -u myaave node scripts/claim-legacy.mjs --email <your address> --name "<your name>"`,
+   then the same with `--apply`. It links the group (alerts) and your private chat
+   (commands) and carries `/watch` across. `sudo -u myaave node scripts/account.mjs list`
+   should then show every trade under your account and no row without an owner.
+5. **Open your account:** `sudo -u myaave node scripts/account.mjs setup-link --email <your address>`
+   prints a one-time link (a day). Open it (through basic auth still), choose a
+   password, sign in. Check: Trades and Stats as before; Wallets; a test alert from the
+   Alerts tab; `/holding` and `/watch` in Telegram. Add a passkey in Settings > Passkeys.
+6. **nginx**, ETH Roundtrip's block only, in `/etc/nginx/sites-available/all-sites.conf`
+   (back it up first, as on 6 Dec):
+   - In the app's `location`s: `proxy_set_header X-Forwarded-For $remote_addr;` and
+     `proxy_set_header X-Forwarded-Proto $scheme;`. The app reads the client's address
+     from it for its sign-in limits; without it every reader is one address.
+   - `www.ethroundtrip.com` redirects to `https://ethroundtrip.com$request_uri`, so the
+     cookie and passkeys see one host.
+   - Remove `auth_basic` and `auth_basic_user_file` from the app's locations. The
+     sign-in page and its files are then served by the app like everything else.
+   - `sudo nginx -t && sudo systemctl reload nginx`.
+
+   This is the only moment basic auth goes; the app has required sign-in since step 2.
+   The CSP is untouched: the sign-in page has no inline script.
+7. **UptimeRobot:** `/api/version` needs no sign-in now. Switch the "ETH Roundtrip app"
+   monitor to no authentication, then remove `uptimerobot` from `.htpasswd-aave`. The
+   fail2ban `nginx-http-auth` jail no longer covers the app; the app's own limits do (8
+   wrong passwords per address and IP in 15 minutes), and it logs
+   `auth: failed sign-in from <ip>` for a jail if one is wanted.
+8. **Later:** `TELEGRAM_CHAT_ID`, `TELEGRAM_CHAT_NAME` and `TELEGRAM_OWNER_ID` can leave
+   config.env (the startup log says they are ignored). Set `REGISTRATION_ENABLED=true`
+   and restart only when others should be able to sign up.
+
 ## Where it stands (9 Dec)
 
 **The VPS runs 3.1.3 as of `6bffd2e`, its code through `c42644d`, deployed on 9 Dec**,

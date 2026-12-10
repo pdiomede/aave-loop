@@ -7,11 +7,11 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node scripts/check-calc.mjs && node scripts/check-input.mjs && node scripts/check-statement.mjs && node scripts/check-server.mjs",
+    "check": "node scripts/check-calc.mjs && node scripts/check-input.mjs && node scripts/check-statement.mjs && node scripts/check-server.mjs && node scripts/check-auth.mjs",
     "version": "node scripts/stamp-version.mjs && git add -u"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "license": "MIT",
   "dependencies": {

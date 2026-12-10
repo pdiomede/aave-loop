@@ -11,15 +11,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ./resetDatabase.sh           # empty the ledger; asks twice, backs up to data/backups
 ./backupDatabase.sh          # online SQLite backup, safe while the server runs; --help has the cron line
 npm start                    # node server.js, no port hunting
-npm run check                # scripts/check-calc.mjs, check-input.mjs, check-statement.mjs, then check-server.mjs
+npm run check                # scripts/check-calc.mjs, check-input.mjs, check-statement.mjs, check-server.mjs, then check-auth.mjs
 node scripts/check-server.mjs  # one suite on its own; there is no per-check filter
 node scripts/set-platform.mjs --etherfi <id> [--apply]  # fill in old trades' platform; dry run without --apply
 node scripts/set-side.mjs [--apply]  # mark every trade with no side Long; dry run without --apply
-node scripts/audit-hashes.mjs [--apply]  # check every stored hash against its trade; --apply forgets wrong searched ones
+node scripts/audit-hashes.mjs [--apply] [--user <email|id>]  # check every stored hash against its trade; --apply forgets wrong searched ones
+node scripts/account.mjs list|create|setup-link|disable|enable|revoke-sessions [--email <a>] [--name "<n>"]  # accounts, from the server
+node scripts/claim-legacy.mjs --email <a> [--name "<n>"] [--apply]  # give a pre-4.0.0 ledger to its owner; dry run without --apply
 ```
 
 **There is no test framework, no linter and no build step.** Nothing is transpiled;
-the files on disk are the files that run. `npm run check` runs four scripts.
+the files on disk are the files that run. `npm run check` runs five scripts.
 `scripts/check-calc.mjs` covers `lib/calc.js` - the estimates, the totals adding up as
 printed - and the CSV's rounding, against hand-worked figures on a fixed date; add a
 case there when you change a formula, with the expected value worked out from the
@@ -39,7 +41,13 @@ must add up to its Gain), every way the alert sweep handles a failed send, the b
 reports and where `/watch` sends them, `scripts/set-platform.mjs`, `scripts/set-side.mjs`, `scripts/audit-hashes.mjs`, and `fx.js`'s
 stand-ins and refusals (`fxChild` runs it in a child against a database of its own);
 add a case there when you change any of those. It never touches the network or `data/myaave.db`, and takes about ten
-seconds. A check is only worth adding if it fails on the old code: revert the fix
+seconds. Its `api()` is signed in as one account made at its start.
+`scripts/check-auth.mjs` does the same for accounts - sign-up and its links (mails are
+read back from `ETHROUNDTRIP_MAIL_DIR`), sign-in, cookies and limits, sessions,
+passwords, passkeys through the software authenticator in `scripts/webauthn-soft.mjs`,
+two accounts kept apart on every route, and `account.mjs` and `claim-legacy.mjs`; each
+browser it plays sends its own `X-Forwarded-For`, so no check spends another's
+allowance. A check is only worth adding if it fails on the old code: revert the fix
 for a moment and run it.
 Beyond that, verification means executing the thing you changed:
 
@@ -54,6 +62,13 @@ directly for math, or run a server on a temp database and hit it with curl. Clai
 correctness in this repo are expected to come with the command that produced them.
 Stop a scratch server by the PID you started it with, never `pkill -f "node server.js"`:
 the user's own instance, or another scratch server, is often running too.
+
+Every `/api` route but `/api/version` and the sign-in ones under `/api/auth/` needs a
+session since 4.0.0, so curl against a scratch server signs in first and keeps the
+cookie: register with `REGISTRATION_ENABLED=true` in the file `ETHROUNDTRIP_CONFIG`
+names and `ETHROUNDTRIP_MAIL_DIR` set, `POST /api/auth/verify` with the mail's token
+and the password, or `scripts/account.mjs create` and its setup link, then
+`curl -c jar` / `-b jar`.
 
 Every non-GET `/api` request must send `Content-Type: application/json`, or it gets a
 415. That is the cross-site guard, so a bare `curl -X POST` fails by design: add
@@ -70,6 +85,8 @@ Every non-GET `/api` request must send `Content-Type: application/json`, or it g
 | `ETHROUNDTRIP_BOT_OFF=1` | no Telegram long-poll |
 | `ETHROUNDTRIP_FX_URL` / `ETHROUNDTRIP_ETH_URL` / `ETHROUNDTRIP_TELEGRAM_URL` / `ETHROUNDTRIP_ETHERSCAN_URL` / `ETHROUNDTRIP_SOLANA_URL` | point at a mock |
 | `ETHROUNDTRIP_ALLOWED_HOSTS` | extra Host values, for running behind a proxy |
+| `ETHROUNDTRIP_MAIL_DIR` | write each email to this folder as JSON (`link` holds its link) instead of sending it |
+| `ETHROUNDTRIP_SESSION_IDLE_MS` / `ETHROUNDTRIP_SESSION_REMEMBER_MS` | how long a session lasts unused (12 h) and with Remember me (30 days) |
 | `ETHROUNDTRIP_FX_REFRESH_MS` | how often the server re-asks for missing and stand-in rates (default an hour) |
 
 Every interval read from the environment (`ETHROUNDTRIP_FX_REFRESH_MS`, `ETHROUNDTRIP_ALERT_POLL_MS`,
@@ -326,13 +343,93 @@ sets `stopping`, so a sweep claims nothing new once shutdown begins, and `fire` 
 a euro trade's rate up *before* its claim, so only the 10 s send is left to wait for.
 `scripts/check-server.mjs` drives each path against a mock Telegram.
 
-`/watch` stores the chat that sent it (`bot_state.watch_chat`) and the timer reports
-there, falling back to the group if that chat is no longer in the config; a report
-is skipped, not stopped, while `holdingCount()` is 0. `/unwatch` is exempt from both
-the age limit and the ten-per-batch cap. A batch's offset is written before it is
+`/watch` is per linked chat (`telegram_watch`, keyed by the link, so unlinking a chat
+ends its watch) and reports that chat's account; a report is skipped, not stopped,
+while that account's `holdingCount()` is 0. `bot_state.watch` and `watch_chat` are
+what it was before 4.0.0, read only by `claim-legacy.mjs`. `/unwatch` is exempt from
+both the age limit and the ten-per-chat-per-batch cap, and the last word wins per chat. A batch's offset is written before it is
 answered, so `stopBotPoller` puts `next_offset` back to the first command not yet
 answered (`rewindUnanswered`, before the lease is released) and Telegram hands the
 rest out again after a restart; the one in flight may be answered twice.
+
+### Accounts and ownership
+
+Since 4.0.0 every reader signs in, and **every row is one account's**. Only `trades` and
+`wallets` carry `user_id`; `alerts` and `stage_tx` hang off a trade and are its
+owner's; `fx_rates`, `market_price` and `market_close` are shared market data, and the
+caches in `etherscan.js` and `solana.js` hold public chain data. Triggers in db.js
+(`OWNER_TRIGGERS`, made again on every start) refuse a trade or wallet with no owner,
+any change of owner but NULL to an id, and a trade naming another owner's wallet:
+`user_id` is a column added nullable for the rows from before, so the triggers are what
+NOT NULL would be. `wallets` was rebuilt for it (its unique key was inline): a name and
+an address are unique per account, so one account can save what another has.
+
+**The rule for a route:** take the owner from `req.user.id`, never from the body, and
+read every row through a query that names it (`selectOne.get(id, req.user.id)`,
+`txTarget`, the wallet helpers). Another account's id answers **404, never 403**, so a
+guessed id says nothing. A hash is one stage of one trade within an account
+(`claimedHashes` and friends join trades on the owner); the audit compares shared
+hashes per account. A new route under `/api` is gated by default (`requireUser` in
+server.js); only `/api/version` and the sign-in routes are not.
+
+`auth.js` (server-only) holds the accounts:
+- **Passwords** are scrypt (N 2^17), compared in constant time; an unknown address
+  hashes a dummy, so both take as long.
+- **Sessions** are a random token in a cookie (`ert_sid`, `__Host-ert_sid` with an https
+  `APP_BASE_URL`; HttpOnly, SameSite=Lax), stored by its SHA-256 only. Without Remember
+  me the cookie dies with the browser and the session after 12 h unused; with it, 30
+  days, sliding, the cookie sent again when it slides. Proof is "recent" for ten
+  minutes (`reauth_at`): adding or removing a passkey needs it (403 `reauth: true`, the
+  page's Confirm it is you window), and a proof that works resets the reauth tries.
+- **A page names its account** (`X-Account`, from `accountId()` in account.js), and a
+  request whose cookie is another's is refused 401 `switched`: a tab left open under
+  one account wrote into another's after a sign-in elsewhere in the browser. The page
+  reloads on that, and on another tab's sign-in or sign-out (`storage`).
+- **No answer says whether an address has an account.** Sign-up always answers "check
+  your inbox" (an existing address gets an "already registered" mail); forgot always
+  answers the same; a failed sign-in reads the same either way. Mails to an address
+  are capped (`mayMail`), counted only when sent and silent when full.
+- **Links carry their token in the fragment** (`/login#verify=`, `#reset=`, `#setup=`),
+  which never reaches nginx's log, single use by a conditional UPDATE. A verify link
+  carries its own sign-up's password (`pending_hash`) and opens only with it, so a
+  stranger's sign-up with someone's address never sets their password. A reset ends
+  every session and removes the passkeys; a password change ends the others. A link
+  of a switched-off account is refused, and `account.mjs disable` voids them all.
+- **Limits** live in memory per process (`LIMITS`); sign-in counts per address *and*
+  IP, so tries from elsewhere never keep the owner out. The IP comes from
+  `X-Forwarded-For`, trusted from loopback only (nginx must send it).
+- **Cross-site writes** are refused by the JSON-only rule and an `Origin` /
+  `Sec-Fetch-Site` check on every non-GET.
+
+`passkeys.js`: discoverable passkeys with user verification (@simplewebauthn/server),
+so signing in by passkey needs no email. Challenges are stored (`webauthn_challenges`,
+five minutes) and spent by a conditional UPDATE, so two copies of the app work; the
+counter moves only from where it was read (0 to 0 allowed: synced passkeys send it);
+every failure reads the same. `mail.js` sends through Gmail (`GMAIL_*`), or writes to
+`ETHROUNDTRIP_MAIL_DIR`, and never logs a password or a token.
+
+**Telegram is per account** (`tglinks.js`). `TELEGRAM_BOT_TOKEN` is the one shared bot;
+an account links a chat by sending it a code from Settings (`/start <code>`, `/link
+<code>` in a group; hashed, ten minutes, single use), and the chat then answers for that
+account alone. One link per account takes the alerts (a partial unique index); `fire`
+sends to the trade's owner's, and an owner with none is a `setup` result, put back
+without counting. A switched-off account has no alerts chat, and its chats can be
+linked again by another. `TELEGRAM_CHAT_ID` / `TELEGRAM_OWNER_ID` are read only by
+`claim-legacy.mjs`.
+
+**Scripts**: `claim-legacy.mjs` gives every ownerless trade and wallet to one account in
+one transaction (a dry run is the same run rolled back, on a copy if the ledger is
+from before 4.0.0, since opening one upgrades it) and links config.env's chats only on
+the run that claims rows. `account.mjs setup-link` prints a one-time link to choose a
+password: how the owner's account is first opened, with no mail needed. Both open the
+ledger through `scripts/open-ledger.mjs`.
+
+The frontend: `/login` (`public/login.html`, `login.js`) is every signed-out screen,
+chosen by the fragment; `public/account.js` is the header's account menu and the
+Settings view (`#account`; `#settings` stays Wallets' alias), each card drawn on its own
+so a price's redraw never wipes a typed password. `api()` goes to `/login?next=` on a
+401 (replace, not assign). A change of account clears the `ethroundtrip-*` keys but the
+theme.
 
 ### The frontend
 
@@ -920,9 +1017,10 @@ now, with at most one example. It was condensed by half, so do not grow it back.
 
 ### Security posture
 
-The ledger binds loopback and has no authentication of its own; in production nginx
-serves `landing/` at `/`, keeps the app at `/app` behind basic auth, and the systemd
-service runs as a different user from the one that owns the checkout. A Host
+The ledger binds loopback and, since 4.0.0, signs its readers in itself (see Accounts
+and ownership); in production nginx serves `landing/` at `/` and proxies the rest to
+the app, with basic auth in front until the cutover in NEXT.md removes it, and the
+systemd service runs as a different user from the one that owns the checkout. A Host
 allow-list blocks DNS rebinding — a page on the internet pointing its own hostname at
 127.0.0.1 fails it. `config.env` holds the Telegram token, is gitignored, and every
 string leaving `telegram.js` is redacted first.

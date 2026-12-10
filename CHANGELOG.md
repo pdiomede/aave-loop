@@ -4,6 +4,48 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 Under each heading the entries are grouped by where they show: All tabs, Trades tab, Stats tab, Alerts tab, Wallets tab, Telegram bot, Landing page, Server, scripts and docs.
 
+## [4.0.0] - 2026-12-10
+
+Accounts: every reader signs in, and sees only their own trades, wallets and alerts. A major version: the API needs a session and the database gains owners. **Never run an older release on a ledger 4.0.0 has opened.** NEXT.md has the cutover, in order.
+
+### Added
+
+#### All tabs
+
+- **Sign in** at `/login`, with email and password (Remember me for 30 days) or a passkey. Sign-up, behind `REGISTRATION_ENABLED` and off by default, confirms the address by email; **Forgot password** mails a reset link. Every link works once and carries its token in the fragment, never in a server log.
+- **An account menu** after the theme switch: name, email, Settings, Log out.
+- **Settings** (`#account`): the name; the password; passkeys (add, rename, remove; adding or removing asks for proof from the last ten minutes); Telegram chats; and the devices signed in, each of which can be signed out.
+- **Each account's data is its own.** Trades, wallets, alerts, hashes, Stats, the CSV and the Statement read one account's rows; another account's ids answer 404. Two accounts may save the same wallet and paste the same hash.
+- **A tab open under one account reloads** when another signs in or out in the same browser, and its requests are refused meanwhile, so it never writes into the other's ledger.
+
+#### Alerts tab
+
+- **Alerts go to your account's chat.** Link chats in Settings > Telegram with a code sent to the bot; one of them takes the alerts. Until one is linked, a goal waits, armed.
+
+#### Telegram bot
+
+- **One bot for every account:** `/start <code>` (or `/link <code>` in a group) links a chat to the account that asked for the code, and the chat then answers `/holding`, `/summary` and `/watch` for that account alone. Chats nobody linked are ignored. `/watch` is per chat.
+
+#### Landing page
+
+- **A Sign in button**, and the copy says each ledger is private to its account.
+
+#### Server, scripts and docs
+
+- **`auth.js`, `passkeys.js`, `mail.js`, `tglinks.js`:** sessions in an HttpOnly cookie, scrypt passwords, limits per address and IP, passkeys (@simplewebauthn/server), Gmail SMTP (nodemailer); `ETHROUNDTRIP_MAIL_DIR` writes mails to a folder instead.
+- **`scripts/claim-legacy.mjs`** gives a ledger from before 4.0.0 to its owner's account and links `TELEGRAM_CHAT_ID` and `TELEGRAM_OWNER_ID`; **`scripts/account.mjs`** lists accounts and makes one-time setup links, switches accounts off and on, and signs them out.
+- **`scripts/check-auth.mjs`**, the fifth suite: sign-up, sign-in, sessions, passwords, passkeys through a software authenticator, two accounts kept apart, and the scripts.
+- **`audit-hashes.mjs --user`** checks one account's hashes.
+
+### Changed
+
+#### Server, scripts and docs
+
+- **Every `/api` route needs a session** but `/api/version` (public now, for an uptime monitor) and sign-in's. The owner of a new row comes from the session, never the request.
+- **`TELEGRAM_CHAT_ID` and `TELEGRAM_OWNER_ID` no longer route anything;** only the claim script reads them.
+- **Wallets are unique per account:** the table was rebuilt with an owner, so a name or an address taken by another account is no refusal.
+- **Node 20 or later.**
+
 ## [3.1.3] - 2026-12-09
 
 ### Added
