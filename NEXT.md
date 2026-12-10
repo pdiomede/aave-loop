@@ -3,11 +3,26 @@
 What is left to do on the VPS, and what to build next. Written 20 Nov 2026, after
 the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
-## 4.0.0: accounts (branch `nextVersionV4`, not deployed)
+## 4.0.1 (10 Dec): Wallets in the account menu, Settings shortcuts, two bug hunts
 
-4.0.0 adds sign-in, and every trade, wallet and alert now belongs to one account. It is
-on `nextVersionV4` until the cutover; production pulls `main`, so nothing reaches the VPS
-until the branch is merged. Do nothing on the VPS before that merge.
+No new setting and no nginx change. **4.0.0 cannot start on a ledger 4.0.1 has opened**
+(it stops on `idx_trades_borrow_date`, now a view that also stops 2.2.0 and older), so
+take a backup first: rolling back means 4.0.0's code *with that backup*.
+
+```bash
+cd /var/www/aave && ./backupDatabase.sh --dest /home/paolo/backup/aaveloop
+cd /var/www/aave && sudo -u www-data git pull origin main && sudo systemctl restart aaveloop
+curl -s https://ethroundtrip.com/api/version
+```
+
+The last line should print `{"version":"4.0.1"}`. Then sign in and open Settings and
+Wallets from the account menu.
+
+## 4.0.0: accounts (deployed 10 Dec)
+
+4.0.0 adds sign-in, and every trade, wallet and alert now belongs to one account. It was
+merged into `main` and cut over on the VPS on 10 Dec: the claim, the setup link and nginx
+without basic auth. The steps below are kept as they were run.
 
 **Never run a release older than 4.0.0 on a ledger 4.0.0 has opened, and never restore a
 backup taken since onto an older install.** Its first start adds owners and rebuilds
