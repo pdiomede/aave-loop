@@ -2079,9 +2079,13 @@ function coinKeydown(e, box) {
     return;
   } else if (/^[a-z]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
     // A letter on its own; with Cmd, Ctrl or Alt it is the browser's shortcut.
+    // Matched against the name the option shows, not its value: a wallet's
+    // value is its id, so "S" never reached Savings, and the letter did
+    // nothing in that picker at all.
     const letter = e.key.toUpperCase();
     const order = [...options.slice(active + 1), ...options.slice(0, active + 1)];
-    const hit = order.find((o) => o.dataset.value.toUpperCase().startsWith(letter));
+    const shown = (o) => (o.querySelector('.coin-select__ticker, .coin-select__placeholder') ?? o).textContent.trim();
+    const hit = order.find((o) => shown(o).toUpperCase().startsWith(letter));
     if (hit) setCoinActive(box, hit);
   } else {
     return;
@@ -8246,7 +8250,11 @@ function wire() {
       // not a tab, and is never the year shown.
       const fresh = state.tradesYear !== tradesYearTab.dataset.tradesYear;
       setTradesYear(tradesYearTab.dataset.tradesYear);
-      toFirstPage();
+      // Only a year that changes: the one already shown, pressed again,
+      // changes no row, as a chip that takes none leaves the table alone.
+      // Sent to page 1 regardless, it closed a stage form open on page 2 and
+      // the figures typed into it went with it.
+      if (fresh) toFirstPage();
       render();
       if (fresh) markChosen(`#trades-years [data-trades-year="${state.tradesYear}"]`);
       if (hadFocus || !tradesYearTab.isConnected) {

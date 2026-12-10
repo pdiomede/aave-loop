@@ -60,6 +60,11 @@ Wallets moved into the account menu, Settings gained shortcuts, and the fixes of
 - **Sign-in pages:** Forgot password and Create an account are history entries, so Back returns to Sign in and a reload stays put; the password's "At least 10 characters." no longer vanishes on the first submit; a link cut short says so at once instead of opening Sign in; `/app#settings` and `#summary` come back to Wallets and Stats after signing in.
 - **A confirm link opened a second time says to sign in if it worked**, not only to sign up again, which mailed "you already have an account". The reset page and mail say the passkeys and Telegram chats go too.
 
+#### Trades tab
+
+- **Typing a letter in the wallet picker jumps to the wallet of that name**, as in the other pickers; it matched the wallets' ids and did nothing.
+- **Pressing the year already shown keeps the page and an open stage form**; it went to page 1 and closed a form open on page 2, losing what was typed.
+
 #### Alerts tab
 
 - **A test message refused for want of a linked chat no longer makes the first test after linking one wait.**
