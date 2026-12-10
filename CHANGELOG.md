@@ -64,6 +64,7 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 
 - **The wallets rebuild handed out the ids of wallets deleted before 4.0.0 again**, so a page still holding one named another wallet; it keeps the highest id ever used now.
 - **A trade naming a wallet that does not exist is refused as a missing wallet**, not as "a wallet of another owner".
+- **`/api/version/`, with a trailing slash, answers without a session** as `/api/version` does; an uptime monitor's URL ending in a slash was refused.
 
 ### Removed
 
@@ -79,6 +80,7 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **Signing in with a new sign-up's password answers "confirm your email first" whether the address was free or not.** It read "do not match" for an address with an account, so a sign-up then a sign-in said who had one.
 - **A sign-in under way when the password was reset or changed opens no session** with the old password.
 - **Signing one device out in Settings voids a Telegram link code not used yet**, as signing all the others out does.
+- **The ledger's page asks for a sign-in however its path is spelt:** `/%69ndex.html` and `/./index.html` served its shell to anyone (no figures, which come from the gated API).
 
 #### Server, scripts and docs
 

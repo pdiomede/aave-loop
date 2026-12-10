@@ -242,7 +242,19 @@ function ledgerPage(req, res, next) {
 // Before the static mount, which would otherwise hand out index.html at / to
 // anyone.
 app.get('/', ledgerPage);
-app.get(['/index.html'], ledgerPage);
+// Every spelling of the page's file, not only Express's: the static mount
+// below decodes and normalises a path itself, so /%69ndex.html and
+// /./index.html were served to anyone while /index.html redirected.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  let p;
+  try {
+    p = path.posix.normalize(decodeURIComponent(req.path)).toLowerCase();
+  } catch {
+    return next();
+  }
+  return p === '/index.html' ? ledgerPage(req, res, next) : next();
+});
 
 app.get('/login', (req, res, next) => {
   res.sendFile(path.join(root, 'public', 'login.html'), (err) => {
@@ -280,7 +292,10 @@ app.use('/api', (_req, res, next) => {
 // monitor needs no account.
 app.use('/api', authRouter);
 app.use('/api', passkeyRouter);
-app.use('/api', (req, res, next) => (req.path.toLowerCase() === '/version' ? next() : requireUser(req, res, next)));
+// Compared as Express routes it - any case, a trailing slash or not - or
+// /api/version/ was refused while the route itself would have answered it.
+const OPEN_API = (p) => p.toLowerCase().replace(/\/+$/, '') === '/version';
+app.use('/api', (req, res, next) => (OPEN_API(req.path) ? next() : requireUser(req, res, next)));
 
 /* ---------------------------------------------------------------- helpers */
 

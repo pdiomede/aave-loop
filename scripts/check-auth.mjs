@@ -14,6 +14,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -190,6 +191,22 @@ await check('every API route but the version and sign-in answers 401 without a s
   const page = await b.call('GET', '/app');
   assert.equal(page.status, 302);
   assert.match(page.location, /^\/login/);
+});
+
+await check("the ledger's page goes to sign-in however its path is spelt, and /api/version/ answers as /api/version", async () => {
+  // Sent as written: fetch would tidy /./ away before it left.
+  const raw = (p) =>
+    new Promise((resolve, reject) => {
+      http.get({ host: 'localhost', port: srv.port, path: p }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on('error', reject);
+    });
+  for (const p of ['/index.html', '/%69ndex.html', '/./index.html', '/public/../index.html', '//index.html']) {
+    assert.equal(await raw(p), 302, `${p} served the page with no session`);
+  }
+  assert.equal(await raw('/api/version/'), 200);
+  assert.equal(await raw('/api/trades/'), 401);
 });
 
 await check('a request another site sends with the cookie is refused', async () => {
