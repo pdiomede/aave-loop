@@ -203,12 +203,14 @@ export function markAccountView(view) {
 
 /* -------------------------------------------------------------- Settings */
 
+// Each card: its key, its title, and the shorter label of its shortcut
+// beside the view's title.
 const CARDS = [
-  ['profile', 'Profile'],
-  ['password', 'Password'],
-  ['passkeys', 'Passkeys'],
-  ['telegram', 'Telegram'],
-  ['sessions', 'Signed-in devices'],
+  ['profile', 'Profile', 'Profile'],
+  ['password', 'Password', 'Password'],
+  ['passkeys', 'Passkeys', 'Passkeys'],
+  ['telegram', 'Telegram', 'Telegram'],
+  ['sessions', 'Signed-in devices', 'Devices'],
 ];
 
 const state = { telegram: null, sessions: null, code: null, passkeys: null, renaming: null, removing: null };
@@ -221,10 +223,18 @@ export function renderAccountView() {
   drawn = true;
   mount.innerHTML = CARDS.map(
     ([key, title]) => `<section class="card" aria-labelledby="acct-${key}-title">
-      <div class="card__head"><h3 class="card__title" id="acct-${key}-title">${title}</h3></div>
+      <div class="card__head"><h3 class="card__title" id="acct-${key}-title" tabindex="-1">${title}</h3></div>
       <div class="card__body" id="acct-${key}"></div>
     </section>`,
   ).join('');
+  // Buttons, not #acct-... links: a hash goes through app.js's hashchange,
+  // which reads it as no view and switches to Trades.
+  const jumps = document.getElementById('account-jumps');
+  if (jumps) {
+    jumps.innerHTML = CARDS.map(
+      ([key, , label]) => `<button class="fchip fchip--all" type="button" data-acct-jump="${key}">${label}</button>`,
+    ).join('');
+  }
   for (const [key] of CARDS) card(key);
   // A code asked for on an earlier visit is watched again: left unwatched it
   // stayed on screen after its chat was linked, and past its ten minutes.
@@ -642,6 +652,17 @@ const FORMS = {
 /** Wired once by app.js: Settings' own submits and clicks. */
 export function wireAccountView() {
   const mount = document.getElementById('account-mount');
+  // A shortcut scrolls its card under the sticky header (the page's
+  // scroll-padding-top) and puts focus on its heading, so the next Tab goes on
+  // inside that card rather than back at the shortcuts.
+  document.getElementById('account-jumps')?.addEventListener('click', (e) => {
+    const key = e.target.closest('[data-acct-jump]')?.dataset.acctJump;
+    const heading = key && document.getElementById(`acct-${key}-title`);
+    if (!heading) return;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    heading.closest('section').scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
+    heading.focus({ preventScroll: true });
+  });
   mount.addEventListener('submit', (e) => {
     const form = e.target.closest('[data-acct-form]');
     if (!form) return;

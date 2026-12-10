@@ -4677,6 +4677,28 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 /* ---------------------------------------------------------- Settings view */
 
+/* Its forms stop at 440px, so across the whole shell each card was mostly
+   empty: the view takes 70% of it, on the content's left edge as every view. */
+#view-account {
+  max-width: 70%;
+}
+
+@media (max-width: 760px) {
+  #view-account {
+    max-width: none;
+  }
+}
+
+/* The shortcuts sit beside the title, as Trades' status chips do, and wrap
+   under it on a narrow screen. */
+#view-account .toolbar__title {
+  margin-right: 0;
+}
+
+.card__title[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .acct-form {
   display: grid;
   gap: 14px;

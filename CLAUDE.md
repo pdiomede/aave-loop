@@ -433,7 +433,9 @@ ledger through `scripts/open-ledger.mjs`.
 The frontend: `/login` (`public/login.html`, `login.js`) is every signed-out screen,
 chosen by the fragment; `public/account.js` is the header's account menu and the
 Settings view (`#account`; `#settings` stays Wallets' alias), each card drawn on its own
-so a price's redraw never wipes a typed password. `api()` goes to `/login?next=` on a
+so a price's redraw never wipes a typed password; its shortcuts beside the title are
+built from `CARDS` and are buttons, not `#acct-…` hashes, which `hashchange` would read
+as no view and leave for Trades. `api()` goes to `/login?next=` on a
 401 (replace, not assign). A change of account clears the `ethroundtrip-*` keys but the
 theme.
 
