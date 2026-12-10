@@ -90,21 +90,17 @@ not start.
 
 ## Where it stands (10 Dec)
 
-**The VPS runs 4.0.1** (`/api/version` answered it on the evening of 10 Dec): accounts
-are live, nginx's basic auth is gone and `/app` sends a stranger to `/login`. Commits
-pushed after that pull (the evening's bug hunts and the five leftovers) need one more
-pull and restart, as in the 4.0.1 section; no setting and no nginx change. Never run a
-release older than 4.0.1 on that database, and never restore a backup taken since onto
-an older install.
+**The VPS runs 4.0.1 at `49e0bb7`** (checked 10 Dec evening): accounts are live,
+nginx's basic auth is gone (`nginx -T` names no password file, and
+`/etc/nginx/.htpasswd-aave` is deleted) and `/app` sends a stranger to `/login`. Never
+run a release older than 4.0.1 on that database, and never restore a backup taken
+since onto an older install. The old `all-sites.conf` copies in `sites-available`
+still carry the app's basic-auth block: restored, the app answers 500 until it is
+taken out again, as the file it names is gone. UptimeRobot's "ETH Roundtrip app"
+monitor asks `/api/version` with no authentication (HEAD, 2xx/3xx) since 10 Dec.
 
 Left on the VPS and outside it:
 
-- **The old password file:** basic auth is gone, so nothing reads it. Check nginx no
-  longer names it, then remove it:
-  `sudo grep -rn htpasswd-aave /etc/nginx/` (should print nothing), then
-  `sudo rm /etc/nginx/.htpasswd-aave`.
-- **UptimeRobot:** the "ETH Roundtrip app" monitor asks `/api/version` with no
-  authentication (HEAD, 2xx/3xx), as `/api/version` needs no sign-in now.
 - **Email:** `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `config.env`, then a restart and
   one real Forgot password. Until then accounts are opened with `account.mjs setup-link`.
 - **A smoke test on production:** sign in with a passkey on a phone, link Telegram and
