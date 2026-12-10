@@ -320,6 +320,18 @@ await check('wrong passwords are limited per address and IP, and never keep the 
   assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: PW })).status, 200);
 });
 
+await check('an IPv6 /64 is one address to the limits, however many of its addresses it tries from', async () => {
+  // One VPS has a /64 and may send from any address in it; counted per
+  // address, a guess from a new one each time was never limited.
+  const email = 'ann@example.com';
+  const from = (i) => browser(`2001:db8:77:1::${(i + 1).toString(16)}`);
+  for (let i = 0; i < 8; i += 1) assert.equal((await from(i).call('POST', '/api/auth/signin', { email, password: `v6 guess ${i}` })).status, 401);
+  assert.equal((await from(8).call('POST', '/api/auth/signin', { email, password: 'v6 guess 8' })).status, 429, 'the ninth, from a ninth address of the /64');
+  // Another /64, and an IPv4 address, are not held back by it.
+  assert.equal((await browser('2001:db8:77:2::1').call('POST', '/api/auth/signin', { email, password: PW })).status, 200);
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: PW })).status, 200);
+});
+
 await check('an expired session is refused', async () => {
   const b = browser();
   await b.call('POST', '/api/auth/signin', { email: 'ann@example.com', password: PW });
@@ -519,6 +531,32 @@ await check('account.mjs disable signs an account out everywhere and keeps it ou
   assert.equal(script('account.mjs', ['enable', '--email', 'off@example.com']).status, 0);
   assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'off@example.com', password: 'set while off' })).status, 401);
   assert.equal((await browser().call('POST', '/api/auth/signin', { email: 'off@example.com', password: PW })).status, 200);
+});
+
+await check('a setup link printed before a password change or a reset cannot undo it, and one that replaces a password is mailed', async () => {
+  const email = 'leftlink@example.com';
+  const owner = await account(email);
+  const linkOf = () => tokenIn(script('account.mjs', ['setup-link', '--email', email]).stdout.trim().split('\n').pop());
+  const take = (token, password) => browser().call('POST', '/api/auth/reset', { token, password, confirm: password });
+  // Printed, then the owner changes the password from Settings: the link held
+  // a way to set it again, and signed the owner out with a password of its own.
+  const printed = linkOf();
+  const NEW = 'changed in settings now';
+  assert.equal((await owner.call('POST', '/api/me/password', { current: PW, password: NEW, confirm: NEW })).status, 200);
+  assert.equal((await take(printed, 'whoever kept the link')).status, 400, 'void after a password change');
+  assert.equal((await owner.call('GET', '/api/me')).status, 200);
+  // Printed, then a reset by mail: the same.
+  const before = linkOf();
+  await browser().call('POST', '/api/auth/forgot', { email });
+  const { link } = await mailN(email, 'reset', 1);
+  const RESET = 'reset by mail instead';
+  assert.equal((await take(tokenIn(link), RESET)).status, 200);
+  assert.equal((await take(before, 'whoever kept the link')).status, 400, 'void after a reset');
+  assert.equal((await browser().call('POST', '/api/auth/signin', { email, password: RESET })).status, 200);
+  // A setup link used on an account that had a password is a change its owner hears of.
+  const changes = mailsTo(email, 'passwordChanged').length;
+  assert.equal((await take(linkOf(), 'set by a setup link')).status, 200);
+  await mailN(email, 'passwordChanged', changes + 1);
 });
 
 /* ---------------------------------------------------------------- passkeys */

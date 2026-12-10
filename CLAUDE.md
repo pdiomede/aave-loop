@@ -398,12 +398,16 @@ server.js); only `/api/version` and the sign-in routes are not.
   stranger's sign-up with someone's address never sets their password. A reset ends
   every session and removes the passkeys and linked chats and unused link codes; a
   password change, or signing the other devices out, ends the others and voids unused
-  link codes. A link code and the choice of alerts chat need recent proof, and a newly
+  link codes. Setting a password by any route voids every unused link of the account
+  (`voidLinks`), setup ones included, so none made before can undo it; a setup link
+  that replaces a password is mailed as a change. A link code and the choice of alerts chat need recent proof, and a newly
   linked chat is mailed to the owner, as a passkey is. A link
   of a switched-off account is refused, and `account.mjs disable` voids them all.
 - **Limits** live in memory per process (`LIMITS`); sign-in counts per address *and*
   IP, so tries from elsewhere never keep the owner out. The IP comes from
-  `X-Forwarded-For`, trusted from loopback only (nginx must send it).
+  `X-Forwarded-For`, trusted from loopback only (nginx must send it), and an
+  IPv6 one counts as its /64 (`clientOf`): one server can send from any address
+  of its /64, and Cloudflare passes them on as they are.
 - **Cross-site writes** are refused by the JSON-only rule and an `Origin` /
   `Sec-Fetch-Site` check on every non-GET.
 

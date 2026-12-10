@@ -57,6 +57,16 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 
 - **The closing "Open the ledger" panel** and its Ask for Access button; the hero's button opens the ledger.
 
+### Security
+
+#### All tabs
+
+- **Changing or resetting the password voids every link made before**, a setup link from `account.mjs` included: one printed earlier still set a password of its holder's choosing after the owner changed theirs, and signed the owner out. A setup link that replaces a password now mails the owner.
+
+#### Server, scripts and docs
+
+- **The sign-in, sign-up, mail and passkey limits count an IPv6 address by its /64.** Counted per address, a server sending from a new address of its /64 each time guessed passwords with no limit at all; Cloudflare passes IPv6 clients on as they are.
+
 ## [3.1.3] - 2026-12-09
 
 ### Added

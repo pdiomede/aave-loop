@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { promisify } from 'node:util';
 import express from 'express';
 import { db, prepare } from './db.js';
@@ -184,6 +185,33 @@ export function overLimit(kind, who) {
 
 /** Forgets the tries of `kind` for `who`, after a sign-in that worked. */
 export const forgetTries = (kind, who) => buckets.delete(`${kind}:${who}`);
+
+/**
+ * Who a limit counts a request against: its IPv4 address, or its IPv6
+ * address's /64. One connection, home or server, is given a whole /64 and
+ * picks any address in it at will, and Cloudflare passes each one on as the
+ * client's own: counted per address, one VPS tried a password from a new one
+ * each time, and the eight per account and IP never came. An IPv4 address
+ * written as IPv6 (::ffff:1.2.3.4) is that IPv4 address.
+ */
+export function clientOf(req) {
+  const ip = String(req?.ip ?? '');
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (mapped) return mapped[1];
+  if (!net.isIPv6(ip)) return ip;
+  let s = ip.split('%')[0].toLowerCase();
+  // A dotted tail is the last two groups.
+  const tail = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (tail) {
+    const [a, b, c, d] = tail.slice(1).map(Number);
+    s = `${s.slice(0, -tail[0].length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, rest] = s.includes('::') ? s.split('::') : [s, null];
+  const left = head ? head.split(':') : [];
+  const right = rest ? rest.split(':') : [];
+  const groups = rest === null ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
 
 /**
  * Whether a mail of `kind` may go to `email` now. Counted only when a mail
@@ -422,6 +450,17 @@ function useToken(token, kinds) {
   return won === 1 ? { userId: row.user_id, kind: row.kind } : null;
 }
 
+/**
+ * Voids every link of `userId`'s not used yet, of any kind: called wherever a
+ * password is set. Each of them sets one too, so one asked for or printed
+ * before would undo the change - a setup link printed for an account was
+ * still good after its owner changed the password, and replaced it with
+ * whatever its holder chose, signing the owner out. Only reset links were
+ * voided then.
+ */
+const voidLinks = (userId, now) =>
+  prepare('UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(now, userId);
+
 const linkTo = (kind, token) => `${config.baseUrl}/login#${kind}=${token}`;
 
 /* ----------------------------------------------------------------- users */
@@ -465,7 +504,7 @@ authRouter.post(
     if (!config.registrationEnabled) {
       return res.status(403).json({ error: 'Sign-up is closed on this ledger for now.' });
     }
-    limit('register:ip', req.ip);
+    limit('register:ip', clientOf(req));
     const name = cleanName(req.body?.name);
     if (!name) throw bad(`Enter your name, up to ${NAME_MAX} characters.`, 'name');
     const email = normalEmail(req.body?.email);
@@ -511,7 +550,7 @@ authRouter.post(
 authRouter.post(
   '/auth/verify',
   route(async (req, res) => {
-    limit('token:ip', req.ip);
+    limit('token:ip', clientOf(req));
     const EXPIRED = 'This link has expired or was already used. Sign up again for a new one.';
     const row = openToken(req.body?.token, ['verify']);
     if (!row) return res.status(400).json({ error: EXPIRED });
@@ -535,8 +574,9 @@ authRouter.post(
         prepare(
           'UPDATE users SET password_hash = ?, name = COALESCE(?, name), password_changed_at = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
         ).run(row.pending_hash, row.pending_name, now, now, now, used.userId);
-        // Every other sign-up's link for this address, and any session, ends.
-        prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'verify' AND used_at IS NULL").run(now, used.userId);
+        // Every other sign-up's link for this address, any other link, and any
+        // session, ends.
+        voidLinks(used.userId, now);
         revokeSessions(used.userId);
       } else {
         prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?').run(now, now, used.userId);
@@ -556,7 +596,7 @@ authRouter.post(
 authRouter.post(
   '/auth/resend',
   route(async (req, res) => {
-    limit('mail:ip', req.ip);
+    limit('mail:ip', clientOf(req));
     const email = normalEmail(req.body?.email);
     if (!email) throw bad('Enter a valid email address.', 'email');
     // A new link carries a password like a sign-up's, so it asks for one.
@@ -576,7 +616,7 @@ const SIGNIN_FAILED = 'That email and password do not match an account.';
 authRouter.post(
   '/auth/signin',
   route(async (req, res) => {
-    limit('signin:ip', req.ip);
+    limit('signin:ip', clientOf(req));
     const email = normalEmail(req.body?.email);
     const password = req.body?.password;
     if (!email || typeof password !== 'string' || !password) {
@@ -584,7 +624,7 @@ authRouter.post(
     }
     // Per address and IP: per address alone, eight wrong tries from anywhere
     // kept the owner out for as long as someone kept sending them.
-    limit('signin:email', `${email}|${req.ip}`);
+    limit('signin:email', `${email}|${clientOf(req)}`);
     const u = userByEmail().get(email);
     const ok = await verifyPassword(password, u?.password_hash ?? null);
     if (!u || !ok) {
@@ -597,7 +637,7 @@ authRouter.post(
     if (!u.email_verified_at) {
       return res.status(403).json({ error: 'Confirm your email first: use the link we sent you.', unverified: true });
     }
-    forgetTries('signin:email', `${email}|${req.ip}`);
+    forgetTries('signin:email', `${email}|${clientOf(req)}`);
     startSession(req, res, u.id, Boolean(req.body?.remember));
     logEvent(req, 'signin', u.id, 'password');
     res.json({ user: publicUser(u) });
@@ -617,7 +657,7 @@ authRouter.post('/auth/signout', (req, res) => {
 authRouter.post(
   '/auth/forgot',
   route(async (req, res) => {
-    limit('mail:ip', req.ip);
+    limit('mail:ip', clientOf(req));
     const email = normalEmail(req.body?.email);
     if (!email) throw bad('Enter a valid email address.', 'email');
     const u = userByEmail().get(email);
@@ -638,7 +678,7 @@ authRouter.post(
 authRouter.post(
   '/auth/reset',
   route(async (req, res) => {
-    limit('token:ip', req.ip);
+    limit('token:ip', clientOf(req));
     const password = req.body?.password;
     if (typeof password !== 'string') throw bad('Choose a new password.', 'password');
     if (password !== req.body?.confirm) throw bad('The two passwords are not the same.', 'confirm');
@@ -655,10 +695,13 @@ authRouter.post(
     const now = nowISO();
     let passkeysRemoved = 0;
     let chatsRemoved = 0;
+    let replaced = false;
     const u = db.transaction(() => {
+      replaced = Boolean(userById().get(used.userId)?.password_hash);
       prepare(
         'UPDATE users SET password_hash = ?, password_changed_at = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?',
       ).run(hash, now, now, now, used.userId);
+      voidLinks(used.userId, now);
       revokeSessions(used.userId);
       // A passkey is a way in too: one added by whoever had the password
       // signed straight back in after the reset that was meant to shut them
@@ -671,7 +714,9 @@ authRouter.post(
       prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(used.userId);
       return userById().get(used.userId);
     }).immediate();
-    if (used.kind === 'reset') sendMail('passwordChanged', u.email, { when: when(), passkeysRemoved, chatsRemoved }, config);
+    // A setup link that replaced a password is a change of it too, and its
+    // owner hears of it: a first password, chosen by the account's owner, is not.
+    if (used.kind === 'reset' || replaced) sendMail('passwordChanged', u.email, { when: when(), passkeysRemoved, chatsRemoved }, config);
     logEvent(req, used.kind === 'reset' ? 'reset_done' : 'setup_done', used.userId);
     res.json({ ok: true });
   }),
@@ -733,8 +778,8 @@ authRouter.post(
       revokeSessions(u.id, req.sessionId);
       // A link code not used yet is someone's way to add a chat; it goes too.
       prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(u.id);
-      // A reset link asked for before the change must not undo it.
-      prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND kind = 'reset' AND used_at IS NULL").run(now, u.id);
+      // A reset or setup link made before the change must not undo it.
+      voidLinks(u.id, now);
     }).immediate();
     refreshSession(req, res);
     sendMail('passwordChanged', u.email, { when: when() }, config);

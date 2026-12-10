@@ -24,6 +24,7 @@ import {
 import { db, prepare } from './db.js';
 import {
   authConfig,
+  clientOf,
   deviceOf,
   forgetTries,
   limit,
@@ -156,7 +157,7 @@ async function assertionOf(response, kind, userId) {
 passkeyRouter.post(
   '/auth/passkey/options',
   route(async (req, res) => {
-    limit('passkey:ip', req.ip);
+    limit('passkey:ip', clientOf(req));
     const options = await generateAuthenticationOptions({ rpID: wa().rpId, userVerification: 'required', allowCredentials: [] });
     newChallenge('signin', null, options.challenge);
     res.json(options);
@@ -166,7 +167,7 @@ passkeyRouter.post(
 passkeyRouter.post(
   '/auth/passkey/verify',
   route(async (req, res) => {
-    limit('passkey:ip', req.ip);
+    limit('passkey:ip', clientOf(req));
     const row = await assertionOf(req.body?.response, 'signin', null);
     const u = prepare('SELECT * FROM users WHERE id = ?').get(row.user_id);
     if (!u || u.disabled_at) throw refuse("This account is switched off. Ask the ledger's owner.", 403);
@@ -187,7 +188,7 @@ passkeyRouter.post(
   route(async (req, res) => {
     // Asking costs no try: each proof by passkey counted two of the eight,
     // and a cancelled prompt one more.
-    limit('passkey:ip', req.ip);
+    limit('passkey:ip', clientOf(req));
     const mine = prepare('SELECT credential_id, transports FROM passkeys WHERE user_id = ?').all(req.user.id);
     if (!mine.length) throw refuse('This account has no passkey yet.', 400);
     const options = await generateAuthenticationOptions({
@@ -231,7 +232,7 @@ passkeyRouter.post(
   '/me/passkeys/options',
   route(async (req, res) => {
     needRecentAuth(req);
-    limit('passkey:ip', req.ip);
+    limit('passkey:ip', clientOf(req));
     const mine = prepare('SELECT credential_id, transports FROM passkeys WHERE user_id = ?').all(req.user.id);
     if (mine.length >= PER_USER_MAX) throw refuse(`An account can keep up to ${PER_USER_MAX} passkeys. Remove one first.`);
     const options = await generateRegistrationOptions({
@@ -255,7 +256,7 @@ passkeyRouter.post(
   '/me/passkeys',
   route(async (req, res) => {
     needRecentAuth(req);
-    limit('passkey:ip', req.ip);
+    limit('passkey:ip', clientOf(req));
     const response = req.body?.response;
     const challenge = spendChallenge(response, 'register', req.user.id);
     const FAILED = refuse('That passkey could not be added. Try again.');
