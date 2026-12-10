@@ -60,6 +60,11 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **Choosing Wallets or Settings in the account menu dropped focus to the page;** it goes back to the account button.
 - **A remembered session could be signed out after confirming it is you** or changing the password: a slower request answered afterwards set the old cookie back. It now sends its cookie only while it is still the session's.
 
+#### Server, scripts and docs
+
+- **The wallets rebuild handed out the ids of wallets deleted before 4.0.0 again**, so a page still holding one named another wallet; it keeps the highest id ever used now.
+- **A trade naming a wallet that does not exist is refused as a missing wallet**, not as "a wallet of another owner".
+
 ### Removed
 
 #### Landing page

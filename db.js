@@ -542,8 +542,14 @@ function rebuildWallets() {
     INSERT INTO wallets_rebuild (id, user_id, network, address, name, created_at, updated_at)
     SELECT id, NULL, network, address, name, created_at, updated_at FROM wallets ORDER BY id
   `);
+  // The highest id ever handed out, not only the highest left: the copy
+  // starts its count from the rows it took, so the id of a wallet deleted
+  // before was handed out again, and a page still holding it named another.
+  const seq = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'wallets'").get()?.seq ?? 0;
   db.exec('DROP TABLE wallets');
   db.exec('ALTER TABLE wallets_rebuild RENAME TO wallets');
+  db.prepare("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'wallets'").run(seq);
+  db.prepare("INSERT INTO sqlite_sequence (name, seq) SELECT 'wallets', ? WHERE ? > 0 AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'wallets')").run(seq, seq);
   // Only what this rebuild could break: a trade naming a wallet that did not
   // come across. A whole-database check failed the boot on any old orphan
   // anywhere - a stage hash written with foreign keys off - which this did
@@ -700,12 +706,16 @@ const OWNER_TRIGGERS = {
   wallets_owner_matches_trades: `AFTER INSERT ON wallets
     WHEN EXISTS (SELECT 1 FROM trades WHERE wallet_id = NEW.id AND user_id IS NOT NEW.user_id)
     BEGIN SELECT RAISE(ABORT, 'A wallet''s owner cannot change.'); END`,
+  // Only a wallet that exists: one that does not is the foreign key's to
+  // refuse, in its own words, not "another owner's".
   trades_wallet_same_owner_insert: `BEFORE INSERT ON trades
     WHEN NEW.wallet_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM wallets WHERE id = NEW.wallet_id)
      AND (SELECT user_id FROM wallets WHERE id = NEW.wallet_id) IS NOT NEW.user_id
     BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END`,
   trades_wallet_same_owner_update: `BEFORE UPDATE OF wallet_id, user_id ON trades
     WHEN NEW.wallet_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM wallets WHERE id = NEW.wallet_id)
      AND (SELECT user_id FROM wallets WHERE id = NEW.wallet_id) IS NOT NEW.user_id
     BEGIN SELECT RAISE(ABORT, 'A trade can only name a wallet of its own owner.'); END`,
 };

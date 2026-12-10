@@ -903,6 +903,34 @@ await check('a dry run, or a list, leaves a ledger from before 4.0.0 as it was',
   assert.ok(!fs.existsSync(`${old}-wal`) || fs.statSync(`${old}-wal`).size === 0);
 });
 
+await check("the wallets rebuild never hands a deleted wallet's id out again, and a missing wallet is refused as missing", async () => {
+  const old = path.join(tmp, 'v3-seq.db');
+  const v3 = new Database(old);
+  v3.exec(`CREATE TABLE wallets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, network TEXT NOT NULL DEFAULT 'ethereum', address TEXT NOT NULL,
+    name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (network, address))`);
+  const add = v3.prepare("INSERT INTO wallets (address, name, created_at, updated_at) VALUES (?, ?, 'x', 'x')");
+  add.run(WALLET, 'Kept');
+  add.run('0x00000000000000000000000000000000000000a2', 'Deleted');
+  v3.prepare('DELETE FROM wallets WHERE id = 2').run();
+  v3.close();
+  const opened = spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./db.js')"], {
+    cwd: root,
+    env: { ...process.env, ...isolated, ETHROUNDTRIP_DB: old, ETHROUNDTRIP_CONFIG: closedConfig },
+    encoding: 'utf8',
+  });
+  assert.equal(opened.status, 0, opened.stderr);
+  const l = new Database(old);
+  l.pragma('foreign_keys = ON');
+  const now = new Date().toISOString();
+  const user = l.prepare("INSERT INTO users (name, email, created_at, updated_at) VALUES ('Seq', 'seq@example.com', ?, ?)").run(now, now).lastInsertRowid;
+  const id = l.prepare("INSERT INTO wallets (user_id, address, name, created_at, updated_at) VALUES (?, ?, 'New', ?, ?)").run(user, '0x00000000000000000000000000000000000000a3', now, now).lastInsertRowid;
+  assert.equal(id, 3, 'the id of the wallet deleted before 4.0.0 is not reused');
+  const trade = l.prepare("INSERT INTO trades (borrow_date, borrow_amount, borrow_currency, borrow_apr, platform, user_id, created_at, updated_at) VALUES ('2026-01-05', 1000, 'USDC', 4, 'aave', ?, ?, ?)").run(user, now, now).lastInsertRowid;
+  assert.throws(() => l.prepare('UPDATE trades SET wallet_id = 999 WHERE id = ?').run(trade), /FOREIGN KEY/);
+  l.close();
+});
+
 /* ------------------------------------------------------------------ the end */
 
 db.close();
