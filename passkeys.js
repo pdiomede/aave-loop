@@ -59,10 +59,32 @@ const when = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
 /** A stable, opaque handle for the account on the authenticator. */
 const userHandle = (userId) => new Uint8Array(crypto.createHash('sha256').update(`ethroundtrip-user:${userId}`).digest().subarray(0, 16));
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/**
+ * A name as typed, less what no one can see: control and format characters
+ * (zero-width, bidi overrides) made a blank-looking name, or one that read
+ * backwards in the list and in the mail. Cut on whole characters as a reader
+ * sees them, so an emoji or an accent is never cut in half.
+ */
 function cleanPasskeyName(raw, fallback) {
-  const name = typeof raw === 'string' ? raw.normalize('NFC').replace(/\s+/g, ' ').trim() : '';
+  const name = typeof raw === 'string' ? raw.normalize('NFC').replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim() : '';
   if (!name) return fallback;
-  return [...name].slice(0, NAME_MAX).join('');
+  return [...graphemes.segment(name)].slice(0, NAME_MAX).map((g) => g.segment).join('').trim();
+}
+
+// What WebAuthn defines; anything else in a request is dropped, so a crafted
+// list cannot be stored and handed back to the browser in every prompt.
+const TRANSPORTS = new Set(['ble', 'cable', 'hybrid', 'internal', 'nfc', 'smart-card', 'usb']);
+const knownTransports = (list) => (Array.isArray(list) ? [...new Set(list.filter((t) => TRANSPORTS.has(t)))] : []);
+// Read back through the same filter: a row stored before it may hold anything.
+function storedTransports(raw) {
+  try {
+    const list = knownTransports(JSON.parse(raw));
+    return list.length ? list : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /* ------------------------------------------------------------ challenges */
@@ -108,7 +130,7 @@ const credentialOf = (row) => ({
   id: row.credential_id,
   publicKey: new Uint8Array(row.public_key),
   counter: row.counter,
-  transports: row.transports ? JSON.parse(row.transports) : undefined,
+  transports: storedTransports(row.transports),
 });
 
 /**
@@ -116,7 +138,7 @@ const credentialOf = (row) => ({
  * counter. Answers the passkey's row, or throws the one sentence every failure
  * gets, so an answer says nothing about which part did not match.
  */
-async function assertionOf(response, kind, userId) {
+async function assertionOf(response, kind, userId, allowed = () => {}) {
   const FAILED = refuse('That passkey was not accepted. Try again, or use your password.', 401);
   const challenge = spendChallenge(response, kind, userId);
   if (!challenge) throw FAILED;
@@ -143,6 +165,9 @@ async function assertionOf(response, kind, userId) {
     console.warn(`passkeys: counter went back for passkey ${row.id}; refused`);
     throw FAILED;
   }
+  // The caller's own refusal (an account switched off), before anything is
+  // written: refused after, the passkey showed a use that never signed in.
+  allowed(row);
   // Moved only if it is still where it was read: two assertions verified at
   // once both passed the test above, and the later write took the counter
   // back to the smaller one, which let a cloned key's next use through. One
@@ -168,10 +193,18 @@ passkeyRouter.post(
   '/auth/passkey/verify',
   route(async (req, res) => {
     limit('passkey:ip', clientOf(req));
-    const row = await assertionOf(req.body?.response, 'signin', null);
-    const u = prepare('SELECT * FROM users WHERE id = ?').get(row.user_id);
-    if (!u || u.disabled_at) throw refuse("This account is switched off. Ask the ledger's owner.", 403);
-    if (!u.email_verified_at) throw refuse('Confirm your email first: use the link we sent you.', 403);
+    let u;
+    try {
+      await assertionOf(req.body?.response, 'signin', null, (row) => {
+        u = prepare('SELECT * FROM users WHERE id = ?').get(row.user_id);
+        if (!u || u.disabled_at) throw refuse("This account is switched off. Ask the ledger's owner.", 403);
+        if (!u.email_verified_at) throw refuse('Confirm your email first: use the link we sent you.', 403);
+      });
+    } catch (err) {
+      // As a wrong password is.
+      logEvent(req, 'signin_failed', u?.id ?? null, 'passkey');
+      throw err;
+    }
     startSession(req, res, u.id, Boolean(req.body?.remember));
     logEvent(req, 'signin', u.id, 'passkey');
     res.json({ user: publicUser(u) });
@@ -188,13 +221,13 @@ passkeyRouter.post(
   route(async (req, res) => {
     // Asking costs no try: each proof by passkey counted two of the eight,
     // and a cancelled prompt one more.
-    limit('passkey:ip', clientOf(req));
+    limit('passkey:user', req.user.id);
     const mine = prepare('SELECT credential_id, transports FROM passkeys WHERE user_id = ?').all(req.user.id);
     if (!mine.length) throw refuse('This account has no passkey yet.', 400);
     const options = await generateAuthenticationOptions({
       rpID: wa().rpId,
       userVerification: 'required',
-      allowCredentials: mine.map((p) => ({ id: p.credential_id, transports: p.transports ? JSON.parse(p.transports) : undefined })),
+      allowCredentials: mine.map((p) => ({ id: p.credential_id, transports: storedTransports(p.transports) })),
     });
     newChallenge('reauth', req.user.id, options.challenge);
     res.json(options);
@@ -205,7 +238,12 @@ passkeyRouter.post(
   '/me/reauth/passkey',
   route(async (req, res) => {
     limit('reauth:user', req.user.id);
-    await assertionOf(req.body?.response, 'reauth', req.user.id);
+    try {
+      await assertionOf(req.body?.response, 'reauth', req.user.id);
+    } catch (err) {
+      logEvent(req, 'reauth_failed', req.user.id, 'passkey');
+      throw err;
+    }
     refreshSession(req, res);
     forgetTries('reauth:user', req.user.id);
     logEvent(req, 'reauth', req.user.id, 'passkey');
@@ -228,11 +266,18 @@ passkeyRouter.get('/me/passkeys', (req, res) => {
   res.json(listOf(req.user.id));
 });
 
+/**
+ * Asking for the options needs no recent proof; saving the passkey does
+ * (below). So the device's prompt always follows the Add click at once, and a
+ * proof asked for after it posts the same answer again: asked first, the
+ * prompt came after the Confirm window and two calls, which Safari may refuse
+ * for want of a recent click, and the ten minutes running out during the
+ * prompt asked the device twice.
+ */
 passkeyRouter.post(
   '/me/passkeys/options',
   route(async (req, res) => {
-    needRecentAuth(req);
-    limit('passkey:ip', clientOf(req));
+    limit('passkey:user', req.user.id);
     const mine = prepare('SELECT credential_id, transports FROM passkeys WHERE user_id = ?').all(req.user.id);
     if (mine.length >= PER_USER_MAX) throw refuse(`An account can keep up to ${PER_USER_MAX} passkeys. Remove one first.`);
     const options = await generateRegistrationOptions({
@@ -244,7 +289,7 @@ passkeyRouter.post(
       attestationType: 'none',
       // A device that already holds one of this account's passkeys says so,
       // rather than making a second one beside it.
-      excludeCredentials: mine.map((p) => ({ id: p.credential_id, transports: p.transports ? JSON.parse(p.transports) : undefined })),
+      excludeCredentials: mine.map((p) => ({ id: p.credential_id, transports: storedTransports(p.transports) })),
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
     });
     newChallenge('register', req.user.id, options.challenge);
@@ -255,8 +300,10 @@ passkeyRouter.post(
 passkeyRouter.post(
   '/me/passkeys',
   route(async (req, res) => {
+    // Before the challenge is spent, so the same answer can be sent again
+    // once the reader has proved it is them.
     needRecentAuth(req);
-    limit('passkey:ip', clientOf(req));
+    limit('passkey:user', req.user.id);
     const response = req.body?.response;
     const challenge = spendChallenge(response, 'register', req.user.id);
     const FAILED = refuse('That passkey could not be added. Try again.');
@@ -288,7 +335,7 @@ passkeyRouter.post(
           info.credential.id,
           Buffer.from(info.credential.publicKey),
           info.credential.counter,
-          info.credential.transports?.length ? JSON.stringify(info.credential.transports) : null,
+          knownTransports(info.credential.transports).length ? JSON.stringify(knownTransports(info.credential.transports)) : null,
           info.credentialDeviceType,
           info.credentialBackedUp ? 1 : 0,
           name,

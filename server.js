@@ -75,7 +75,7 @@ import {
 } from './alerts.js';
 import { startBotPoller, stopBotPoller, botTickDone } from './bot.js';
 import { setting, oldSettingsNote } from './env.js';
-import { initAuth, authRouter, requireUser, needRecentAuth, sessionOf, startAuthSweeper, stopAuthSweeper } from './auth.js';
+import { initAuth, authRouter, requireUser, needRecentAuth, sessionOf, startAuthSweeper, stopAuthSweeper, limit } from './auth.js';
 import { passkeyRouter } from './passkeys.js';
 import { labelOf } from './lib/input.js';
 import { fmtDate, n2, qty } from './format.js';
@@ -1482,11 +1482,12 @@ app.post('/api/alerts/test', async (req, res, next) => {
     if (since < TEST_EVERY_MS) {
       return res.json({ ok: false, error: 'Give it a few seconds before testing again.' });
     }
-    lastTestAt.set(req.user.id, Date.now());
-
     // To the reader's own alerts chat, the only one a test may reach.
     const chat = alertChatOf(req.user.id);
     if (!chat) return res.json({ ok: false, error: telegramView(req.user.id).reason });
+    // Only a test that goes out counts: one refused for want of a chat made
+    // the first test after linking one wait.
+    lastTestAt.set(req.user.id, Date.now());
     const sent = await sendTelegramMessage(
       `Test message from the ETH Roundtrip ledger. Price alerts will arrive here, in ${chat.title}.`,
       { chatId: chat.chat_id },
@@ -1556,7 +1557,13 @@ const lastCodeAt = new Map();
 
 app.get('/api/me/telegram', async (req, res, next) => {
   try {
-    res.json({ ...telegramView(req.user.id), chats: linksOf(req.user.id), botName: await botUsername() });
+    // `codeOpen`: whether a link code of this account is still waiting. A code
+    // sent from a chat already linked is spent with no new chat to show, and
+    // the page went on offering it for its ten minutes.
+    const codeOpen = Boolean(
+      prepare('SELECT 1 FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL AND expires_at > ?').get(req.user.id, new Date().toISOString()),
+    );
+    res.json({ ...telegramView(req.user.id), chats: linksOf(req.user.id), codeOpen, botName: await botUsername() });
   } catch (err) {
     next(err);
   }
@@ -1568,6 +1575,9 @@ app.post('/api/me/telegram/code', async (req, res, next) => {
     // A linked chat answers for the account and can take its alerts, so a
     // code asks for recent proof, as adding a passkey does.
     needRecentAuth(req);
+    // Ten tries an hour (`link:user`), then the gap: the gap alone let a code
+    // be made every three seconds for as long as anyone liked.
+    limit('link:user', req.user.id);
     if (Date.now() - (lastCodeAt.get(req.user.id) ?? 0) < TG_CODE_EVERY_MS) {
       throw new BadRequest('Give it a few seconds before asking for another code.', 'telegram');
     }

@@ -96,8 +96,8 @@ const SCREENS = {
   inbox: (d = {}) => `
     <div class="card__head"><h1 class="card__title">Check your inbox</h1></div>
     <div class="card__body auth__form">
-      <p>${esc(d.message || 'If that address can be used, an email is on its way.')}</p>
-      <p class="muted">It can take a minute; look in spam too. The link works once.</p>
+      <p>${esc(d.message || 'If that address can be used, an email is on its way. It can take a minute; check spam too.')}</p>
+      <p class="muted">The link works once.</p>
       <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </div>`,
   verify: () => `
@@ -107,6 +107,7 @@ const SCREENS = {
       ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
       <p class="form__error" data-form-error role="alert"></p>
       <button class="btn btn--primary auth__submit" type="submit">Confirm and sign in</button>
+      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </form>`,
   forgot: () => `
     <div class="card__head"><h1 class="card__title">Forgot your password?</h1></div>
@@ -125,6 +126,10 @@ const SCREENS = {
       ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
       <p class="form__error" data-form-error role="alert"></p>
       <button class="btn btn--primary auth__submit" type="submit">Save password</button>
+      <div class="auth__links">
+        <a href="#forgot" data-go="forgot">Ask for a new link</a>
+        <a href="#signin" data-go="signin">Back to sign in</a>
+      </div>
     </form>`,
   unverified: (d = {}) => `
     <div class="card__head"><h1 class="card__title">Confirm your email first</h1></div>
@@ -149,7 +154,15 @@ function show(name, data = {}, { note = '' } = {}) {
     body?.insertAdjacentHTML('afterbegin', `<p class="auth__note" role="status">${esc(note)}</p>`);
   }
   document.title = `${mount.querySelector('.card__title')?.textContent ?? 'Sign in'} - ETH Roundtrip`;
-  mount.querySelector('input:not([type="checkbox"]), button')?.focus();
+  // A screen with no field or button (Check your inbox) puts focus on its
+  // heading, or it fell to the page and a screen reader heard nothing.
+  const first = mount.querySelector('input:not([type="checkbox"]), button');
+  if (first) first.focus();
+  else {
+    const title = mount.querySelector('.card__title');
+    title?.setAttribute('tabindex', '-1');
+    title?.focus();
+  }
 }
 
 /* ----------------------------------------------------------------- errors */
@@ -204,6 +217,8 @@ const ACTIONS = {
     const v = values(form);
     const r = await post('/api/auth/register', v);
     show('inbox', { message: r.message });
+    // Left as #register, a reload opened the sign-up form again.
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
   },
   async verify(form) {
     const v = values(form);
@@ -215,6 +230,7 @@ const ACTIONS = {
   async forgot(form) {
     const r = await post('/api/auth/forgot', values(form));
     show('inbox', { message: r.message });
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
   },
   async reset(form) {
     const v = values(form);

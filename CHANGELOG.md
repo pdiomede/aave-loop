@@ -59,12 +59,30 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **A chat linked after another was unlinked never showed in Settings:** the page waited for the list to grow and kept offering the spent code. It now looks for a chat it did not know when the code was made.
 - **Choosing Wallets or Settings in the account menu dropped focus to the page;** it goes back to the account button.
 - **A remembered session could be signed out after confirming it is you** or changing the password: a slower request answered afterwards set the old cookie back. It now sends its cookie only while it is still the session's.
+- **Adding a passkey asks the device once**, straight after the click; if the ten minutes of proof have run out, Confirm it is you comes after it and the same passkey is saved. It asked the device again after the proof, a prompt Safari may refuse that long after a click.
+- **A Telegram link code the server voided leaves Settings:** after a password change, a device signed out, or a code sent from a chat already linked, the card went on offering it for ten minutes.
+- **Back with Confirm it is you open closes it;** it stayed over the view behind and still ran the action.
+- **A long chat title wraps** in Settings, rather than making the page scroll sideways on a phone.
+- **A passkey's name drops invisible characters** (zero-width, bidi) and is cut on whole characters, never mid-emoji.
+- **Sign-in pages:** Check your inbox no longer says "check spam" twice, takes focus on its heading, and a reload after signing up no longer opens the form again; a link that has expired offers Ask for a new link and Back to sign in.
+- **The account menu tells a screen reader who is signed in.**
+
+#### Alerts tab
+
+- **A test message refused for want of a linked chat no longer makes the first test after linking one wait.**
+
+#### Telegram bot
+
+- **A bare `/start` from a chat not linked yet is told how to link it** even after other commands; only a chat's first message of the run was.
 
 #### Server, scripts and docs
 
 - **The wallets rebuild handed out the ids of wallets deleted before 4.0.0 again**, so a page still holding one named another wallet; it keeps the highest id ever used now.
 - **A trade naming a wallet that does not exist is refused as a missing wallet**, not as "a wallet of another owner".
 - **`/api/version/`, with a trailing slash, answers without a session** as `/api/version` does; an uptime monitor's URL ending in a slash was refused.
+- **A passkey sign-in refused to a switched-off account no longer marks the passkey used**, and failed passkey sign-ins and proofs are logged in `auth_events` as password ones are.
+- **A signed-in reader's passkey calls are limited per account**, not with strangers' passkey sign-ins from the same address; only known transports are stored. Link codes are limited to ten tries an hour (`link:user` was never applied).
+- **The rate service's last problem, shown to every account, no longer names the day one account asked about.**
 
 ### Removed
 

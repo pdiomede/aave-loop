@@ -264,6 +264,18 @@ export function leaveAccountView() {
   state.renaming = null;
   state.removing = null;
   stopCodeWatch();
+  // Back with Confirm it is you open left the window over the view behind,
+  // and confirming it still ran the action; a link code made that way was
+  // then watched with no Settings on screen.
+  closeReauth?.(false);
+}
+
+/** Drops a link code the server has voided, and the card's offer of it. */
+function forgetCode() {
+  if (!state.code) return;
+  state.code = null;
+  stopCodeWatch();
+  card('telegram');
 }
 
 const DRAW = {
@@ -511,6 +523,7 @@ function askReauth() {
     const finish = (ok) => {
       if (settled) return;
       settled = true;
+      closeReauth = null;
       dlg.removeEventListener('cancel', onCancel);
       dlg.removeEventListener('click', onClick);
       dlg.removeEventListener('submit', onSubmit);
@@ -560,10 +573,13 @@ function askReauth() {
     dlg.addEventListener('cancel', onCancel);
     dlg.addEventListener('click', onClick);
     dlg.addEventListener('submit', onSubmit);
+    closeReauth = finish;
     dlg.showModal();
     form.querySelector('input')?.focus();
   });
 }
+
+let closeReauth = null;
 
 /** Runs `fn`, and once more after the reader confirms it is them, if asked. */
 async function withReauth(fn) {
@@ -626,6 +642,11 @@ function watchCode() {
         stopCodeWatch();
         card('telegram');
         toast(`Linked ${added.at(-1).title ?? 'the chat'}.`);
+      } else if (t.codeOpen === false) {
+        // Spent with no new chat - sent from one already linked - or voided
+        // (a password change, a device signed out): no longer worth offering.
+        state.telegram = t;
+        forgetCode();
       }
     } catch {
       /* asked again on the next tick */
@@ -668,6 +689,8 @@ const FORMS = {
     const v = Object.fromEntries(new FormData(form));
     await api('/api/me/password', { method: 'POST', body: JSON.stringify(v) });
     form.reset();
+    // The change voided any link code not used yet.
+    forgetCode();
     toast('Password changed. Other devices are signed out.');
     loadSessions();
   },
@@ -713,16 +736,19 @@ export function wireAccountView() {
     if (t.matches('[data-passkey-add]')) {
       once('passkey-add', t, async () => {
         try {
-          const list = await withReauth(async () => {
-            const options = await api('/api/me/passkeys/options', { method: 'POST', body: '{}' });
-            let response;
-            try {
-              response = await createPasskey(options);
-            } catch (err) {
-              throw new Error(passkeyProblem(err));
-            }
-            return api('/api/me/passkeys', { method: 'POST', body: JSON.stringify({ response }) });
-          });
+          // The device first, straight after the click; the proof, if the
+          // server asks for one, after it, and then the same answer is sent
+          // again. Run whole again after the proof, the add asked the device
+          // twice, and its prompt came after the window and two calls, which
+          // Safari may refuse for want of a recent click.
+          const options = await api('/api/me/passkeys/options', { method: 'POST', body: '{}' });
+          let response;
+          try {
+            response = await createPasskey(options);
+          } catch (err) {
+            throw new Error(passkeyProblem(err));
+          }
+          const list = await withReauth(() => api('/api/me/passkeys', { method: 'POST', body: JSON.stringify({ response }) }));
           if (!list) return;
           state.passkeys = list;
           card('passkeys');
@@ -802,6 +828,8 @@ export function wireAccountView() {
             location.replace('/login');
             return;
           }
+          // Signing a device out voids the link code not used yet.
+          forgetCode();
           await loadSessions();
           toast('That device is signed out.');
         } catch (err) {
@@ -812,6 +840,7 @@ export function wireAccountView() {
       once('session-others', t, async () => {
         try {
           const r = await api('/api/me/sessions', { method: 'DELETE' });
+          forgetCode();
           await loadSessions();
           toast(`${r.revoked} device${r.revoked === 1 ? '' : 's'} signed out.`);
         } catch (err) {

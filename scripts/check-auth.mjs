@@ -539,6 +539,18 @@ await check('a link code, and the choice of alerts chat, need recent proof', asy
   assert.equal((await b.call('POST', '/api/me/telegram/code', {})).status, 200);
 });
 
+await check('a test message refused for want of a chat does not hold back the first one after linking', async () => {
+  const email = 'firsttest@example.com';
+  const b = await account(email);
+  const refused = await b.call('POST', '/api/alerts/test', {});
+  assert.equal(refused.data.ok, false);
+  assert.doesNotMatch(refused.data.error, /few seconds/);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  db.prepare("INSERT INTO telegram_links (user_id, chat_id, title, kind, alerts, created_at) VALUES (?, '4242', 'Mine', 'private', 1, ?)").run(id, new Date().toISOString());
+  const sent = await b.call('POST', '/api/alerts/test', {});
+  assert.doesNotMatch(String(sent.data.error ?? ''), /few seconds/, 'the refused test started the wait');
+});
+
 await check('a release from before 4.0.0 cannot start on a ledger 4.0.0 has opened', async () => {
   // It started, served every account's trades with no sign-in and sent every
   // account's alerts to TELEGRAM_CHAT_ID. Its first wallet statement now fails.
@@ -649,16 +661,20 @@ await check('a passkey is added only with recent proof, signs in with no email, 
   const email = 'keys@example.com';
   const b = await account(email);
   const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
-  // Not recent: the server asks the reader to prove it is them.
+  // Not recent: the options come (the device is asked once, straight after
+  // the click), and saving what it answered asks the reader to prove it is
+  // them; the same answer is then sent again, with no second prompt.
   db.prepare("UPDATE sessions SET reauth_at = '2026-01-01T00:00:00.000Z' WHERE user_id = (SELECT id FROM users WHERE email = ?)").run(email);
-  const stale = await b.call('POST', '/api/me/passkeys/options', {});
-  assert.equal(stale.status, 403);
-  assert.equal(stale.data.reauth, true);
-  assert.equal((await b.call('POST', '/api/me/reauth', { password: 'not my password' })).status, 401);
-  assert.equal((await b.call('POST', '/api/me/reauth', { password: PW })).status, 200);
   const options = await b.call('POST', '/api/me/passkeys/options', {});
   assert.equal(options.status, 200);
-  const added = await b.call('POST', '/api/me/passkeys', { response: key.register(options.data), name: 'Soft key' });
+  const made = key.register(options.data);
+  const stale = await b.call('POST', '/api/me/passkeys', { response: made, name: 'Soft key' });
+  assert.equal(stale.status, 403);
+  assert.equal(stale.data.reauth, true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = (SELECT id FROM users WHERE email = ?)').get(email).n, 0);
+  assert.equal((await b.call('POST', '/api/me/reauth', { password: 'not my password' })).status, 401);
+  assert.equal((await b.call('POST', '/api/me/reauth', { password: PW })).status, 200);
+  const added = await b.call('POST', '/api/me/passkeys', { response: made, name: 'Soft key' });
   assert.equal(added.status, 201, JSON.stringify(added.data));
   assert.equal(added.data.length, 1);
   await mailN(email, 'passkeyAdded', 1);
@@ -733,6 +749,81 @@ await check('two assertions verified at once never take the counter back', async
   ]);
   const stored = db.prepare('SELECT counter FROM passkeys WHERE user_id = (SELECT id FROM users WHERE email = ?)').get(email).counter;
   assert.equal(stored, 100);
+});
+
+await check('a refused passkey sign-in moves nothing and is logged; failed proofs are logged too', async () => {
+  const email = 'keyoff@example.com';
+  const b = await account(email);
+  const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
+  const options = await b.call('POST', '/api/me/passkeys/options', {});
+  assert.equal((await b.call('POST', '/api/me/passkeys', { response: key.register(options.data) })).status, 201);
+  const id = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+  db.prepare("UPDATE users SET disabled_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(id);
+  const other = browser();
+  const o = await other.call('POST', '/api/auth/passkey/options', {});
+  assert.equal((await other.call('POST', '/api/auth/passkey/verify', { response: key.assert(o.data) })).status, 403);
+  const row = db.prepare('SELECT counter, last_used_at FROM passkeys WHERE user_id = ?').get(id);
+  assert.equal(row.last_used_at, null, 'Settings showed a use that never signed in');
+  assert.equal(row.counter, 0);
+  db.prepare('UPDATE users SET disabled_at = NULL WHERE id = ?').run(id);
+  const failed = () => db.prepare("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'signin_failed' AND detail = 'passkey'").get().n;
+  const before = failed();
+  const p = await other.call('POST', '/api/auth/passkey/options', {});
+  assert.equal((await other.call('POST', '/api/auth/passkey/verify', { response: key.assert(p.data, { origin: 'https://evil.example' }) })).status, 401);
+  assert.equal(failed(), before + 1, 'a failed passkey sign-in is logged as a wrong password is');
+  const r = await b.call('POST', '/api/me/reauth/passkey/options', {});
+  // b was signed out by the switch-off; sign in again to prove.
+  if (r.status === 401) await b.call('POST', '/api/auth/signin', { email, password: PW });
+  const ro = await b.call('POST', '/api/me/reauth/passkey/options', {});
+  assert.equal((await b.call('POST', '/api/me/reauth/passkey', { response: key.assert(ro.data, { flags: 0x01 }) })).status, 401);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM auth_events WHERE kind = 'reauth_failed' AND detail = 'passkey' AND user_id = ?").get(id).n, 1);
+});
+
+await check('a passkey name keeps no invisible characters and is cut on whole characters; unknown transports are dropped', async () => {
+  const email = 'keyname@example.com';
+  const b = await account(email);
+  const key = softPasskey({ origin: ORIGIN, rpId: 'localhost' });
+  const options = await b.call('POST', '/api/me/passkeys/options', {});
+  const made = key.register(options.data);
+  made.response.transports = ['internal', 'x-made-up', 'usb'];
+  const added = await b.call('POST', '/api/me/passkeys', { response: made, name: '\u200b\u200e' });
+  assert.equal(added.status, 201, JSON.stringify(added.data));
+  assert.doesNotMatch(added.data[0].name, /[\u200b\u200e]/, 'a blank-looking name falls back to the device');
+  assert.notEqual(added.data[0].name.trim(), '');
+  const stored = db.prepare('SELECT id, transports FROM passkeys WHERE user_id = (SELECT id FROM users WHERE email = ?)').get(email);
+  assert.deepEqual(JSON.parse(stored.transports), ['internal', 'usb']);
+  // Bidi overrides go; 59 letters and a family emoji keep the emoji whole.
+  const long = `${'a'.repeat(59)}\u{1F468}\u200D\u{1F469}\u200D\u{1F467}tail`;
+  const renamed = await b.call('PATCH', `/api/me/passkeys/${stored.id}`, { name: `\u202Eevil${long}` });
+  assert.equal(renamed.status, 200);
+  const name = renamed.data[0].name;
+  assert.doesNotMatch(name, /[\u202E\u200B\u200E]/);
+  assert.ok(!/\u200D$/.test(name) && !/[\uD800-\uDBFF]$/.test(name), `cut mid-character: ${JSON.stringify(name.slice(-4))}`);
+});
+
+await check("passkey sign-ins from an address never hold back a signed-in reader's add there", async () => {
+  const ip = '10.9.9.9';
+  for (let i = 0; i < 31; i += 1) await browser(ip).call('POST', '/api/auth/passkey/options', {});
+  const b = browser(ip);
+  const email = 'sameip@example.com';
+  await b.call('POST', '/api/auth/register', { name: 'Same', email, password: PW, confirm: PW });
+  const mail = await mailN(email, 'verify', 1);
+  assert.equal((await b.call('POST', '/api/auth/verify', { token: tokenIn(mail.link), password: PW })).status, 200);
+  assert.equal((await b.call('POST', '/api/me/passkeys/options', {})).status, 200, 'the add was held back by strangers\' sign-ins');
+});
+
+await check('Settings can tell a link code is spent or void; codes are capped per hour', async () => {
+  const email = 'codes@example.com';
+  const b = await account(email);
+  const first = await b.call('POST', '/api/me/telegram/code', {});
+  assert.equal(first.status, 200);
+  assert.equal((await b.call('GET', '/api/me/telegram')).data.codeOpen, true);
+  db.prepare("UPDATE telegram_link_codes SET used_at = '2026-01-01' WHERE user_id = (SELECT id FROM users WHERE email = ?)").run(email);
+  assert.equal((await b.call('GET', '/api/me/telegram')).data.codeOpen, false, 'a code spent with no new chat');
+  // Ten tries an hour: the first was one.
+  const tries = [];
+  for (let i = 0; i < 10; i += 1) tries.push((await b.call('POST', '/api/me/telegram/code', {})).status);
+  assert.equal(tries.at(-1), 429, `no cap on codes: ${tries.join(' ')}`);
 });
 
 await check("one account cannot see, rename or remove another's passkey", async () => {

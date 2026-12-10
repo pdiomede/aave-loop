@@ -164,6 +164,9 @@ const LIMITS = {
   'mail:email': [3, HOUR],
   'token:ip': [30, 15 * MINUTE],
   'passkey:ip': [30, 15 * MINUTE],
+  // A signed-in reader's own passkey calls, apart from strangers' sign-ins
+  // from the same address, which held an add back in the same bucket.
+  'passkey:user': [30, 15 * MINUTE],
   'reauth:user': [8, 15 * MINUTE],
   'link:user': [10, HOUR],
 };

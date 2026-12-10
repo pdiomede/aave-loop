@@ -207,11 +207,14 @@ function validate(rate, rateDate, wanted) {
   if (typeof rateDate !== 'string' || parseDate(rateDate) === null) {
     return 'The rate came back without a date.';
   }
+  // No dates in these: the message is the process's `lastError`, which every
+  // account reads (/api/fx/status, /api/fx/rate), and the day asked about was
+  // one account's trade date shown to another.
   if (parseDate(rateDate) > parseDate(wanted)) {
-    return `The rate came back dated ${rateDate}, after the ${wanted} it was asked about.`;
+    return 'The rate came back dated after the day it was asked about.';
   }
   if (parseDate(wanted) - parseDate(rateDate) > MAX_RATE_LAG_DAYS * DAY_MS) {
-    return `The newest rate the service had was from ${rateDate}, too long before the ${wanted} it was asked about.`;
+    return 'The newest rate the service had was from too long before the day it was asked about.';
   }
   return null;
 }

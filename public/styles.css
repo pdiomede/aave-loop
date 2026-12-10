@@ -4766,6 +4766,9 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 .acct-row__title {
   font-weight: 500;
+  /* A chat's title with no spaces ran out of its card on a phone and the
+     whole page scrolled sideways. */
+  overflow-wrap: anywhere;
 }
 
 .acct-row__meta {

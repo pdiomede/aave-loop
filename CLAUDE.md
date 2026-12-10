@@ -368,6 +368,11 @@ and `idx_wallets_name`, the old name index, so a release from before 4.0.0 fails
 starts rather than run unguarded on an accounts ledger; never drop either. `wallets` was rebuilt for it (its unique key was inline): a name and
 an address are unique per account, so one account can save what another has.
 
+Ids are one sequence per table across accounts (AUTOINCREMENT), so a new account can
+tell roughly how many trades, wallets or alerts all accounts have made between two of
+its own. Accepted: opaque ids would change the API and the database, and a guessed id
+still answers 404.
+
 **The rule for a route:** take the owner from `req.user.id`, never from the body, and
 read every row through a query that names it (`selectOne.get(id, req.user.id)`,
 `txTarget`, the wallet helpers). Another account's id answers **404, never 403**, so a
@@ -385,6 +390,9 @@ server.js); only `/api/version` and the sign-in routes are not.
   days, sliding, the cookie sent again when it slides. Proof is "recent" for ten
   minutes (`reauth_at`): adding or removing a passkey needs it (403 `reauth: true`, the
   page's Confirm it is you window), and a proof that works resets the reauth tries.
+  An add's options do not: the device is asked straight after the click, and the save,
+  refused before its challenge is spent, is posted again with the same answer after the
+  proof.
 - **A page names its account** (`X-Account`, from `accountId()` in account.js), and a
   request whose cookie is another's is refused 401 `switched`: a tab left open under
   one account wrote into another's after a sign-in elsewhere in the browser. The page

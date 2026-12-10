@@ -55,7 +55,9 @@
               <circle cx="12" cy="8.5" r="3.8" /><path d="M4.5 20.5c1.2-3.6 4.1-5.5 7.5-5.5s6.3 1.9 7.5 5.5" />
             </svg>
           </button>
-          <div class="account__menu" id="account-menu" role="menu" aria-labelledby="account-button" hidden>
+          <div class="account__menu" id="account-menu" role="menu" aria-labelledby="account-button account-name account-email" hidden>
+            <!-- Named in the menu's label: as presentation inside role=menu,
+                 a screen reader never heard who was signed in. -->
             <div class="account__who" role="presentation">
               <div class="account__name" id="account-name"></div>
               <div class="account__email" id="account-email"></div>

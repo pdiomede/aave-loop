@@ -116,7 +116,7 @@ const ME = `${os.hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 
 const redact = (text) => String(text ?? '').replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<token>');
 
-const state = { lastError: null, stopped: false, seenForeign: new Set() };
+const state = { lastError: null, stopped: false, seenForeign: new Set(), toldHow: new Set() };
 
 let running = false;
 let controller = null;
@@ -578,9 +578,14 @@ async function handle(updates) {
       if (!state.seenForeign.has(from)) {
         state.seenForeign.add(from);
         console.log(`A bot command arrived from chat ${from}, which is not linked to an account. Ignored.`);
-        // One line saying how, to a bare /start - what Telegram sends when a
-        // chat with the bot is first opened - once per chat per run.
-        if (command === 'start' && !stopping) await reply(NOT_LINKED, from);
+      }
+      // One line saying how, to a bare /start - what Telegram sends when a
+      // chat with the bot is first opened - once per chat per run. Its own
+      // set, apart from the log's: inside that block, a chat that had sent
+      // anything else first never got it.
+      if (command === 'start' && !stopping && !state.toldHow.has(from)) {
+        state.toldHow.add(from);
+        await reply(NOT_LINKED, from);
       }
       continue;
     }

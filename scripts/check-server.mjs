@@ -4027,6 +4027,25 @@ await check('a stand-in rate is replaced past four days old, once the real one c
   assert.equal(r.again, null);
 });
 
+await check("the rate service's last problem, which every account reads, names no account's day", async () => {
+  // It quoted the day asked about, so /api/fx/status showed one account
+  // another's trade date.
+  mock.fx = { rate: 1.1, stale: '2031-01-02' };
+  const r = await fxChild(`
+    await fx.resolveRate('EURC', '2026-03-17');
+    console.log(JSON.stringify({ error: fx.fxStatus().lastError }));
+  `);
+  assert.ok(r.error, 'a problem was recorded');
+  assert.doesNotMatch(r.error, /2026-03-17/);
+  mock.fx = { rate: 1.1, stale: '2020-01-02' };
+  const old = await fxChild(`
+    await fx.resolveRate('EURC', '2026-03-17');
+    console.log(JSON.stringify({ error: fx.fxStatus().lastError }));
+  `);
+  assert.ok(old.error);
+  assert.doesNotMatch(old.error, /2026-03-17/);
+});
+
 await check('a rate cached more than six days before its day is asked about again', async () => {
   // 2.1.7 kept a lagging mirror's answers: a rate from two weeks before the
   // day, cached and stored as final, was served for good after the upgrade.
@@ -4440,6 +4459,13 @@ await check('/watch reports go to the chat that asked, and end when that chat is
   say(-1, '/holding', 5);
   assert.deepEqual(await tick(), []);
   assert.equal(watchingIn(-1), false);
+  // But a bare /start there is told how to link it, once, even after other
+  // commands: it was answered only as a chat's first message of the run.
+  say(-1, '/start', 6);
+  assert.deepEqual(await tick(), ['-1'], 'a /start after other commands is told how to link');
+  assert.match(mock.sent[0], /not linked to an ETH Roundtrip account/);
+  say(-1, '/start', 7);
+  assert.deepEqual(await tick(), [], 'once per chat');
 });
 
 await check('/holding counts a part-sold trade as holding what it kept, and its move adds up', async () => {
