@@ -42,7 +42,14 @@ export function linkOfChat(chatId) {
 /** Where `userId`'s alerts go: their alerts chat, or null when none is linked. */
 export function alertChatOf(userId) {
   if (!db.open || userId == null) return null;
-  return prepare('SELECT * FROM telegram_links WHERE user_id = ? AND alerts = 1').get(userId) ?? null;
+  // Not for a switched-off account, whose chats the bot already treats as
+  // unlinked: its alerts wait, uncounted, as with no chat at all.
+  return (
+    prepare(`
+      SELECT l.* FROM telegram_links l JOIN users u ON u.id = l.user_id AND u.disabled_at IS NULL
+       WHERE l.user_id = ? AND l.alerts = 1
+    `).get(userId) ?? null
+  );
 }
 
 /** An account's chats, alerts chat first, with whether each is watching. */
@@ -105,7 +112,16 @@ export function useLinkCode(code, chat) {
     }
     const owner = prepare('SELECT name, disabled_at FROM users WHERE id = ?').get(row.user_id);
     if (!owner || owner.disabled_at) return { ok: false, text: 'That account cannot link a chat.' };
-    const existing = prepare('SELECT user_id FROM telegram_links WHERE chat_id = ?').get(chatId);
+    let existing = prepare(
+      'SELECT l.id, l.user_id, u.disabled_at FROM telegram_links l JOIN users u ON u.id = l.user_id WHERE l.chat_id = ?',
+    ).get(chatId);
+    // A switched-off account's link holds a chat nobody can unlink - its owner
+    // cannot sign in - and the bot answers it as unlinked, so the new account
+    // takes it (its /watch goes with it, by cascade).
+    if (existing?.disabled_at && existing.user_id !== row.user_id) {
+      prepare('DELETE FROM telegram_links WHERE id = ?').run(existing.id);
+      existing = null;
+    }
     if (existing && existing.user_id !== row.user_id) {
       // The code is left unspent, so it can still link another chat.
       return { ok: false, text: 'This chat is already linked to another ETH Roundtrip account. Unlink it there first.' };

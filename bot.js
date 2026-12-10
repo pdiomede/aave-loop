@@ -505,19 +505,25 @@ async function handle(updates) {
   // some message in the batch carries a suffix.
   const me = updates.some((u) => /^\/\S*@/.test(u.message?.text ?? '')) ? await botUsername() : null;
   let stale = 0;
-  let handled = 0;
   let dropped = 0;
+  // The cap is per chat: shared, ten /price from one account's group dropped
+  // another account's /holding for good, and a stranger's link attempts -
+  // limited per chat already by `linkAllowed` - counted against it too.
+  const handledIn = new Map();
+  const handled = (chat) => handledIn.get(chat) ?? 0;
 
-  // The batch's last /watch or /unwatch from a chat answered here: what is
-  // wanted now. An /unwatch is exempt from the age limit and the cap below only
-  // while it is that last word. Exempt whatever followed it, an old /unwatch
+  // Each chat's last /watch or /unwatch in the batch: what that chat wants
+  // now. An /unwatch is exempt from the age limit and the cap below only while
+  // it is its chat's last word. Exempt whatever followed it, an old /unwatch
   // with a /watch typed after it - both waiting out a restart, or past the cap -
   // stopped the reports the user had asked for last, while the /watch was
-  // skipped as stale or dropped.
-  let lastWord = -1;
+  // skipped as stale or dropped. Per chat since /watch is: one for the whole
+  // batch let another account's /watch make this chat's /unwatch stale.
+  const lastWord = new Map();
   updates.forEach((u, i) => {
-    const c = linkOf(String(u.message?.chat?.id)) ? commandOf(u.message?.text, me) : null;
-    if (c === 'watch' || c === 'unwatch') lastWord = i;
+    const chat = String(u.message?.chat?.id);
+    const c = linkOf(chat) ? commandOf(u.message?.text, me) : null;
+    if (c === 'watch' || c === 'unwatch') lastWord.set(chat, i);
   });
 
   for (const [i, update] of updates.entries()) {
@@ -542,7 +548,6 @@ async function handle(updates) {
       }
       if (!linkAllowed(from)) continue;
       pendingFrom = update.update_id;
-      handled += 1;
       let text;
       try {
         text = useLinkCode(argOf(msg.text), msg.chat).text;
@@ -568,7 +573,7 @@ async function handle(updates) {
     }
 
     if (!command) continue;
-    const stop = command === 'unwatch' && i === lastWord;
+    const stop = command === 'unwatch' && lastWord.get(from) === i;
 
     // Except /unwatch, while it is the last word (`stop`). An old request for a
     // report is not one for a report now, but an old request to stop is still
@@ -587,7 +592,7 @@ async function handle(updates) {
     // Except /unwatch, while it is the last word, for the reason it is exempt
     // from the age limit above: dropped as the eleventh command of a batch, it
     // was confirmed to Telegram and lost, and the reports kept coming.
-    if (handled >= MAX_PER_BATCH && !stop) {
+    if (handled(from) >= MAX_PER_BATCH && !stop) {
       dropped += 1;
       continue;
     }
@@ -597,7 +602,7 @@ async function handle(updates) {
     // and the rest of the batch are handed out again after the restart.
     if (stopping) break;
 
-    handled += 1;
+    handledIn.set(from, handled(from) + 1);
     pendingFrom = update.update_id;
     try {
       await reply(await textFor(command, link), from);
@@ -611,7 +616,7 @@ async function handle(updates) {
     console.log(`Skipped ${stale} bot command${stale === 1 ? '' : 's'} older than ${MAX_AGE_S} seconds.`);
   }
   if (dropped) {
-    console.log(`Dropped ${dropped} bot command${dropped === 1 ? '' : 's'} over the ${MAX_PER_BATCH} per batch limit.`);
+    console.log(`Dropped ${dropped} bot command${dropped === 1 ? '' : 's'} over the ${MAX_PER_BATCH} per chat per batch limit.`);
   }
 }
 
