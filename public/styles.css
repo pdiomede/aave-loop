@@ -4695,6 +4695,30 @@ th[aria-sort="ascending"] .th-sort__caret {
   margin-right: 0;
 }
 
+/* The title and its shortcuts stay under the header while the cards scroll,
+   so any card is one click away from anywhere on the page. The page's colour
+   behind them hides the cards passing under; the 12px above, taken back by
+   the negative margin, is the gap they keep from the header. Each card then
+   lands below the bar as well as the header (scroll-margin-top, on top of the
+   page's scroll-padding-top). Not on a phone: its header is already about
+   200px tall, and a second bar would leave little of the screen. */
+@media (min-width: 761px) {
+  #view-account > .toolbar {
+    position: sticky;
+    top: var(--header-h, 74px);
+    z-index: 30;
+    margin-top: -12px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 4px;
+    background: var(--bg);
+  }
+
+  #account-mount > .card {
+    scroll-margin-top: 64px;
+  }
+}
+
 .card__title[tabindex="-1"]:focus {
   outline: none;
 }

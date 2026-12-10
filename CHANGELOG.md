@@ -14,7 +14,7 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 
 - **Sign in** at `/login`, with email and password (Remember me for 30 days) or a passkey. Sign-up, behind `REGISTRATION_ENABLED` and off by default, confirms the address by email; **Forgot password** mails a reset link. Every link works once and carries its token in the fragment, never in a server log.
 - **An account menu** after the theme switch: name, email, Wallets, Settings, Log out.
-- **Settings** (`#account`): the name; the password; passkeys (add, rename, remove); Telegram chats; and the devices signed in, each of which can be signed out; a shortcut to each beside the title. Adding or removing a passkey, making a Telegram link code or choosing the alerts chat asks for proof from the last ten minutes. A password reset signs every device out and removes the passkeys and linked chats; the owner is mailed when a passkey or a chat is added.
+- **Settings** (`#account`): the name; the password; passkeys (add, rename, remove); Telegram chats; and the devices signed in, each of which can be signed out; a shortcut to each beside the title, which stays under the header as the page scrolls (not on a phone). Adding or removing a passkey, making a Telegram link code or choosing the alerts chat asks for proof from the last ten minutes. A password reset signs every device out and removes the passkeys and linked chats; the owner is mailed when a passkey or a chat is added.
 - **Each account's data is its own.** Trades, wallets, alerts, hashes, Stats, the CSV and the Statement read one account's rows; another account's ids answer 404. Two accounts may save the same wallet and paste the same hash.
 - **A tab open under one account reloads** when another signs in or out in the same browser, and its requests are refused meanwhile, so it never writes into the other's ledger.
 
@@ -50,6 +50,14 @@ Accounts: every reader signs in, and sees only their own trades, wallets and ale
 - **Wallets are unique per account:** the table was rebuilt with an owner, so a name or an address taken by another account is no refusal.
 - **Node 20 or later.**
 - **A release from before 4.0.0 will not start on a ledger 4.0.0 has opened** (it stops on `idx_wallets_name`); it used to start, unguarded, and send every account's alerts to one chat.
+
+### Fixed
+
+#### All tabs
+
+- **Settings' passkey rename box and the Confirm it is you password had no label** for a screen reader, shared as their ids were with Profile's and the Password card's fields; the window's error was read as "At least 10 characters.". Each field's id names its form now.
+- **A chat linked after another was unlinked never showed in Settings:** the page waited for the list to grow and kept offering the spent code. It now looks for a chat it did not know when the code was made.
+- **Choosing Wallets or Settings in the account menu dropped focus to the page;** it goes back to the account button.
 
 ### Removed
 
