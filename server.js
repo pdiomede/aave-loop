@@ -1138,8 +1138,14 @@ async function rateLookup(req, res) {
 app.get('/api/fx/status', (req, res) => {
   const trades = selectAll.all(req.user.id).map(withDerived);
   const missing = trades.filter((t) => !t.derived.fxComplete);
+  // The rate service is shared, and so is its state, but not when it was last
+  // asked: `lastTriedAt` (and `cooldownUntil`, a failure's time plus a minute)
+  // moved to the millisecond when another account saved a euro trade, outside
+  // the refresher's hourly beat, so one account could time another's saves.
+  // Whether it is out (`sleeping`) and why (`lastError`) are all a reader needs.
+  const { lastTriedAt, cooldownUntil, ...status } = fxStatus();
   res.json({
-    ...fxStatus(),
+    ...status,
     missing: {
       count: missing.length,
       tradeIds: missing.map((t) => t.id),

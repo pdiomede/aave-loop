@@ -1401,6 +1401,42 @@ await check('/api/prices asks again rather than serve a quote it calls stale', a
   }
 });
 
+await check("/api/fx/status says nothing of when another account's rate was looked up", async () => {
+  // It sent the shared service's lastTriedAt, to the millisecond, and it moved
+  // when another account saved a euro trade: one account could time another's.
+  const p = await freePort();
+  const file = path.join(tmp, `fx-status-${p}.db`);
+  const child = spawn(process.execPath, ['server.js'], {
+    cwd: root,
+    env: { ...process.env, ...isolated, PORT: String(p), ETHROUNDTRIP_DB: file, ETHROUNDTRIP_FX_OFFLINE: '0', ETHROUNDTRIP_FX_URL: MOCK },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  try {
+    for (let i = 0; i < 50; i += 1) {
+      try {
+        if ((await fetch(`http://localhost:${p}/api/version`)).ok) break;
+      } catch {
+        /* not listening yet */
+      }
+      await wait(100);
+    }
+    const mine = seedAccount(file, 'fx-mine@example.com').cookie;
+    const theirs = seedAccount(file, 'fx-theirs@example.com').cookie;
+    const status = async () => (await api('GET', '/api/fx/status', undefined, { as: theirs, base: `http://localhost:${p}` })).data;
+    mock.fx = { rate: 1.1 };
+    const before = await status();
+    await wait(20);
+    const saved = await api('POST', '/api/trades', borrow({ borrow_currency: 'EURC', borrow_date: '2026-03-09' }), { as: mine, base: `http://localhost:${p}` });
+    assert.equal(saved.status, 201, JSON.stringify(saved.data));
+    assert.ok(saved.data.borrow_fx > 0, 'its rate was looked up');
+    const after = await status();
+    assert.equal('lastTriedAt' in after, false);
+    assert.deepEqual(after, before, 'their status as it was');
+  } finally {
+    await new Promise((r) => (child.once('exit', r), child.kill('SIGTERM')));
+  }
+});
+
 await check('an alert window drawn for ETH cannot save its goal once the trade is cbBTC', async () => {
   // Opened while the trade held ETH, saved after its asset changed elsewhere:
   // the $3,500 typed as an ETH goal was stored as a BTC one and fired at once.
