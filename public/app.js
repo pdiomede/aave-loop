@@ -603,6 +603,29 @@ function saveStatsOpen() {
   }
 }
 
+/**
+ * Privacy mode: the summary tiles' figures hidden (`statTiles`), for a screen
+ * someone else can see. Kept in this browser, and like the theme it outlives
+ * Log out and a change of account (`forgetSavedChoices` in account.js), which
+ * clear every other saved choice: it is a choice about the screen, not the
+ * ledger.
+ */
+function loadPrivacy() {
+  try {
+    return stored('privacy') === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+function savePrivacy() {
+  try {
+    store('privacy', state.privacy ? '1' : '0');
+  } catch (e) {
+    /* the choice simply will not persist */
+  }
+}
+
 function saveSort() {
   try {
     store('sort', JSON.stringify(state.sort));
@@ -1128,6 +1151,8 @@ const state = {
   // Which of the folding Stats cards are open (`FOLDING_CARDS`), remembered
   // in this browser. They start collapsed.
   statsOpen: loadStatsOpen(),
+  // The summary tiles' figures hidden (`loadPrivacy`), on Trades and Stats.
+  privacy: loadPrivacy(),
   page: 1,
   // Price alerts, keyed by trade id, plus what the server knows about where an
   // alert would go and what each market last cost (keyed by `MARKETS`). Every one
@@ -4895,12 +4920,18 @@ function statTiles(s, { open = true, estimate = false, view } = {}) {
       sub: estimate && s.openCount ? openGainLines(view) : [],
     },
   ];
-  return tiles
-    .filter(Boolean)
+  const shown = tiles.filter(Boolean);
+  return shown
+    .map((t) =>
+      // Privacy mode hides every figure, its colour too - green or red would
+      // still say gain or loss - and the lines under Open positions, which are
+      // the estimate and each position's share of it.
+      state.privacy ? { label: t.label, value: PRIVACY_MASK } : t,
+    )
     .map(
-      (t) => `<div class="stat">
+      (t, i) => `<div class="stat">
         <div class="stat__label">${t.label}</div>
-        <div class="stat__value ${t.cls || ''}">${t.value}</div>
+        <div class="stat__value ${t.cls || ''}">${t.value}${i === shown.length - 1 ? privacyToggle() : ''}</div>
         ${(t.sub || [])
           .map((line) => (typeof line === 'string' ? { html: line } : line))
           .map((line) => `<div class="stat__sub${line.cls ? ` ${line.cls}` : ''}">${line.html}</div>`)
@@ -4908,6 +4939,32 @@ function statTiles(s, { open = true, estimate = false, view } = {}) {
       </div>`,
     )
     .join('');
+}
+
+// What a hidden figure reads as: dots for the eye, a word for a screen reader.
+const PRIVACY_MASK = '<span class="stat__mask" aria-hidden="true">&bull;&bull;&bull;&bull;&bull;&bull;</span><span class="sr-only">hidden</span>';
+
+const EYE_PATH = 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z';
+
+/**
+ * The eye that hides and shows the tiles' figures. After the last tile's
+ * value, not Open positions' by name: a past year on Stats has no Open
+ * positions tile, and the eye has to be somewhere on every summary it hides.
+ * `data-privacy` is its key for `setKeepingFocus`, so a price's redraw leaves
+ * focus on it.
+ */
+function privacyToggle() {
+  const hidden = state.privacy;
+  const tip = hidden ? 'Show the figures again' : 'Hide these figures. Remembered on this browser.';
+  // One name with `aria-pressed` saying which way it is: a name that also
+  // flipped read "Show the figures, pressed", which says the opposite.
+  return `<button type="button" class="privacy-toggle" data-privacy aria-pressed="${hidden}"
+      aria-label="Hide the figures" data-tip="${tip}">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="${EYE_PATH}"/><circle cx="12" cy="12" r="3"/>${hidden ? '<path d="M3 3l18 18"/>' : ''}
+      </svg>
+    </button>`;
 }
 
 /**
@@ -8135,7 +8192,27 @@ function wire() {
   );
   window.addEventListener('resize', dropCoinList);
 
+  // Privacy mode set in another tab of this browser: a tab left open kept
+  // showing every figure after the one in front hid them.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== 'ethroundtrip-privacy' && e.key !== null) return;
+    const hidden = loadPrivacy();
+    if (hidden === state.privacy) return;
+    state.privacy = hidden;
+    renderHeroStats();
+    refreshStatsOverview();
+  });
+
   document.body.addEventListener('click', (e) => {
+    if (e.target.closest('[data-privacy]')) {
+      state.privacy = !state.privacy;
+      savePrivacy();
+      // Only the tiles: the hero's, and Stats' overview when that is showing.
+      renderHeroStats();
+      refreshStatsOverview();
+      return;
+    }
+
     if (e.target.closest('[data-close-new]')) {
       state.creating = false;
       card.hidden = true;

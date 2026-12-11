@@ -727,6 +727,59 @@ a.brand {
   font-variant-numeric: tabular-nums;
 }
 
+/* Privacy mode's eye, after the last tile's figure (`privacyToggle`). Inline
+   in the 24px value and centred on it. Not positioned itself: its bubble
+   hangs from the tile (`.stat` is relative), no wider than it, as the "no
+   rate" chip's does. Hung from the button it ran past the right edge
+   wherever the tile sat near it, 470px out on a 375px phone. */
+.privacy-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-btn);
+  background: transparent;
+  color: var(--text-muted);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.privacy-toggle:hover,
+.privacy-toggle:focus-visible {
+  color: var(--text);
+}
+
+.privacy-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.privacy-toggle[data-tip]::after {
+  left: 0;
+  right: auto;
+  max-width: 100%;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+/* A touch screen keeps :hover on what was last tapped, so the bubble stayed
+   up after the tap; this is an action, so there it shows only to the keyboard. */
+@media (hover: none) {
+  .privacy-toggle[data-tip]:hover:not(:focus-visible)::after {
+    display: none;
+  }
+}
+
+/* A hidden figure: dots in the muted colour, never the gain's green or red. */
+.stat__mask {
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
+}
+
 /* Under Open positions: the estimated gain, then each position's share of it,
    smaller and quieter, with every figure keeping its own colour. */
 .stat__sub {

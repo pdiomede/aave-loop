@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 Under each heading the entries are grouped by where they show: All tabs, Trades tab, Stats tab, Alerts tab, Wallets tab, Telegram bot, Landing page, Server, scripts and docs.
 
+## [Unreleased]
+
+### Added
+
+#### Trades tab
+
+- **Privacy mode: an eye after Open positions hides the summary's figures**, and the same eye hides Stats' overview tiles; the dots carry no gain or loss colour, and the Est. gain lines go too. Remembered in this browser across Log out and sign-in, and followed by other open tabs; trade rows and Stats' tables stay visible.
+
 ## [4.0.1] - 2026-12-10
 
 Wallets moved into the account menu, Settings gained shortcuts, and the fixes of two bug hunts over the accounts work, every finding fixed, low ones included.

@@ -31,12 +31,15 @@ const when = (iso) => {
  * Browser storage another account left: sort, filters, folded cards. Kept
  * per browser, not per account, so the next reader of a shared computer
  * opened on the last one's choices - and they say what was looked at. The
- * theme is the browser's, not the account's, and stays.
+ * theme is the browser's, not the account's, and stays. So does privacy
+ * mode (`ethroundtrip-privacy`): it says nothing of what was looked at, it is
+ * meant to hold across a sign-out and back in, and kept by mistake it only
+ * hides figures; forgotten here, Log out showed them all on the next sign-in.
  */
 function forgetSavedChoices() {
   try {
     for (const key of Object.keys(localStorage)) {
-      if (/^(ethroundtrip|myaave)-/.test(key) && !/-theme$/.test(key)) localStorage.removeItem(key);
+      if (/^(ethroundtrip|myaave)-/.test(key) && !/-(theme|privacy)$/.test(key)) localStorage.removeItem(key);
     }
   } catch {
     /* blocked storage holds nothing to forget */
