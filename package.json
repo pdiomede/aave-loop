@@ -1,6 +1,6 @@
 {
   "name": "eth-roundtrip",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "description": "ETH Roundtrip: track stablecoin and EURC borrow, ETH buy and sell, and repay cycles.",
   "type": "module",
   "private": true,
