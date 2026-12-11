@@ -4663,6 +4663,22 @@ th[aria-sort="ascending"] .th-sort__caret {
   gap: 10px;
 }
 
+/* In the dark theme `.btn`'s ring (8% white) left the passkey's edge barely
+   there against the card, so it takes the fields' edge above it instead
+   (`--field-border`, 19%), and their hover. The focus ring is restated: this
+   selector outranks `.btn:focus-visible`, which it would otherwise wipe. */
+[data-theme="dark"] .auth__submit[data-passkey] {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2), 0 0 0 1px var(--field-border);
+}
+
+[data-theme="dark"] .auth__submit[data-passkey]:hover {
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--field-border-hover);
+}
+
+[data-theme="dark"] .auth__submit[data-passkey]:focus-visible {
+  box-shadow: 0 0 0 1px var(--field-border-hover), 0 0 0 4px var(--accent-soft);
+}
+
 .auth__links {
   display: flex;
   justify-content: space-between;
