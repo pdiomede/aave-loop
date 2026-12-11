@@ -90,8 +90,9 @@ not start.
 
 ## Where it stands (11 Dec)
 
-**The VPS runs 4.0.1 at `ef828da`** (deployed 11 Dec, privacy mode; the live `app.js`,
-`styles.css` and `account.js` checked byte for byte against the commit): accounts are live,
+**The VPS runs 4.1.0 at `f4df609`** (deployed 11 Dec, privacy mode; `/api/version` and
+the landing footer read 4.1.0, and the live `app.js`, `styles.css` and `account.js` were
+checked byte for byte against the commit): accounts are live,
 nginx's basic auth is gone (`nginx -T` names no password file, and
 `/etc/nginx/.htpasswd-aave` is deleted) and `/app` sends a stranger to `/login`. Never
 run a release older than 4.0.1 on that database, and never restore a backup taken
