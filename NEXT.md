@@ -90,11 +90,12 @@ not start.
 
 ## Where it stands (11 Dec)
 
-**The VPS runs 4.1.0 at `234da80`** (deployed 11 Dec: privacy mode, the sign-in pages'
+**The VPS runs 4.1.0 at `90b85d4`** (deployed 11 Dec: privacy mode, the sign-in pages'
 compact buttons and the passkey button's dark-theme edge, then the sign-in fixes - no
-second session on a double press, a new screen starts ready, the logo centred on a phone;
-`/api/version` reads 4.1.0, and the live `login.js`, `login.html`, `styles.css`, `app.js`
-and `account.js` were checked byte for byte against the commit):
+second session on a double press, a new screen starts ready, the logo centred on a phone -
+then the sign-in layout: buttons centred, the links under the card at its edges, About
+ETH Roundtrip centred three lines below; `/api/version` reads 4.1.0, and the live
+`login.js`, `login.html` and `styles.css` were checked byte for byte against the commit):
 accounts are live,
 nginx's basic auth is gone (`nginx -T` names no password file, and
 `/etc/nginx/.htpasswd-aave` is deleted) and `/app` sends a stranger to `/login`. Never
