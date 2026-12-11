@@ -90,9 +90,10 @@ not start.
 
 ## Where it stands (11 Dec)
 
-**The VPS runs 4.1.0 at `682178e`** (deployed 11 Dec: privacy mode, then the sign-in
-pages' compact buttons; `/api/version` reads 4.1.0, and the live `login.js`, `login.html`,
-`app.js`, `styles.css` and `account.js` were checked byte for byte against the commit):
+**The VPS runs 4.1.0 at `2069cff`** (deployed 11 Dec: privacy mode, the sign-in pages'
+compact buttons, then the passkey button's dark-theme edge; `/api/version` reads 4.1.0,
+and the live `login.js`, `login.html` and `styles.css` were checked byte for byte against
+the commit):
 accounts are live,
 nginx's basic auth is gone (`nginx -T` names no password file, and
 `/etc/nginx/.htpasswd-aave` is deleted) and `/app` sends a stranger to `/login`. Never
