@@ -4641,9 +4641,26 @@ th[aria-sort="ascending"] .th-sort__caret {
   color: var(--text-muted);
 }
 
+/* Sized to its label with its icon before it, not the full width of the
+   card: a full-width slab read as the page's only way in, and the passkey
+   under it as a line of text. */
 .auth__submit {
-  width: 100%;
-  justify-content: center;
+  align-self: flex-start;
+  padding: 8px 14px;
+}
+
+.auth__submit svg {
+  flex: none;
+}
+
+/* Sign in and the passkey side by side; on a phone the passkey wraps under.
+   The passkey is outlined (`.btn` without `--primary`), not ghost: as ghost
+   it had no edge and read as text, not as a second way to sign in. */
+.auth__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 
 .auth__links {

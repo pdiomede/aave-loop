@@ -6,13 +6,19 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 ## [4.1.0] - 2026-12-11
 
-Privacy mode: the summary's figures hidden behind an eye, remembered in the browser.
+Privacy mode: the summary's figures hidden behind an eye, remembered in the browser; the sign-in pages' buttons made compact, with icons.
 
 ### Added
 
 #### Trades tab
 
 - **Privacy mode: an eye after Open positions hides the summary's figures**, and the same eye hides Stats' overview tiles; the dots carry no gain or loss colour, and the Est. gain lines go too. Remembered in this browser across Log out and sign-in, and followed by other open tabs; trade rows and Stats' tables stay visible.
+
+### Changed
+
+#### All tabs
+
+- **Sign-in pages: each button is sized to its label with an icon before it**, rather than the card's full width, and Sign in with a passkey is an outlined button with a key beside Sign in (under it on a phone); it read as a line of text. While a request runs every button on the screen is dimmed, the passkey's and Send a new link's included.
 
 ## [4.0.1] - 2026-12-10
 

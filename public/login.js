@@ -37,6 +37,21 @@ let tokenKind = null;
 let registration = false;
 let busy = false;
 
+/**
+ * One request at a time, shown on every button of the screen. Sign in and
+ * the passkey sit side by side as equal buttons: dimming only the one
+ * pressed left the other looking live while it ignored clicks, and the
+ * passkey's and Send a new link's own requests dimmed nothing at all.
+ * `aria-disabled`, not `disabled`, so focus stays on the button pressed.
+ */
+function setBusy(on) {
+  busy = on;
+  for (const b of mount.querySelectorAll('.auth__submit')) {
+    if (on) b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+  }
+}
+
 async function post(path, body) {
   let res;
   try {
@@ -74,6 +89,32 @@ function input({ name, label, type = 'text', autocomplete = 'off', value = '', h
   </div>`;
 }
 
+/**
+ * The buttons' icons, drawn as the account menu's are (public/index.html):
+ * strokes in `currentColor`, so they follow the button and the theme, and
+ * hidden from a screen reader, which reads the label beside them.
+ */
+const ICONS = {
+  // The menu's Log out arrow turned around: into the door, not out of it.
+  signin: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="M10 17l5-5-5-5" /><path d="M15 12H3" />',
+  key: '<circle cx="7.5" cy="15.5" r="4.5" /><path d="M10.7 12.3 21 2" /><path d="M16 7l3 3" /><path d="M18.5 4.5l2.5 2.5" />',
+  userPlus: '<path d="M15 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20" /><circle cx="8.5" cy="7.5" r="3.5" /><path d="M19 8v6" /><path d="M22 11h-6" />',
+  check: '<path d="M20 6 9 17l-5-5" />',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" />',
+};
+
+function icon(name) {
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
+}
+
+/** A screen's button: sized to its label, with its icon before it. */
+function button(label, iconName, { type = 'submit', primary = true, attrs = '' } = {}) {
+  return `<button class="btn${primary ? ' btn--primary' : ''} auth__submit" type="${type}"${attrs ? ` ${attrs}` : ''}>${icon(
+    iconName,
+  )}<span>${esc(label)}</span></button>`;
+}
+
 const PASSWORD_HINT = 'At least 10 characters.';
 
 const SCREENS = {
@@ -84,8 +125,10 @@ const SCREENS = {
       ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
       <label class="auth__check"><input type="checkbox" name="remember" /> Remember me on this device for 30 days</label>
       <p class="form__error" data-form-error role="alert"></p>
-      <button class="btn btn--primary auth__submit" type="submit">Sign in</button>
-      ${passkeysSupported() ? '<button class="btn btn--ghost auth__submit" type="button" data-passkey>Sign in with a passkey</button>' : ''}
+      <div class="auth__actions">
+        ${button('Sign in', 'signin')}
+        ${passkeysSupported() ? button('Sign in with a passkey', 'key', { type: 'button', primary: false, attrs: 'data-passkey' }) : ''}
+      </div>
       <div class="auth__links">
         <a href="#forgot" data-go="forgot">Forgot password?</a>
         ${registration ? '<a href="#register" data-go="register">Create an account</a>' : ''}
@@ -99,7 +142,7 @@ const SCREENS = {
       ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'new-password', hint: PASSWORD_HINT })}
       ${input({ name: 'confirm', label: 'Password again', type: 'password', autocomplete: 'new-password' })}
       <p class="form__error" data-form-error role="alert"></p>
-      <button class="btn btn--primary auth__submit" type="submit">Create account</button>
+      ${button('Create account', 'userPlus')}
       <div class="auth__links"><a href="#signin" data-go="signin">I have an account</a></div>
     </form>`,
   inbox: (d = {}) => `
@@ -115,7 +158,7 @@ const SCREENS = {
       <p class="muted">Enter the password you chose when you signed up. It confirms this sign-up is yours.</p>
       ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
       <p class="form__error" data-form-error role="alert"></p>
-      <button class="btn btn--primary auth__submit" type="submit">Confirm and sign in</button>
+      ${button('Confirm and sign in', 'check')}
       <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </form>`,
   forgot: () => `
@@ -124,7 +167,7 @@ const SCREENS = {
       <p class="muted">We will email you a link to choose a new one. It works for 30 minutes.</p>
       ${input({ name: 'email', label: 'Email', type: 'email', autocomplete: 'username' })}
       <p class="form__error" data-form-error role="alert"></p>
-      <button class="btn btn--primary auth__submit" type="submit">Send the link</button>
+      ${button('Send the link', 'mail')}
       <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </form>`,
   reset: () => `
@@ -138,7 +181,7 @@ const SCREENS = {
       ${input({ name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password', hint: PASSWORD_HINT })}
       ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
       <p class="form__error" data-form-error role="alert"></p>
-      <button class="btn btn--primary auth__submit" type="submit">Save password</button>
+      ${button('Save password', 'check')}
       <div class="auth__links">
         <a href="#forgot" data-go="forgot">Ask for a new link</a>
         <a href="#signin" data-go="signin">Back to sign in</a>
@@ -150,7 +193,7 @@ const SCREENS = {
       <p>Your account is waiting for you to confirm <strong>${esc(d.email)}</strong>, with the link we emailed you.</p>
       <p class="muted">No email? We can send a new link.</p>
       <p class="form__error" data-form-error role="alert"></p>
-      <button class="btn btn--primary auth__submit" type="button" data-resend>Send a new link</button>
+      ${button('Send a new link', 'mail', { type: 'button', attrs: 'data-resend' })}
       <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </div>`,
 };
@@ -260,17 +303,14 @@ mount.addEventListener('submit', async (e) => {
   if (!form) return;
   e.preventDefault();
   if (busy) return;
-  busy = true;
-  const button = form.querySelector('[type="submit"]');
-  button?.setAttribute('aria-disabled', 'true');
+  setBusy(true);
   clearErrors(form);
   try {
     await ACTIONS[form.dataset.form](form);
   } catch (err) {
     if (form.isConnected) showError(form, err);
   } finally {
-    busy = false;
-    button?.removeAttribute('aria-disabled');
+    setBusy(false);
   }
 });
 
@@ -293,7 +333,7 @@ mount.addEventListener('click', async (e) => {
   // A passkey names its own account, so no email is asked for; Remember me is
   // read from the box above it.
   if (e.target.closest('[data-passkey]') && !busy) {
-    busy = true;
+    setBusy(true);
     const form = mount.querySelector('form[data-form="signin"]');
     clearErrors(form);
     try {
@@ -309,12 +349,12 @@ mount.addEventListener('click', async (e) => {
     } catch (err) {
       if (form.isConnected) showError(form, { message: err.message });
     } finally {
-      busy = false;
+      setBusy(false);
     }
     return;
   }
   if (e.target.closest('[data-resend]') && !busy) {
-    busy = true;
+    setBusy(true);
     const box = mount.querySelector('.card__body');
     try {
       const r = await post('/api/auth/resend', { email: screenData.email, password: screenData.password });
@@ -322,7 +362,7 @@ mount.addEventListener('click', async (e) => {
     } catch (err) {
       showError(box, err);
     } finally {
-      busy = false;
+      setBusy(false);
     }
   }
 });
