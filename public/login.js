@@ -12,6 +12,7 @@
 import { passkeysSupported, usePasskey, passkeyProblem } from '/webauthn.js';
 
 const mount = document.getElementById('auth-mount');
+const links = document.getElementById('auth-links');
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -160,10 +161,6 @@ const SCREENS = {
         ${button('Sign in', 'signin')}
         ${passkeysSupported() ? button('Sign in with a passkey', 'key', { type: 'button', primary: false, attrs: 'data-passkey' }) : ''}
       </div>
-      <div class="auth__links">
-        <a href="#forgot" data-go="forgot">Forgot password?</a>
-        ${registration ? '<a href="#register" data-go="register">Create an account</a>' : ''}
-      </div>
     </form>`,
   register: () => `
     <div class="card__head"><h1 class="card__title">Create an account</h1></div>
@@ -174,14 +171,12 @@ const SCREENS = {
       ${input({ name: 'confirm', label: 'Password again', type: 'password', autocomplete: 'new-password' })}
       <p class="form__error" data-form-error role="alert"></p>
       ${button('Create account', 'userPlus')}
-      <div class="auth__links"><a href="#signin" data-go="signin">I have an account</a></div>
     </form>`,
   inbox: (d = {}) => `
     <div class="card__head"><h1 class="card__title">Check your inbox</h1></div>
     <div class="card__body auth__form">
       <p>${esc(d.message || 'If that address can be used, an email is on its way. It can take a minute; check spam too.')}</p>
       <p class="muted">The link works once.</p>
-      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </div>`,
   verify: () => `
     <div class="card__head"><h1 class="card__title">Confirm your email</h1></div>
@@ -190,7 +185,6 @@ const SCREENS = {
       ${input({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' })}
       <p class="form__error" data-form-error role="alert"></p>
       ${button('Confirm and sign in', 'check')}
-      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </form>`,
   forgot: () => `
     <div class="card__head"><h1 class="card__title">Forgot your password?</h1></div>
@@ -199,7 +193,6 @@ const SCREENS = {
       ${input({ name: 'email', label: 'Email', type: 'email', autocomplete: 'username' })}
       <p class="form__error" data-form-error role="alert"></p>
       ${button('Send the link', 'mail')}
-      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </form>`,
   reset: () => `
     <div class="card__head"><h1 class="card__title">${tokenKind === 'setup' ? 'Choose your password' : 'Choose a new password'}</h1></div>
@@ -213,10 +206,6 @@ const SCREENS = {
       ${input({ name: 'confirm', label: 'New password again', type: 'password', autocomplete: 'new-password' })}
       <p class="form__error" data-form-error role="alert"></p>
       ${button('Save password', 'check')}
-      <div class="auth__links">
-        <a href="#forgot" data-go="forgot">Ask for a new link</a>
-        <a href="#signin" data-go="signin">Back to sign in</a>
-      </div>
     </form>`,
   unverified: (d = {}) => `
     <div class="card__head"><h1 class="card__title">Confirm your email first</h1></div>
@@ -225,8 +214,23 @@ const SCREENS = {
       <p class="muted">No email? We can send a new link.</p>
       <p class="form__error" data-form-error role="alert"></p>
       ${button('Send a new link', 'mail', { type: 'button', attrs: 'data-resend' })}
-      <div class="auth__links"><a href="#signin" data-go="signin">Back to sign in</a></div>
     </div>`,
+};
+
+/* Each screen's links, drawn under the card (the first at its left edge,
+   the second at its right) rather than inside it under the buttons. */
+const BACK = '<a href="#signin" data-go="signin">Back to sign in</a>';
+const LINKS = {
+  signin: () =>
+    `<a href="#forgot" data-go="forgot">Forgot password?</a>${
+      registration ? '<a href="#register" data-go="register">Create an account</a>' : ''
+    }`,
+  register: () => '<a href="#signin" data-go="signin">I have an account</a>',
+  inbox: () => BACK,
+  verify: () => BACK,
+  forgot: () => BACK,
+  reset: () => `<a href="#forgot" data-go="forgot">Ask for a new link</a>${BACK}`,
+  unverified: () => BACK,
 };
 
 let screen = 'signin';
@@ -241,6 +245,7 @@ function show(name, data = {}, { note = '' } = {}) {
   drawn += 1;
   busy = false;
   mount.innerHTML = SCREENS[name](data);
+  links.innerHTML = LINKS[name]?.(data) ?? '';
   if (note) {
     const body = mount.querySelector('.card__body');
     body?.insertAdjacentHTML('afterbegin', `<p class="auth__note" role="status">${esc(note)}</p>`);
@@ -350,7 +355,8 @@ mount.addEventListener('submit', async (e) => {
   }
 });
 
-mount.addEventListener('click', async (e) => {
+// On the whole page, not the card: a screen's links sit under it.
+document.querySelector('.auth').addEventListener('click', (e) => {
   // A screen's link (`data-go`) is followed as the link it is: its fragment
   // is a history entry, drawn by the hashchange listener below. Drawn here
   // and wiped from the address, Back on Forgot password or Create an account
@@ -364,8 +370,10 @@ mount.addEventListener('click', async (e) => {
       e.preventDefault();
       show(go.dataset.go);
     }
-    return;
   }
+});
+
+mount.addEventListener('click', async (e) => {
   // A passkey names its own account, so no email is asked for; Remember me is
   // read from the box above it.
   if (e.target.closest('[data-passkey]') && !busy) {

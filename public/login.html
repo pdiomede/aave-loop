@@ -33,7 +33,10 @@
       <section class="card auth__card" id="auth-mount" aria-live="polite">
         <div class="card__body"><p class="muted">Loading...</p></div>
       </section>
-      <p class="auth__foot muted"><a href="/">About ETH Roundtrip</a></p>
+      <!-- The screen's own links, drawn by login.js under the card: the first
+           at its left edge, the second at its right. -->
+      <div class="auth__links" id="auth-links"></div>
+      <p class="auth__foot"><a href="/">About ETH Roundtrip</a></p>
     </main>
     <script type="module" src="/login.js"></script>
   </body>

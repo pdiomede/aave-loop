@@ -4646,9 +4646,10 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 /* Sized to its label with its icon before it, not the full width of the
    card: a full-width slab read as the page's only way in, and the passkey
-   under it as a line of text. */
+   under it as a line of text. Centred in the card; flush left under the
+   fields it read as lopsided. */
 .auth__submit {
-  align-self: flex-start;
+  align-self: center;
   padding: 8px 14px;
 }
 
@@ -4656,12 +4657,14 @@ th[aria-sort="ascending"] .th-sort__caret {
   flex: none;
 }
 
-/* Sign in and the passkey side by side; on a phone the passkey wraps under.
+/* Sign in and the passkey side by side, centred; on a phone the passkey
+   wraps under.
    The passkey is outlined (`.btn` without `--primary`), not ghost: as ghost
    it had no edge and read as text, not as a second way to sign in. */
 .auth__actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: 10px;
 }
@@ -4682,11 +4685,33 @@ th[aria-sort="ascending"] .th-sort__caret {
   box-shadow: 0 0 0 1px var(--field-border-hover), 0 0 0 4px var(--accent-soft);
 }
 
+/* Under the card, edge to edge with it: the first link (Forgot password?)
+   on the left, the second (Create an account) on the right. */
 .auth__links {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 16px;
+  padding-inline: 4px;
   font-size: 13.5px;
+}
+
+/* Centred on the page and well below the links, apart from the card's
+   business. */
+.auth__foot {
+  margin: 96px 0 0;
+  text-align: center;
+  font-size: 13.5px;
+}
+
+.auth__links a,
+.auth__foot a {
+  color: var(--text-muted);
+}
+
+.auth__links a:hover,
+.auth__foot a:hover {
+  color: var(--text);
 }
 
 .auth__note {
@@ -4696,12 +4721,6 @@ th[aria-sort="ascending"] .th-sort__caret {
   background: var(--positive-soft);
   color: var(--positive-on-soft);
   font-size: 13.5px;
-}
-
-.auth__foot {
-  text-align: center;
-  font-size: 13px;
-  margin: 0;
 }
 
 /* ------------------------------------------------------------ account menu */

@@ -19,6 +19,7 @@ Privacy mode: the summary's figures hidden behind an eye, remembered in the brow
 #### All tabs
 
 - **Sign-in pages: each button is sized to its label with an icon before it**, rather than the card's full width, and Sign in with a passkey is an outlined button with a key beside Sign in (under it on a phone), edged in the dark theme like the fields above it; it read as a line of text. While a request runs every button on the screen is dimmed, the passkey's and Send a new link's included.
+- **Sign-in pages: the buttons are centred in the card**, and the screen's links sit under it, Forgot password? at its left edge and Create an account at its right, with About ETH Roundtrip centred further down.
 
 ### Fixed
 
