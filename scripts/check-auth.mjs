@@ -21,7 +21,9 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
+import nodemailer from 'nodemailer';
 import { softPasskey } from './webauthn-soft.mjs';
+import { smtpOptions } from '../mail.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ethroundtrip-auth-'));
@@ -1277,6 +1279,71 @@ await check('a sign-up never confirmed is forgotten once its links are long gone
   // Its address can be signed up again, as any free one.
   assert.equal((await browser().call('POST', '/api/auth/register', { name: 'Again', email: 'stale@example.com', password: PW, confirm: PW })).status, 202);
   assert.ok(db.prepare("SELECT 1 FROM users WHERE email = 'stale@example.com'").get());
+});
+
+/* ------------------------------------------------------------ Gmail's SMTP */
+
+await check('mail goes to Gmail on port 587 with STARTTLS required and the certificate verified', async () => {
+  // Port 465 timed out from the VPS, so no mail left production. Every key is
+  // pinned: a `tls` override would stop verifying the certificate, and
+  // `ignoreTLS` or a missing `requireTLS` would allow plain text.
+  assert.deepEqual(smtpOptions({ user: 'sender@example.com', password: 'app-password' }), {
+    host: 'smtp.gmail.com',
+    port: 587,
+    secure: false,
+    requireTLS: true,
+    auth: { user: 'sender@example.com', pass: 'app-password' },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
+  });
+});
+
+await check('a server that does not take STARTTLS never sees the password or the mail', async () => {
+  // A server, or someone in between, that leaves STARTTLS out of its EHLO and
+  // refuses it when asked. Without requireTLS nodemailer logs in in plain text.
+  const heard = [];
+  const server = net.createServer((sock) => {
+    sock.setEncoding('utf8');
+    sock.write('220 mock.example ESMTP\r\n');
+    let buf = '';
+    sock.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\r\n')) >= 0; ) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        heard.push(line);
+        const verb = line.split(' ')[0].toUpperCase();
+        if (verb === 'EHLO') sock.write('250-mock.example\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n');
+        else if (verb === 'STARTTLS') sock.write('502 5.5.1 Not here\r\n');
+        else if (verb === 'QUIT') sock.end('221 Bye\r\n');
+        else sock.write('250 OK\r\n');
+      }
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const password = 'plain-text-would-leak-this';
+  const mailer = nodemailer.createTransport({
+    ...smtpOptions({ user: 'sender@example.com', password }),
+    host: '127.0.0.1',
+    port: server.address().port,
+  });
+  try {
+    const err = await mailer
+      .sendMail({ from: 'sender@example.com', to: 'reader@example.com', subject: 'Hi', text: 'Hi' })
+      .then(() => null, (e) => e);
+    assert.ok(err, 'the send must fail');
+    assert.equal(err.code, 'ETLS', err.message);
+    assert.ok(heard.some((l) => /^STARTTLS$/i.test(l)), `asked for STARTTLS: ${JSON.stringify(heard)}`);
+    const said = heard.join('\n');
+    assert.doesNotMatch(said, /^(AUTH|MAIL FROM|RCPT TO|DATA)\b/im, said);
+    for (const secret of [password, Buffer.from(password).toString('base64')]) assert.ok(!said.includes(secret), 'the password went out');
+    assert.ok(!said.includes(Buffer.from(`\u0000sender@example.com\u0000${password}`).toString('base64')), 'AUTH PLAIN went out');
+  } finally {
+    mailer.close();
+    await new Promise((r) => server.close(r));
+  }
 });
 
 /* --------------------------------------------- Settings and sign-in hunt */

@@ -29,6 +29,10 @@ Privacy mode: the summary's figures hidden behind an eye, remembered in the brow
 - **Sign-in pages: Forgot password? pressed during a slow sign-in** drew a Send the link that ignored its click without a word. A new screen now starts ready.
 - **Sign-in pages: on a phone the logo sat at the left edge** instead of centred over the card.
 
+#### Server, scripts and docs
+
+- **No email left the VPS:** Gmail's port 465 timed out there. Mail now goes over port 587 with STARTTLS required and the certificate verified, never in plain text.
+
 ## [4.0.1] - 2026-12-10
 
 Wallets moved into the account menu, Settings gained shortcuts, and the fixes of two bug hunts over the accounts work, every finding fixed, low ones included.

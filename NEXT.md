@@ -107,8 +107,9 @@ monitor asks `/api/version` with no authentication (HEAD, 2xx/3xx) since 10 Dec.
 
 Left on the VPS and outside it:
 
-- **Email:** `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `config.env`, then a restart and
-  one real Forgot password. Until then accounts are opened with `account.mjs setup-link`.
+- **Email:** `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `config.env`, deploy the release
+  that sends on port 587 (465 times out from the VPS), then a restart and one real
+  Forgot password. Until then accounts are opened with `account.mjs setup-link`.
 - **A smoke test on production:** sign in with a passkey on a phone, link Telegram and
   send a test alert, open Stats and download the Statement.
 

@@ -103,7 +103,7 @@ cp config.env.example config.env && chmod 600 config.env
 | --- | --- |
 | `APP_BASE_URL` | where the app is reached; links in emails point here, and https makes the cookie Secure |
 | `REGISTRATION_ENABLED` | `true` lets anyone create an account; off by default |
-| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | the Gmail account and App Password that send the emails |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | the Gmail account and App Password that send the emails, through `smtp.gmail.com` on port 587 (STARTTLS), which the server must be able to reach |
 | `TELEGRAM_BOT_TOKEN` | from `/newbot` at [@BotFather](https://t.me/BotFather); keep it secret |
 | `TELEGRAM_CHAT_ID`, `TELEGRAM_OWNER_ID` | before 4.0.0, the alerts chat and the owner's; read only by `claim-legacy.mjs` |
 | `ETHERSCAN_API_KEY` | free key from etherscan.io, for Ethereum and Arbitrum transactions |

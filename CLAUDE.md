@@ -47,7 +47,8 @@ alone take nearly a minute). Its `api()` is signed in as one account made at its
 `scripts/check-auth.mjs` does the same for accounts - sign-up and its links (mails are
 read back from `ETHROUNDTRIP_MAIL_DIR`), sign-in, cookies and limits, sessions,
 passwords, passkeys through the software authenticator in `scripts/webauthn-soft.mjs`,
-two accounts kept apart on every route, and `account.mjs` and `claim-legacy.mjs`; each
+two accounts kept apart on every route, `account.mjs` and `claim-legacy.mjs`, and
+`mail.js`'s SMTP options against a loopback server that refuses STARTTLS; each
 browser it plays sends its own `X-Forwarded-For`, so no check spends another's
 allowance. A check is only worth adding if it fails on the old code: revert the fix
 for a moment and run it.
@@ -439,8 +440,10 @@ server.js); only `/api/version` and the sign-in routes are not.
 so signing in by passkey needs no email. Challenges are stored (`webauthn_challenges`,
 five minutes) and spent by a conditional UPDATE, so two copies of the app work; the
 counter moves only from where it was read (0 to 0 allowed: synced passkeys send it);
-every failure reads the same. `mail.js` sends through Gmail (`GMAIL_*`), or writes to
-`ETHROUNDTRIP_MAIL_DIR`, and never logs a password or a token.
+every failure reads the same. `mail.js` sends through Gmail (`GMAIL_*`) on port 587 with
+STARTTLS required and the certificate verified (`smtpOptions`; 465 times out from the
+VPS, and without `requireTLS` a stripped STARTTLS would send the password in plain
+text), or writes to `ETHROUNDTRIP_MAIL_DIR`, and never logs a password or a token.
 
 **Telegram is per account** (`tglinks.js`). `TELEGRAM_BOT_TOKEN` is the one shared bot;
 an account links a chat by sending it a code from Settings (`/start <code>`, `/link

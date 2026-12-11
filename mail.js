@@ -7,7 +7,8 @@ import { setting } from './env.js';
  * The email the app sends about an account, since 4.0.0: confirm an address,
  * reset a password, and the notices that follow a change to how an account
  * signs in. Gmail's SMTP with an App Password (`GMAIL_USER`,
- * `GMAIL_APP_PASSWORD` in config.env), TLS from the first byte on port 465.
+ * `GMAIL_APP_PASSWORD` in config.env), on port 587 with STARTTLS required
+ * (`smtpOptions`).
  *
  * Server-only. Every mail carries an HTML part in the app's colours and a
  * plain-text part that says the same, for a client that shows no HTML.
@@ -33,18 +34,35 @@ const RETRY_WAIT_MS = 3000;
 let transport = null;
 let transportFor = null;
 
+/**
+ * How Gmail is reached. Port 587, upgraded by STARTTLS: port 465 timed out
+ * from the VPS over IPv4 and IPv6 alike while 587 connected, so not one mail
+ * left production on it.
+ *
+ * `requireTLS` sends STARTTLS whether or not the server offers it and stops
+ * (ETLS) when the upgrade fails, before AUTH. Without it nodemailer goes on in
+ * plain text when STARTTLS is not advertised, and anyone between the VPS and
+ * Gmail who strips that line from the EHLO reply reads the App Password. No
+ * `tls` key: the certificate is verified, as nodemailer does by default.
+ * scripts/check-auth.mjs holds both against a server that refuses STARTTLS.
+ */
+export function smtpOptions(mail) {
+  return {
+    host: 'smtp.gmail.com',
+    port: 587,
+    secure: false,
+    requireTLS: true,
+    auth: { user: mail.user, pass: mail.password },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
+  };
+}
+
 function transportOf(mail) {
   const key = `${mail.user}\u0000${mail.password}`;
   if (transport && transportFor === key) return transport;
-  transport = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true,
-    auth: { user: mail.user, pass: mail.password },
-    connectionTimeout: 15_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-  });
+  transport = nodemailer.createTransport(smtpOptions(mail));
   transportFor = key;
   return transport;
 }
