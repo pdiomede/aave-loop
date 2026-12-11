@@ -4610,8 +4610,11 @@ th[aria-sort="ascending"] .th-sort__caret {
   gap: 18px;
 }
 
+/* Centred by its own margins too: on a phone the header's `.brand` rule
+   (`margin-right: auto`) reaches this one, and pushed it to the left edge. */
 .auth__brand {
   align-self: center;
+  margin-inline: auto;
 }
 
 .auth__brand .brand__mark {

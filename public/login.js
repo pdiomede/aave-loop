@@ -36,6 +36,10 @@ let token = null;
 let tokenKind = null;
 let registration = false;
 let busy = false;
+// Which drawing of the screen a request was sent from (`show` counts them).
+let drawn = 0;
+// Set once a request has sent the page on to the ledger.
+let leaving = false;
 
 /**
  * One request at a time, shown on every button of the screen. Sign in and
@@ -50,6 +54,33 @@ function setBusy(on) {
     if (on) b.setAttribute('aria-disabled', 'true');
     else b.removeAttribute('aria-disabled');
   }
+}
+
+/** Busy for a request sent from the screen as drawn now; `done` with its answer. */
+function begin() {
+  setBusy(true);
+  return drawn;
+}
+
+/**
+ * The end of a request begun on drawing `at`. Nothing once the page is
+ * leaving: buttons back on while the ledger loaded took a second Enter as a
+ * second sign-in, and left an extra session open. Nothing either once the
+ * screen has been drawn again: that one started idle (`show`), and the old
+ * request clearing busy would have cut across a new one's.
+ */
+function done(at) {
+  if (leaving || at !== drawn) return;
+  setBusy(false);
+}
+
+/**
+ * On to the ledger, the buttons left dimmed until the page is gone. A
+ * replace, so Back never returns to this page as it was left.
+ */
+function leave(path) {
+  leaving = true;
+  location.replace(path);
 }
 
 async function post(path, body) {
@@ -204,6 +235,11 @@ let screenData = {};
 function show(name, data = {}, { note = '' } = {}) {
   screen = name;
   screenData = data;
+  // A new screen starts idle. Forgot password? pressed while a sign-in was
+  // still out drew a screen whose Send the link looked live and did nothing,
+  // since the old request's busy flag swallowed the click.
+  drawn += 1;
+  busy = false;
   mount.innerHTML = SCREENS[name](data);
   if (note) {
     const body = mount.querySelector('.card__body');
@@ -269,7 +305,7 @@ const ACTIONS = {
       }
       throw err;
     }
-    location.replace(nextPath());
+    leave(nextPath());
   },
   async register(form) {
     const v = values(form);
@@ -282,7 +318,7 @@ const ACTIONS = {
     const v = values(form);
     const r = await post('/api/auth/verify', { token, password: v.password });
     token = null;
-    if (r.user) location.replace(nextPath());
+    if (r.user) leave(nextPath());
     else show('signin', {}, { note: 'Your email is confirmed. Sign in.' });
   },
   async forgot(form) {
@@ -303,14 +339,14 @@ mount.addEventListener('submit', async (e) => {
   if (!form) return;
   e.preventDefault();
   if (busy) return;
-  setBusy(true);
+  const at = begin();
   clearErrors(form);
   try {
     await ACTIONS[form.dataset.form](form);
   } catch (err) {
     if (form.isConnected) showError(form, err);
   } finally {
-    setBusy(false);
+    done(at);
   }
 });
 
@@ -333,7 +369,7 @@ mount.addEventListener('click', async (e) => {
   // A passkey names its own account, so no email is asked for; Remember me is
   // read from the box above it.
   if (e.target.closest('[data-passkey]') && !busy) {
-    setBusy(true);
+    const at = begin();
     const form = mount.querySelector('form[data-form="signin"]');
     clearErrors(form);
     try {
@@ -345,24 +381,24 @@ mount.addEventListener('click', async (e) => {
         throw new Error(passkeyProblem(err));
       }
       await post('/api/auth/passkey/verify', { response, remember: Boolean(form.elements.remember?.checked) });
-      location.replace(nextPath());
+      leave(nextPath());
     } catch (err) {
       if (form.isConnected) showError(form, { message: err.message });
     } finally {
-      setBusy(false);
+      done(at);
     }
     return;
   }
   if (e.target.closest('[data-resend]') && !busy) {
-    setBusy(true);
+    const at = begin();
     const box = mount.querySelector('.card__body');
     try {
       const r = await post('/api/auth/resend', { email: screenData.email, password: screenData.password });
       show('inbox', { message: r.message });
     } catch (err) {
-      showError(box, err);
+      if (box.isConnected) showError(box, err);
     } finally {
-      setBusy(false);
+      done(at);
     }
   }
 });

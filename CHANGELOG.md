@@ -20,6 +20,14 @@ Privacy mode: the summary's figures hidden behind an eye, remembered in the brow
 
 - **Sign-in pages: each button is sized to its label with an icon before it**, rather than the card's full width, and Sign in with a passkey is an outlined button with a key beside Sign in (under it on a phone), edged in the dark theme like the fields above it; it read as a line of text. While a request runs every button on the screen is dimmed, the passkey's and Send a new link's included.
 
+### Fixed
+
+#### All tabs
+
+- **Sign-in pages: a second press as a sign-in succeeded opened a second session**, left open until it expired: the buttons came back on while the ledger loaded. They stay dimmed until it has.
+- **Sign-in pages: Forgot password? pressed during a slow sign-in** drew a Send the link that ignored its click without a word. A new screen now starts ready.
+- **Sign-in pages: on a phone the logo sat at the left edge** instead of centred over the card.
+
 ## [4.0.1] - 2026-12-10
 
 Wallets moved into the account menu, Settings gained shortcuts, and the fixes of two bug hunts over the accounts work, every finding fixed, low ones included.
