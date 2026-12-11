@@ -4699,7 +4699,7 @@ th[aria-sort="ascending"] .th-sort__caret {
 /* Centred on the page and well below the links, apart from the card's
    business. */
 .auth__foot {
-  margin: 96px 0 0;
+  margin: 42px 0 0; /* with .auth's 18px gap, about three lines */
   text-align: center;
   font-size: 13.5px;
 }
