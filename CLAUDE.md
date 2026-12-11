@@ -465,8 +465,10 @@ Settings view (`#account`; `#settings` stays Wallets' alias), each card drawn on
 so a price's redraw never wipes a typed password; its shortcuts beside the title are
 built from `CARDS` and are buttons, not `#acct-…` hashes, which `hashchange` would read
 as no view and leave for Trades. `api()` goes to `/login?next=` on a
-401 (replace, not assign). A change of account clears the `ethroundtrip-*` keys but the
-theme.
+401 (replace, not assign). A change of account, Log out, or signing this device out
+clears the `ethroundtrip-*` keys (`forgetSavedChoices`) but the theme and privacy mode
+(`ethroundtrip-privacy`): both are about the screen, not the ledger, and privacy mode
+forgotten at Log out showed every figure on the next sign-in.
 
 ### The frontend
 
