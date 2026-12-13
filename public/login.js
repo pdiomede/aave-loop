@@ -130,13 +130,22 @@ const ICONS = {
   // The menu's Log out arrow turned around: into the door, not out of it.
   signin: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="M10 17l5-5-5-5" /><path d="M15 12H3" />',
   key: '<circle cx="7.5" cy="15.5" r="4.5" /><path d="M10.7 12.3 21 2" /><path d="M16 7l3 3" /><path d="M18.5 4.5l2.5 2.5" />',
+  // A fingerprint for the passkey, as the Mac's Touch ID prompt draws one:
+  // arches inside one another, each leg its own length.
+  fingerprint:
+    '<path d="M3.2 8.4a9.5 9.5 0 0 1 17.6 0" /><path d="M5.5 16v-4a6.5 6.5 0 0 1 13 0v1.5" /><path d="M18.5 16.5v2" />' +
+    '<path d="M8.5 21v-9a3.5 3.5 0 0 1 7 0v3.5" /><path d="M15.5 18.5 15 21.5" /><path d="M12 12.5v9" />',
   userPlus: '<path d="M15 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20" /><circle cx="8.5" cy="7.5" r="3.5" /><path d="M19 8v6" /><path d="M22 11h-6" />',
   check: '<path d="M20 6 9 17l-5-5" />',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" />',
 };
 
+// Strokes thinner than the rest where lines sit close: the fingerprint's
+// arches ran together at 1.9.
+const STROKE = { fingerprint: 1.5 };
+
 function icon(name) {
-  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${STROKE[name] ?? 1.9}"
     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
 }
 
@@ -159,7 +168,7 @@ const SCREENS = {
       <p class="form__error" data-form-error role="alert"></p>
       <div class="auth__actions">
         ${button('Sign in', 'signin')}
-        ${passkeysSupported() ? button('Sign in with a passkey', 'key', { type: 'button', primary: false, attrs: 'data-passkey' }) : ''}
+        ${passkeysSupported() ? button('Sign in with a passkey', 'fingerprint', { type: 'button', primary: false, attrs: 'data-passkey' }) : ''}
       </div>
     </form>`,
   register: () => `

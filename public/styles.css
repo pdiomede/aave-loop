@@ -4714,6 +4714,19 @@ th[aria-sort="ascending"] .th-sort__caret {
   gap: 10px;
 }
 
+/* The passkey's fingerprint in the Mac's Touch ID red, a little larger than
+   the other icons, so the second way in is seen at a glance. Lighter in the
+   dark theme, where the darker red sank into the card. */
+.auth__submit[data-passkey] svg {
+  width: 18px;
+  height: 18px;
+  color: #d1304c;
+}
+
+[data-theme="dark"] .auth__submit[data-passkey] svg {
+  color: #f0566f;
+}
+
 /* In the dark theme `.btn`'s ring (8% white) left the passkey's edge barely
    there against the card, so it takes the fields' edge above it instead
    (`--field-border`, 19%), and their hover. The focus ring is restated: this

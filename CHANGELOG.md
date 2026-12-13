@@ -14,6 +14,12 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 - **Price alert: set the goal as a gain on the trade**, a percentage (+10%) or dollars (+$500) after interest and fees, beside the market's price as before; a loss works as a stop. The window shows the price that reaches it and how far that is from now, above the message as it will read; the goal is saved as that price, worked out on today's interest.
 
+### Changed
+
+#### All tabs
+
+- **Sign-in: Sign in with a passkey carries a red fingerprint**, as the Mac's Touch ID prompt does, in place of the key, so the second way in is seen at a glance.
+
 ## [4.1.0] - 2026-12-11
 
 Privacy mode: the summary's figures hidden behind an eye, remembered in the browser; the sign-in pages' buttons made compact, with icons.
