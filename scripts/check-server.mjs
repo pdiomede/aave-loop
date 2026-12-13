@@ -1277,13 +1277,17 @@ await check('a gain goal no price can reach is refused in its own words, on its 
 });
 
 await check('a gain goal on a trade whose gain cannot be worked out says so', async () => {
-  // EURC with the rates offline: no dollar cost, so no gain at any price. It
-  // was told no ETH price brought it +10%, as if the goal were the trouble.
+  // EURC with the rates offline: no rate for today, nor for the purchase. It
+  // was told no ETH price brought it +10%, as if the goal were the trouble;
+  // and with only today's missing it was worked out on the purchase's rate,
+  // a whole currency move off what the send marks it at.
   const e = (await api('POST', '/api/trades', borrow({ borrow_date: today, borrow_currency: 'EURC', borrow_amount: '10000' }))).data;
   await api('PATCH', `/api/trades/${e.id}`, { asset: 'eth', buy_date: today, buy_amount: '10000', buy_eth: '4', buy_gas_usd: '3' });
   const r = await api('PUT', `/api/trades/${e.id}/alert`, { kind: 'gain_pct', value: '10', market: 'ETH' });
   assert.equal(r.status, 400);
-  assert.equal(r.data.error, 'The gain on this trade cannot be worked out yet: set the goal as a price instead.');
+  assert.equal(r.data.error, "Today's EURC rate is not in yet, so a gain cannot be turned into a price: set the goal as a price instead.");
+  const preview = await api('GET', `/api/trades/${e.id}/alert/preview?kind=gain_usd&value=500`);
+  assert.equal(preview.data.reason, r.data.error);
   // A price goal still works on it.
   const p = await api('PUT', `/api/trades/${e.id}/alert`, { goal_price: '3500', market: 'ETH' });
   assert.equal(p.status, 200);
@@ -3386,6 +3390,33 @@ const priceAt = async (p) => {
   mock.price = p;
   await wait(1100);
 };
+
+await check("a link code's t.me links come with their QR codes, as modules the page draws", async () => {
+  const { linkQr } = await import('../tglinks.js');
+  const url = 'https://t.me/TestBot?startgroup=omT_u1WHHnD9a8aHMCZ8TA';
+  const qr = linkQr(url);
+  // A QR code's side is 4 per version plus 17, and a module per cell.
+  assert.equal((qr.size - 17) % 4, 0);
+  assert.equal(qr.bits.length, qr.size * qr.size);
+  assert.match(qr.bits, /^[01]+$/);
+  // A finder pattern in three corners: a dark 7x7 ring, a light one inside,
+  // a dark 3x3 core; the fourth corner has none.
+  const at = (x, y) => qr.bits[y * qr.size + x];
+  const finder = (x0, y0) => {
+    for (let y = 0; y < 7; y += 1) {
+      for (let x = 0; x < 7; x += 1) {
+        const ring = Math.max(Math.abs(x - 3), Math.abs(y - 3));
+        if (at(x0 + x, y0 + y) !== (ring === 2 ? '0' : '1')) return false;
+      }
+    }
+    return true;
+  };
+  const far = qr.size - 7;
+  assert.ok(finder(0, 0) && finder(far, 0) && finder(0, far));
+  assert.ok(!finder(far, far));
+  assert.notEqual(linkQr(url.replace('startgroup', 'start')).bits, qr.bits);
+  assert.equal(linkQr(null), null);
+});
 
 await check('the caches kept for the life of the process are capped, the oldest dropped first', async () => {
   // Etherscan's blocks and a node's days and block times, and the bot's

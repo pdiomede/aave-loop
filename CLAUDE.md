@@ -344,7 +344,9 @@ Goals are stored to the cent (`asPrinted`), the figure every view prints.
 A goal can be typed as the trade's gain (`GOAL_KINDS`: `gain_pct`, `gain_usd`; the
 save and preview take `kind` and `value`), and is stored as the price that reaches
 it (`goalForGainUsd` in `lib/calc.js`, through `goalForTarget` in alerts.js on the
-preview's own day and rate): the first cent on the way from the reference price,
+preview's own day, and today's rate asked as `fire` asks it, `rateToday`: on the cache
+alone a euro trade fell back on its purchase's rate, a whole currency move off, so with
+no rate for today a gain goal is refused): the first cent on the way from the reference price,
 gain at least the target when short of it, at most when past it, so it never fires
 a cent early. Worked out on today's interest, so the Gain it fires at is a little
 lower each day it waits; nothing of the kind is stored, so the window reopens on the price. Shutdown

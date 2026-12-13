@@ -141,6 +141,13 @@ check('a gain goal can be a gain, a stop or break-even, never a loss of 100%', (
   assert.equal(validateField('gain_usd', 'abc'), 'Gain goal must be a number.');
   // The minus survives typing, a keystroke at a time.
   assert.equal(sanitizeNumeric('-5'), '-5');
+  // And pasted as typography has it, or as a dash: stripped, "\u22125" was 5,
+  // a stop saved as a target.
+  assert.equal(sanitizeNumeric('\u22125'), '-5');
+  assert.equal(sanitizeNumeric('\u2013250'), '-250');
+  // A short can lose its whole sale and more; the form asks its side.
+  assert.equal(validateField('gain_pct', '-100', { side: 'short' }), null);
+  assert.equal(validateField('gain_pct', '-100', { side: 'long' }), 'A loss of 100% or more is a price of nothing. Type a smaller loss.');
 });
 
 check('an alert goal is within its market\'s own range', () => {

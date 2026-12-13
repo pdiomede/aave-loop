@@ -561,24 +561,39 @@ function shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at, ra
  * on (`derivedOn`, `cachedRateToday`), so the price the window shows, the goal
  * saved and the Gain its message reads agree. A price goal is itself, to the
  * cent. Null when no price reaches the gain, or the gain cannot be worked out
- * at all (`gainKnown`): no price and nothing paid to start from, or a coin that
- * is not a dollar with no rate for its purchase yet.
+ * at all (`gainKnown`): no price and nothing paid to start from, a coin that
+ * is not a dollar with no rate for its purchase yet, or no rate for today
+ * (`fx` null, from `rateToday`).
  */
-export function gainKnown(trade, price = null) {
+export function gainKnown(trade, price = null, fx = cachedRateToday(trade)) {
   const ref = referenceFor(trade, price);
-  if (!Number.isFinite(ref)) return false;
-  return estimatedGainUsd(trade, derive(trade, derivedOn(trade)), ref, cachedRateToday(trade)) !== null;
+  if (!Number.isFinite(ref) || fx === null) return false;
+  return estimatedGainUsd(trade, derive(trade, derivedOn(trade)), ref, fx) !== null;
 }
 
-export function goalForTarget(trade, kind, target, price = null) {
+export function goalForTarget(trade, kind, target, price = null, fx = cachedRateToday(trade)) {
   if (kind === 'price') return asPrinted(target);
   const ref = referenceFor(trade, price);
-  if (!Number.isFinite(ref)) return null;
+  if (!Number.isFinite(ref) || fx === null) return null;
   const d = derive(trade, derivedOn(trade));
-  const fx = cachedRateToday(trade);
   if (kind === 'gain_pct') return goalForGainPct(trade, d, target, ref, fx);
   if (kind === 'gain_usd') return goalForGainUsd(trade, d, target, ref, fx);
   return null;
+}
+
+/**
+ * Today's rate of a trade's coin as `fire` will mark it - {} for a dollar
+ * coin - asked of the rate service when it is not cached; null when a coin
+ * that is not a dollar has none to be had. A gain goal worked out on the
+ * cache alone fell back on the trade's stored rates whenever today's was not
+ * in yet, and was a whole currency move off: a +$500 goal on 30,000 EURC
+ * bought at 1.05 fired reading -$3,111.90 with the euro at 1.17.
+ */
+export async function rateToday(trade) {
+  const c = trade.borrow_currency;
+  if (isUsdPegged(c)) return {};
+  const r = await resolveRate(c, todayISO());
+  return Number.isFinite(r?.rate) && r.rate > 0 ? { [c]: r.rate } : null;
 }
 
 /**

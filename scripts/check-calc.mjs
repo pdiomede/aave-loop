@@ -1634,6 +1634,28 @@ check('gain goal: the rule the form and the server share, and how it reads', () 
   assert.equal(gainTargetText('gain_pct', -2.5), '-2.5%');
   assert.equal(gainTargetText('gain_usd', -250), '-$250.00');
   assert.equal(gainTargetText('gain_usd', 1500), '+$1,500.00');
+  // Signed as printed: break-even reads as the message's Gain does, $0.00.
+  assert.equal(gainTargetText('gain_usd', 0), '$0.00');
+  assert.equal(gainTargetText('gain_usd', -0.004), '$0.00');
+  assert.equal(gainTargetText('gain_pct', -0.001), '0%');
+  // A typographic minus, or a dash pasted for one, is a minus.
+  assert.equal(parseAmount('\u22125'), -5);
+  assert.equal(parseAmount('\u2013250'), -250);
+});
+
+check('gain goal: a short can lose 100% and more, a long cannot', () => {
+  // A short loses its whole sale once the price passes about double it: the
+  // -100% stop on the short above is reached at $6,887.91, and refusing it
+  // read "a price of nothing" while -$34,500 in dollars was taken.
+  assert.equal(gainTargetError('gain_pct', -100, 'short'), null);
+  assert.equal(gainTargetError('gain_pct', -150, 'short'), null);
+  assert.match(gainTargetError('gain_pct', -100, 'long'), /price of nothing/);
+  assert.match(gainTargetError('gain_pct', -100), /price of nothing/, 'a trade with no side is a long');
+  const t = shortOpen();
+  const d = derive(t, AS_OF);
+  const goal = goalForGainPct(t, d, -100, PRICE);
+  assert.ok(goal > 6800 && goal < 7000, `-100% on the short at ${goal}`);
+  assert.ok(estimatedGainPct(t, d, goal) <= -100);
 });
 
 if (process.exitCode) console.error(`\n${passed} passed, some failed.`);

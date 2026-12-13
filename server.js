@@ -56,7 +56,7 @@ import {
   stopFxRefresher,
 } from './fx.js';
 import { telegramConfig, reportConfig, configPath } from './config.js';
-import { alertChatOf, linksOf, newLinkCode, unlink, chooseAlertChat } from './tglinks.js';
+import { alertChatOf, linksOf, newLinkCode, linkQr, unlink, chooseAlertChat } from './tglinks.js';
 import { botUsername } from './bot.js';
 import { marketPrices, marketPrice, cachedMarketPrice, cachedMarketPrices, priceStatus, closingPrices } from './prices.js';
 import { sendTelegramMessage } from './telegram.js';
@@ -69,6 +69,7 @@ import {
   previewMessage,
   goalForTarget,
   gainKnown,
+  rateToday,
   goalDirection,
   startAlertPoller,
   stopAlertPoller,
@@ -1389,7 +1390,7 @@ const notHeldText = (trade) =>
  * drawn under it - and the figure, read by the form's own parser. A caller
  * that names no kind sets a price, as before there were others.
  */
-function goalAsked(src, market) {
+function goalAsked(src, market, side = null) {
   const kind = src?.kind ?? 'price';
   if (!GOAL_KINDS.includes(kind)) throw new BadRequest('That is not a kind of goal.', 'goal_price');
   if (kind === 'price') {
@@ -1401,20 +1402,21 @@ function goalAsked(src, market) {
   }
   const target = parseAmount(src?.value);
   if (target === null) throw new BadRequest('Gain goal must be a number.', kind);
-  const wrong = gainTargetError(kind, target);
+  const wrong = gainTargetError(kind, target, side);
   if (wrong) throw new BadRequest(wrong, kind);
   return { kind, field: kind, target };
 }
 
 /**
  * The price a goal is watched at: a price goal itself, a gain the price at
- * which it is reached (`goalForTarget`), worked out from `trade` as it stands
- * and `price`, the market's fresh price or null. Refused, in the gain's own
- * words, when no price reaches it or the one that does is out of the market's
- * range or nowhere near its price now (`farFrom`, any price will do).
+ * which it is reached (`goalForTarget`), worked out from `trade` as it stands,
+ * `price`, the market's fresh price or null, and `fx`, today's rate as the
+ * send will take it (`rateToday`). Refused, in the gain's own words, when no
+ * price reaches it or the one that does is out of the market's range or
+ * nowhere near its price now (`farFrom`, any price will do).
  */
-function goalPriceFor(trade, asked, market, price, farFrom) {
-  const goal = goalForTarget(trade, asked.kind, asked.target, price);
+function goalPriceFor(trade, asked, market, price, farFrom, fx) {
+  const goal = goalForTarget(trade, asked.kind, asked.target, price, fx);
   if (asked.kind === 'price') {
     if (!goalNearPrice(goal, farFrom)) throw new BadRequest(goalFarText(market, farFrom), asked.field);
     return goal;
@@ -1422,7 +1424,15 @@ function goalPriceFor(trade, asked, market, price, farFrom) {
   const gain = gainTargetText(asked.kind, asked.target);
   // Told apart from a gain no price reaches: a euro trade whose rate is not in
   // yet was told no price brought it +10%, as if the goal were the trouble.
-  if (goal === null && !gainKnown(trade, price)) {
+  // Nor on the purchase's rate for want of today's, which the send marks
+  // the trade at: the goal would be a whole currency move off.
+  if (goal === null && fx === null) {
+    throw new BadRequest(
+      `Today's ${trade.borrow_currency} rate is not in yet, so a gain cannot be turned into a price: set the goal as a price instead.`,
+      asked.field,
+    );
+  }
+  if (goal === null && !gainKnown(trade, price, fx)) {
     throw new BadRequest(`The gain on this trade cannot be worked out yet: set the goal as a price instead.`, asked.field);
   }
   if (goal === null) throw new BadRequest(`No ${market} price brings this trade a ${gain} gain.`, asked.field);
@@ -1459,19 +1469,20 @@ app.put('/api/trades/:id/alert', async (req, res, next) => {
     if (req.body?.market != null && req.body.market !== market) {
       throw new BadRequest('The trade changed since this window opened. Close it and open it again.', 'goal_price');
     }
-    const asked = goalAsked(req.body, market);
+    const asked = goalAsked(req.body, market, trade.side);
 
     // Before the save, not after: the direction is decided from this price, so
     // a goal set while the last quote is hours old would be read against the
     // wrong side of the market. `marketPrice` never throws and falls back to
     // the cache, so an unreachable service costs a moment and nothing else.
-    const quote = await marketPrice(market);
+    // And today's rate for a gain, as the send will ask it (`rateToday`).
+    const [quote, fx] = await Promise.all([marketPrice(market), asked.kind === 'price' ? {} : rateToday(trade)]);
     // Nor a thousand times off the price now (`goalNearPrice`): ETH's own range
     // starts at $1, so "3.500" was saved as a $3.50 goal. Any price will do to
     // catch that, a cached one too. Judged here, before the lock, for the
     // refusal's sake; a gain is worked out again inside it, from the trade as
     // it is then.
-    goalPriceFor(trade, asked, market, freshPrice(quote), quote?.price);
+    goalPriceFor(trade, asked, market, freshPrice(quote), quote?.price, fx);
 
     // Asked again after the wait, which can be seconds: a sale recorded in the
     // meantime still had a goal saved on it - an armed alert on a sold trade -
@@ -1497,8 +1508,13 @@ app.put('/api/trades/:id/alert', async (req, res, next) => {
         // it does when no price could be had at all (`freshPrice`). A gain is
         // turned into its price from the row read under the lock: an edit to
         // the purchase in the wait moved the price it is reached at.
+        // The rate was asked for the coin as it was: one changed meanwhile is
+        // another trade's goal.
+        if (live.borrow_currency !== trade.borrow_currency) {
+          throw new BadRequest('The trade changed while the alert was being saved. Try again.', asked.field);
+        }
         const fresh = freshPrice(quote);
-        return saveAlert(live, goalPriceFor(live, asked, market, fresh, quote?.price), fresh);
+        return saveAlert(live, goalPriceFor(live, asked, market, fresh, quote?.price, fx), fresh);
       })
       .immediate();
     if (!saved) return res.status(404).json({ error: 'Trade not found.' });
@@ -1588,10 +1604,19 @@ app.post('/api/alerts/test', async (req, res, next) => {
  * 200 with a null text when the goal is not a number yet, since a half typed
  * figure is an ordinary state of a form and not an error.
  */
-app.get('/api/trades/:id/alert/preview', (req, res) => {
+app.get('/api/trades/:id/alert/preview', async (req, res, next) => {
+  try {
+    res.json(await alertPreview(req));
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function alertPreview(req) {
   const id = idParam(req.params.id);
   const trade = id === null ? undefined : selectOne.get(id, req.user.id);
-  if (!trade) return res.status(404).json({ error: 'Trade not found.' });
+  // Answered by the error handler as the route's own 404 was.
+  if (!trade) throw Object.assign(new Error('Trade not found.'), { public: true, status: 404 });
   const market = marketOf(trade);
 
   // The save's own bounds, so the window never previews a goal it would refuse
@@ -1601,7 +1626,7 @@ app.get('/api/trades/:id/alert/preview', (req, res) => {
   // Nor a goal typed in another market than the trade's now (see the save).
   const inMarket = req.query.market;
   if (derive(trade).status !== STATUS.HOLDING || (inMarket != null && inMarket !== '' && inMarket !== market)) {
-    return res.json({ text: null, goal: null });
+    return { text: null, goal: null };
   }
 
   // The live price only settles which way the alert reads, and where a gain is
@@ -1615,22 +1640,25 @@ app.get('/api/trades/:id/alert/preview', (req, res) => {
   let goal;
   try {
     // `goal` is the price, as this route took it before there were kinds.
-    asked = goalAsked({ kind: req.query.kind, goal_price: req.query.goal, value: req.query.value }, market);
-    goal = goalPriceFor(trade, asked, market, freshPrice(quote), now);
+    asked = goalAsked({ kind: req.query.kind, goal_price: req.query.goal, value: req.query.value }, market, trade.side);
+    // Today's rate as the save asks it, so the price shown is the one saved;
+    // cached after the first figure typed.
+    const fx = asked.kind === 'price' ? {} : await rateToday(trade);
+    goal = goalPriceFor(trade, asked, market, freshPrice(quote), now, fx);
   } catch (err) {
     if (!(err instanceof BadRequest)) throw err;
     // A half-typed figure is an ordinary state of a form and says nothing. A
     // gain no price reaches is said, as the save would say it: the window
     // cannot work that out for itself.
-    return res.json({ text: null, goal: null, reason: asked && asked.kind !== 'price' ? err.message : null });
+    return { text: null, goal: null, reason: asked && asked.kind !== 'price' ? err.message : null };
   }
-  res.json({
+  return {
     text: previewMessage(trade, goal, now),
     goal,
     // Which way it would wait, as the save decides it (`goalDirection`).
     direction: goalDirection(trade, goal, freshPrice(quote)),
-  });
-});
+  };
+}
 
 app.delete('/api/trades/:id', (req, res) => {
   const id = idParam(req.params.id);
@@ -1679,13 +1707,9 @@ app.post('/api/me/telegram/code', async (req, res, next) => {
     lastCodeAt.set(req.user.id, Date.now());
     const { code, expiresAt } = newLinkCode(req.user.id);
     const bot = await botUsername();
-    res.json({
-      code,
-      expiresAt,
-      botName: bot,
-      privateUrl: bot ? `https://t.me/${bot}?start=${code}` : null,
-      groupUrl: bot ? `https://t.me/${bot}?startgroup=${code}` : null,
-    });
+    const privateUrl = bot ? `https://t.me/${bot}?start=${code}` : null;
+    const groupUrl = bot ? `https://t.me/${bot}?startgroup=${code}` : null;
+    res.json({ code, expiresAt, botName: bot, privateUrl, groupUrl, privateQr: linkQr(privateUrl), groupQr: linkQr(groupUrl) });
   } catch (err) {
     next(err);
   }

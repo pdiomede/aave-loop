@@ -24,6 +24,15 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 - **Price alert: the message preview's closing lines stand out**, Worth and Gain in the text's own colour below the trade's details, each gain green or red by its sign; and Gain $ is offered before Gain %.
 
+### Fixed
+
+#### Trades tab
+
+- **Price alert: a gain goal on a euro trade was worked out on the purchase's rate** whenever today's was not in yet, a whole currency move off: +$500 on 30,000 EURC fired reading -$3,140.70. Today's rate is asked for first, as the send asks it, and without it the goal is refused.
+- **Price alert: a short's -100% stop was refused** as "a price of nothing"; a short can lose its whole sale and more, so only a long is held to it.
+- **Price alert: break-even read "+$0.00"** in the toast; a figure that prints as zero carries no sign.
+- **A pasted typographic minus (−5) was dropped**, saving a stop as a target; it is read as a minus.
+
 ## [4.1.0] - 2026-12-11
 
 Privacy mode: the summary's figures hidden behind an eye, remembered in the browser; the sign-in pages' buttons made compact, with icons.
