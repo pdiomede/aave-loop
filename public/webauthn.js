@@ -19,6 +19,16 @@ const toB64u = (buf) => {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
+/**
+ * A fingerprint for the passkey, as the Mac's Touch ID prompt draws one:
+ * arches inside one another, each leg its own length. Here because the sign-in
+ * page and the Confirm it is you window both draw it. Drawn thinner than the
+ * other icons (1.5): the arches ran together at 1.9.
+ */
+export const FINGERPRINT =
+  '<path d="M3.2 8.4a9.5 9.5 0 0 1 17.6 0" /><path d="M5.5 16v-4a6.5 6.5 0 0 1 13 0v1.5" /><path d="M18.5 16.5v2" />' +
+  '<path d="M8.5 21v-9a3.5 3.5 0 0 1 7 0v3.5" /><path d="M15.5 18.5 15 21.5" /><path d="M12 12.5v9" />';
+
 export const passkeysSupported = () => typeof window.PublicKeyCredential === 'function' && Boolean(navigator.credentials);
 
 const withIds = (list) => (list ?? []).map((c) => ({ ...c, id: fromB64u(c.id) }));

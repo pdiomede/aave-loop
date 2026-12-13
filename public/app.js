@@ -9105,7 +9105,7 @@ async function boot() {
   // without them. A 401 has already sent the page to sign in.
   // A failure other than a 401 does not stop the ledger: initAccount keeps
   // trying and the menu works meanwhile.
-  if (!(await initAccount({ api, toast, setView }))) return;
+  if (!(await initAccount({ api, toast, setView, confirmDialog, settleConfirm }))) return;
   wireAccountView();
   wire();
   // Not awaited, for the same reason the ticker below is not: the number in

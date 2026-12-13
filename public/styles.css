@@ -228,6 +228,13 @@ h3 {
   height: 74px;
 }
 
+.header__actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -4730,13 +4737,15 @@ th[aria-sort="ascending"] .th-sort__caret {
 /* The passkey's fingerprint in the Mac's Touch ID red, a little larger than
    the other icons, so the second way in is seen at a glance. Lighter in the
    dark theme, where the darker red sank into the card. */
-.auth__submit[data-passkey] svg {
+.auth__submit[data-passkey] svg,
+[data-reauth-passkey] svg {
   width: 18px;
   height: 18px;
   color: #d1304c;
 }
 
-[data-theme="dark"] .auth__submit[data-passkey] svg {
+[data-theme="dark"] .auth__submit[data-passkey] svg,
+[data-theme="dark"] [data-reauth-passkey] svg {
   color: #f0566f;
 }
 
@@ -5055,10 +5064,12 @@ th[aria-sort="ascending"] .th-sort__caret {
   word-break: break-all;
 }
 
+/* Well apart, so a camera held to one does not read the other. Narrower on a
+   phone, where the two still fit side by side. */
 .acct-code__qrs {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px 28px;
+  gap: 24px clamp(28px, 8vw, 96px);
 }
 
 .acct-qr {

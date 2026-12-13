@@ -24,6 +24,10 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 - **Settings: the shortcut of the card being read is marked**, in the accent, as the page scrolls or when one is pressed, and a shortcut lights up under the pointer; the hover was the colour of the bar behind it and showed nothing.
 - **Sign-in: Sign in with a passkey carries a red fingerprint**, as the Mac's Touch ID prompt does, in place of the key, so the second way in is seen at a glance.
+- **Confirm it is you: Use a passkey carries the same fingerprint.**
+- **The light and dark button sits beside the account button**, no longer a wide gap away.
+- **Settings > Telegram: the two QR codes stand further apart**, so a camera held to one does not read the other.
+- **Settings > Telegram: Unlink asks first**, naming the chat and, when it takes the alerts, where they go next; one click stopped them.
 
 #### Trades tab
 

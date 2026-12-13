@@ -7,10 +7,14 @@
  * wholesale on a price wiped a half-typed password.
  */
 
-import { passkeysSupported, createPasskey, usePasskey, passkeyProblem, forgetOnDevice } from '/webauthn.js';
+import { passkeysSupported, createPasskey, usePasskey, passkeyProblem, forgetOnDevice, FINGERPRINT } from '/webauthn.js';
 
 let api;
 let toast;
+// The app's own Cancel-or-yes window, and whether Unlink's question is in it.
+let confirmDialog;
+let settleConfirm;
+let askingUnlink = false;
 // app.js's setView, for the menu's Wallets and Settings.
 let showView;
 let me = null;
@@ -52,7 +56,7 @@ function forgetSavedChoices() {
  * already read that account's saved choices into its state.
  */
 export async function initAccount(helpers) {
-  ({ api, toast, setView: showView } = helpers);
+  ({ api, toast, setView: showView, confirmDialog, settleConfirm } = helpers);
   // Wired first: a boot whose /api/me failed left a menu that never opened,
   // with no way to sign out.
   wireMenu();
@@ -343,6 +347,8 @@ export function leaveAccountView() {
   // and confirming it still ran the action; a link code made that way was
   // then watched with no Settings on screen.
   closeReauth?.(false);
+  // As Unlink's question: answered yes over another view, it still unlinked.
+  if (askingUnlink) settleConfirm(false);
 }
 
 /** Drops a link code the server has voided, and the card's offer of it. */
@@ -595,6 +601,32 @@ async function loadPasskeys() {
  * passkey - and the action runs again once it is given. Answers false when
  * the reader closes it.
  */
+/**
+ * Asked before a chat is unlinked: one click stopped its alerts and commands,
+ * and getting it back means linking again from the phone. Says where the
+ * alerts go next, as the server moves them (`unlink` in tglinks.js).
+ */
+async function askUnlink(id) {
+  const chats = state.telegram?.chats ?? [];
+  const chat = chats.find((c) => c.id === id);
+  const rest = chats.filter((c) => c.id !== id);
+  const alerts = !chat?.alerts
+    ? ''
+    : rest.length
+      ? ' Your price alerts go to it now; they will move to another linked chat.'
+      : ' Your price alerts go to it now; they will wait until you link a chat again.';
+  askingUnlink = true;
+  try {
+    return await confirmDialog({
+      title: 'Unlink this chat?',
+      body: `<strong>${esc(chat?.title ?? 'This chat')}</strong> will stop getting answers from the bot about this account.${alerts}`,
+      confirmLabel: 'Unlink',
+    });
+  } finally {
+    askingUnlink = false;
+  }
+}
+
 function askReauth() {
   const dlg = document.getElementById('account-dialog');
   const withKey = passkeysSupported() && Array.isArray(state.passkeys) && state.passkeys.length > 0;
@@ -606,7 +638,9 @@ function askReauth() {
         <div class="form__actions">
           <span class="form__error" data-form-error role="alert"></span>
           <button class="btn btn--ghost btn--sm" type="button" data-reauth-cancel>Cancel</button>
-          ${withKey ? '<button class="btn btn--ghost btn--sm" type="button" data-reauth-passkey>Use a passkey</button>' : ''}
+          ${withKey ? `<button class="btn btn--ghost btn--sm" type="button" data-reauth-passkey>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${FINGERPRINT}</svg>
+            <span>Use a passkey</span></button>` : ''}
           <button class="btn btn--primary btn--sm" type="submit">Confirm</button>
         </div>
       </form>
@@ -964,6 +998,7 @@ export function wireAccountView() {
       });
     } else if (t.dataset.chatUnlink) {
       once(`chat:${t.dataset.chatUnlink}`, t, async () => {
+        if (!(await askUnlink(Number(t.dataset.chatUnlink)))) return;
         try {
           state.telegram = { ...state.telegram, ...(await api(`/api/me/telegram/${t.dataset.chatUnlink}`, { method: 'DELETE' })) };
           card('telegram');
