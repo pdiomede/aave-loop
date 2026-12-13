@@ -10,6 +10,10 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 ### Added
 
+#### All tabs
+
+- **Settings > Telegram: a QR code for each link**, the private chat and the group, beside the code, so a phone's camera opens Telegram on the chat or the group to pick with the code already in it.
+
 #### Trades tab
 
 - **Price alert: set the goal as a gain on the trade**, a percentage (+10%) or dollars (+$500) after interest and fees, beside the market's price as before; a loss works as a stop. The window shows the price that reaches it and how far that is from now, above the message as it will read; the goal is saved as that price, worked out on today's interest.

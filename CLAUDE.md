@@ -459,7 +459,8 @@ an account links a chat by sending it a code from Settings (`/start <code>`, `/l
 <code>` in a group; hashed, ten minutes, single use), and the chat then answers for that
 account alone. One link per account takes the alerts (a partial unique index); `fire`
 sends to the trade's owner's, and an owner with none is a `setup` result, put back
-without counting. A switched-off account has no alerts chat, and its chats can be
+without counting. The code's reply carries each t.me link's QR code as modules
+(`linkQr`, the `qrcode` package), which the page draws as an inline SVG (`qrSvg`). A switched-off account has no alerts chat, and its chats can be
 linked again by another. `TELEGRAM_CHAT_ID` / `TELEGRAM_OWNER_ID` are read only by
 `claim-legacy.mjs`.
 

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { db, prepare } from './db.js';
 import { escHtml } from './format.js';
+import QRCode from 'qrcode';
 
 /**
  * Which Telegram chat belongs to which account, since 4.0.0.
@@ -69,6 +70,18 @@ export function linksOf(userId) {
       watching: Boolean(l.watching),
       createdAt: l.created_at,
     }));
+}
+
+/**
+ * A t.me link as a QR code, for a phone's camera: groups mostly live on the
+ * phone, and the page is read on a desktop. Answered as the modules - the
+ * side and a '0'/'1' per module, row by row - not an SVG, so the page draws
+ * it from data and inserts no markup it did not write. Null for no link.
+ */
+export function linkQr(url) {
+  if (!url) return null;
+  const { size, data } = QRCode.create(url, { errorCorrectionLevel: 'M' }).modules;
+  return { size, bits: Array.from(data, (m) => (m ? '1' : '0')).join('') };
 }
 
 /**

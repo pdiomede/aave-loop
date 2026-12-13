@@ -5036,3 +5036,33 @@ th[aria-sort="ascending"] .th-sort__caret {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.acct-code__qrs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.acct-qr {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.acct-qr a {
+  display: block;
+  border-radius: 8px;
+}
+
+.acct-qr__img {
+  display: block;
+  width: 136px;
+  height: 136px;
+  border-radius: 8px;
+}
+
+.acct-qr figcaption {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}

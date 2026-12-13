@@ -415,6 +415,15 @@ const DRAW = {
                 </div>`
               : ''
           }
+          ${
+            state.code.privateQr && state.code.groupQr
+              ? `<div class="acct-code__qrs">
+                  ${qrFigure(state.code.privateUrl, state.code.privateQr, 'Private chat')}
+                  ${qrFigure(state.code.groupUrl, state.code.groupQr, 'Group')}
+                </div>
+                <div class="muted">Or scan one with your phone's camera.</div>`
+              : ''
+          }
           <div class="muted">This page updates when the chat is linked.</div>
         </div>`
       : '';
@@ -653,6 +662,31 @@ async function loadSessions() {
     state.sessions = { error: err.message };
   }
   card('sessions');
+}
+
+/**
+ * A QR code from the modules the server sent (`qrOf` in server.js): one path
+ * of a unit square per dark module, on a white quiet zone of two modules, so
+ * it reads dark on light in either theme, as phones expect. Drawn from data,
+ * inline: no markup from the reply, and no image for the CSP to admit.
+ */
+function qrSvg({ size, bits }, label) {
+  const n = Number(size);
+  if (!Number.isInteger(n) || n < 21 || typeof bits !== 'string' || bits.length !== n * n) return '';
+  let d = '';
+  for (let i = 0; i < bits.length; i += 1) if (bits[i] === '1') d += `M${i % n} ${Math.floor(i / n)}h1v1h-1z`;
+  return `<svg class="acct-qr__img" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges" role="img" aria-label="${esc(label)}">
+    <rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path fill="#000" d="${d}"/></svg>`;
+}
+
+/** A link's QR code, itself a link to it, under its caption. */
+function qrFigure(url, qr, caption) {
+  const svg = qrSvg(qr, `QR code: ${caption.toLowerCase()}`);
+  if (!svg) return '';
+  return `<figure class="acct-qr">
+    <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${svg}</a>
+    <figcaption>${esc(caption)}</figcaption>
+  </figure>`;
 }
 
 /**
