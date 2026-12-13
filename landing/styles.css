@@ -299,6 +299,20 @@ a.btn--icon {
   text-decoration: none;
 }
 
+/* On the smallest phones (320px) the ? button pushed Sign in to a row of its
+   own. The landing page's menu has a Docs link of its own, so there it goes. */
+@media (max-width: 359px) {
+  .header__inner:has(.nav__link[href="/docs"]) .header__actions a[href="/docs"] {
+    display: none;
+  }
+}
+
+/* Without scripts the theme button has no icon and does nothing: left out
+   rather than shown as an empty square. */
+#theme-toggle:has(#theme-icon:empty) {
+  display: none;
+}
+
 /* A tooltip drawn by CSS, at once, as in the app; a native title waits about a
    second and never shows on a touch screen. Hangs from the button's right
    edge, since it sits at the right of the header. */
@@ -308,6 +322,11 @@ a.btn--icon {
 
 [data-tip]::after {
   content: attr(data-tip);
+  /* Alt text of nothing: the bubble's words counted toward the control's
+     name while it showed, so on keyboard focus a screen reader read
+     "Switch theme Switch theme". A browser without the syntax keeps the line
+     above. */
+  content: attr(data-tip) / "";
   pointer-events: none;
   position: absolute;
   top: calc(100% + 6px);
@@ -801,10 +820,13 @@ a.mark:focus-visible {
     background: var(--surface-sunken);
   }
 
+  /* On one line each: with Docs as a third link, "What it does" and "How it
+     works" broke in two on a 375px phone and the sticky header grew by a row. */
   .nav__link {
     flex: 1;
     text-align: center;
-    padding: 8px 10px;
+    padding: 8px 4px;
+    white-space: nowrap;
   }
 
   .hero {

@@ -63,6 +63,12 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 - **Price alert: a short's price goal was never checked as it was typed**, so "3.500" for $3,500 went unremarked until Save; it is held to its market's range and price now, as a long's.
 - **Price alert: a slow read of the alerts could put back a goal** just saved or deleted, or one read earlier over a newer one; it is dropped when a newer read or a write overtook it, as the Alerts list's already was.
 
+#### Landing page
+
+- **Back to the landing page showed the old theme** after switching it in the docs or the app; it is read again (`landing/theme-sync.js`, a file so nginx's script hashes are untouched).
+- **Phone header:** the menu's three links fit on one line again, the 404 page's header keeps one row (Sign in, as on the landing page), and on a 320px phone the ? gives way to the menu's Docs link.
+- **Screen readers heard the header buttons' names twice** while their tooltip showed (the app's tooltips too); the hero's heading and first button are inside the main landmark; without JavaScript the theme button is left out rather than drawn empty.
+
 #### Server, scripts and docs
 
 - **Online Docs: corrected steps and behaviour.** Confirming the email, sign-up closed, a part sale (Sold, not Holding) and the theme button now read as the app does; contents light the section clicked; search results close on leaving them and read to a screen reader; the page follows the system theme.

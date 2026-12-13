@@ -3597,6 +3597,11 @@ th[aria-sort="ascending"] .th-sort__caret {
    no caret: a caret would have nothing to point at. */
 [data-tip]::after {
   content: attr(data-tip);
+  /* Alt text of nothing: the bubble's words counted toward the control's
+     name while it showed, so on keyboard focus a screen reader read
+     "Switch theme Switch theme". A browser without the syntax keeps the line
+     above. */
+  content: attr(data-tip) / "";
   /* Never in the way: a bubble over the input below its "?" took the click
      meant for the input, and focus stayed on the "?". */
   pointer-events: none;
