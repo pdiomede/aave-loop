@@ -50,7 +50,7 @@ import { resolveRate, cachedRate } from './fx.js';
 import { marketPrices } from './prices.js';
 import { sendTelegramMessage } from './telegram.js';
 import { telegramConfig } from './config.js';
-import { alertChatOf } from './tglinks.js';
+import { alertChatOf, sendFollowing } from './tglinks.js';
 import { n2, qty, fmtDate, signedUsd, signedPct2 } from './format.js';
 import { setting } from './env.js';
 
@@ -767,7 +767,7 @@ async function fire(row, price, market, { when = 'now' } = {}) {
   // Read again after the claim: unlinked meanwhile, the send fails as a setup
   // error and the alert is put back armed, uncounted.
   const chat = alertChatOf(trade.user_id);
-  const sent = await sendTelegramMessage(alertMessage(trade, row, price, fxNow, { when }), { chatId: chat?.chat_id ?? null });
+  const sent = await sendFollowing(alertMessage(trade, row, price, fxNow, { when }), { chatId: chat?.chat_id ?? null });
   if (sent.ok) {
     console.log(`Alert on trade #${row.trade_id} sent: ${market} at ${price}.`);
     return;

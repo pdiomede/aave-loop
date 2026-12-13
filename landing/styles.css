@@ -284,6 +284,43 @@ p {
   border-radius: var(--radius-btn);
 }
 
+/* A tooltip drawn by CSS, at once, as in the app; a native title waits about a
+   second and never shows on a touch screen. Hangs from the button's right
+   edge, since it sits at the right of the header. */
+[data-tip] {
+  position: relative;
+}
+
+[data-tip]::after {
+  content: attr(data-tip);
+  pointer-events: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: none;
+  width: max-content;
+  padding: 8px 10px;
+  border-radius: var(--radius-btn);
+  background: var(--ink);
+  color: var(--ink-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
+  display: block;
+}
+
+@media (hover: none) {
+  [data-tip]:hover:not(:focus-visible)::after {
+    display: none;
+  }
+}
+
 /* ------------------------------------------------------------------- hero */
 
 .hero {

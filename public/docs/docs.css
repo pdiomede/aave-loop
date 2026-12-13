@@ -21,6 +21,18 @@ html {
   margin-left: auto;
 }
 
+/* The theme button's tooltip, from its right edge as in the app's header. */
+.docs-top__actions [data-tip] {
+  position: relative;
+}
+
+.docs-top__actions [data-tip]::after {
+  left: auto;
+  right: 0;
+  max-width: none;
+  white-space: nowrap;
+}
+
 .docs-top__actions .btn--primary {
   text-decoration: none;
 }

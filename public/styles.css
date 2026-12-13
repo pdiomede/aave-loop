@@ -235,6 +235,66 @@ h3 {
   gap: 8px;
 }
 
+/* The header's buttons explain themselves in the app's own tooltip, at once,
+   rather than in a native title a second later. They sit at the right edge, so
+   each bubble hangs from the button's right side and grows left. */
+.header__actions [data-tip] {
+  position: relative;
+}
+
+.header__actions [data-tip]::after {
+  left: auto;
+  right: 0;
+  max-width: none;
+  white-space: nowrap;
+}
+
+/* Not over the account menu it just opened. */
+#account-button[aria-expanded="true"]::after {
+  display: none;
+}
+
+/* A touch screen keeps :hover on what was tapped; these are actions, so there
+   the bubble shows only to the keyboard. */
+@media (hover: none) {
+  .header__actions [data-tip]:hover:not(:focus-visible)::after {
+    display: none;
+  }
+}
+
+/* A price's age, under the price itself. */
+.ticker__price[data-tip] {
+  position: relative;
+}
+
+.ticker__price[data-tip]::after {
+  right: 0;
+  max-width: none;
+  white-space: nowrap;
+  font-variant-numeric: normal;
+}
+
+/* The bell sits at the right of its card's head; the quantity is the right
+   edge of its column. Both bubbles grow left from there. */
+.alert-bell[data-tip],
+.asset-cell[data-tip] {
+  position: relative;
+}
+
+.alert-bell[data-tip]::after,
+.asset-cell[data-tip]::after {
+  right: 0;
+  max-width: none;
+  white-space: nowrap;
+}
+
+/* Above the quantity, as the side's arrow does: the trades table scrolls
+   sideways at some widths, and its box clips what hangs below its last row. */
+.asset-cell[data-tip]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
 /* The docs button is a link drawn as a button. */
 a.btn--icon {
   color: inherit;

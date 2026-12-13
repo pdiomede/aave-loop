@@ -30,9 +30,8 @@ import { randomUUID } from 'node:crypto';
 import { db, prepare } from './db.js';
 import { telegramConfig } from './config.js';
 import { intervalMs, ASSET_WORDS } from './lib/calc.js';
-import { sendTelegramMessage } from './telegram.js';
 import { priceMessage, watchMessage, holdingMessage, holdingCount, summaryMessage, helpText } from './report.js';
-import { linkOfChat, useLinkCode, setWatch as setChatWatch, watches } from './tglinks.js';
+import { linkOfChat, useLinkCode, setWatch as setChatWatch, watches, moveChat, sendFollowing } from './tglinks.js';
 import { setting, settingName } from './env.js';
 import { authConfig } from './auth.js';
 import { sendMail } from './mail.js';
@@ -218,7 +217,7 @@ export function botStatus() {
  * (`telegram_watch`, keyed by its link), never to any other.
  */
 async function reply(html, to = null) {
-  const sent = await sendTelegramMessage(html, { parseMode: 'HTML', chatId: to });
+  const sent = await sendFollowing(html, { parseMode: 'HTML', chatId: to });
   if (sent.ok) return;
 
   if (!sent.retryable && /pars|entity|tag/i.test(sent.error || '')) {
@@ -230,7 +229,7 @@ async function reply(html, to = null) {
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
       .replace(/&amp;/g, '&');
-    const second = await sendTelegramMessage(plain, { chatId: to });
+    const second = await sendFollowing(plain, { chatId: to });
     if (second.ok) {
       console.error('A bot reply would not parse as HTML and was sent as plain text.');
       return;
@@ -548,6 +547,23 @@ async function handle(updates) {
     // group being upgraded to a supergroup, which changes its id.
     const from = String(msg.chat?.id);
     const command = commandOf(msg.text, me);
+
+    // A group upgraded to a supergroup: Telegram says so in the old group
+    // (`migrate_to_chat_id`) and the new one (`migrate_from_chat_id`), and the
+    // link follows to the new id. Left behind, the new group's commands were
+    // ignored and its alerts refused forever.
+    if (msg.migrate_to_chat_id != null || msg.migrate_from_chat_id != null) {
+      const [was, now] =
+        msg.migrate_to_chat_id != null ? [from, String(msg.migrate_to_chat_id)] : [String(msg.migrate_from_chat_id), from];
+      try {
+        if (moveChat(was, now)) console.log(`Linked chat ${was} became supergroup ${now}.`);
+      } catch (err) {
+        console.error('Could not move a linked chat to its supergroup:', err.message);
+      }
+      links.delete(was);
+      links.delete(now);
+      continue;
+    }
 
     // Linking a chat: the one thing an unlinked chat may ask. Fresh only - a
     // code is good for ten minutes, so one waiting out a long restart has

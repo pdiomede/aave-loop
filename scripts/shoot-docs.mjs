@@ -204,26 +204,47 @@ async function seed({ base, db, mail }) {
 /* -------------------------------------------------------------------- main */
 
 const ledger = await startLedger();
-const stop = () => {
-  ledger.server.kill('SIGTERM');
-  mock.close();
-};
-process.on('SIGINT', () => {
-  stop();
-  process.exit(0);
-});
+let stopped = null;
+// Waits for the server to go before the folder is removed: closing its ledger
+// writes to it, and the folder was made again. Each run's ledger and Chrome
+// profile were left behind; nine were found.
+const stop = () =>
+  (stopped ??= (async () => {
+    const gone = ledger.server.exitCode === null ? new Promise((r) => ledger.server.once('exit', r)) : null;
+    ledger.server.kill('SIGTERM');
+    mock.close();
+    if (gone) await Promise.race([gone, wait(15_000)]);
+    // A few times over: Chrome's helpers go on writing its profile for a moment
+    // after it exits, and made the folder again behind a single remove.
+    for (let i = 0; i < 10 && fs.existsSync(tmp); i += 1) {
+      try {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      } catch {
+        /* still in use; tried again below */
+      }
+      await wait(300);
+    }
+  })());
+// SIGTERM and SIGHUP too: stopped by its PID, as a scratch server is, the
+// script went and left its server running, orphaned, on the port.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, async () => {
+    await stop();
+    process.exit(0);
+  });
+}
 
 try {
   const demo = await seed(ledger);
   if (serveOnly) {
-    console.log(`Demo ledger on ${ledger.base}/login - ${DEMO.email}`);
+    console.log(`Demo ledger on ${ledger.base}/login - ${DEMO.email}, password "${DEMO.password}"`);
     console.log(`Trades: ${JSON.stringify(demo.ids)}. Ctrl+C to stop.`);
   } else {
     const { shoot } = await import('./shoot-docs-screens.mjs');
     await shoot({ base: ledger.base, demo, out, tmp, chrome: CHROME });
-    stop();
+    await stop();
   }
 } catch (err) {
-  stop();
+  await stop();
   throw err;
 }

@@ -19,8 +19,13 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 - **Price alert: set the goal as a gain on the trade**, a percentage (+10%) or dollars (+$500) after interest and fees, beside the market's price as before; a loss works as a stop. The window shows the price that reaches it and how far that is from now, above the message as it will read; the goal is saved as that price, worked out on today's interest.
 
+#### Landing page
+
+- **A Docs link in the header**, to the Online Docs.
+
 #### Server, scripts and docs
 
+- **better-sqlite3's build is approved in `package.json`** (`allowScripts`, by name so every version is covered): newer npm skips the build of a package not approved, and a fresh install or a Node upgrade would have left the server unable to open its database.
 - **`scripts/shoot-docs.mjs`** retakes the docs' screenshots from a throwaway demo ledger, with headless Chrome.
 
 ### Changed
@@ -30,6 +35,7 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 - **Settings: the shortcut of the card being read is marked**, in the accent, as the page scrolls or when one is pressed, and a shortcut lights up under the pointer; the hover was the colour of the bar behind it and showed nothing.
 - **Sign-in: Sign in with a passkey carries a red fingerprint**, as the Mac's Touch ID prompt does, in place of the key, so the second way in is seen at a glance.
 - **Confirm it is you: Use a passkey carries the same fingerprint.**
+- **Every tooltip shows at once**, drawn by CSS: the header's Online Docs, theme and Account buttons, the ticker's price age, the alert bell and a trade's full quantity, and the landing page's and docs' theme button; a native title took about a second and never showed on a touch screen.
 - **The light and dark button sits beside the account button**, no longer a wide gap away.
 - **Settings > Telegram: the two QR codes stand further apart**, so a camera held to one does not read the other.
 - **Settings > Telegram: Unlink looks like a button and Alerts go here like a chip**, so what can be pressed shows.
@@ -41,6 +47,12 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 ### Fixed
 
+#### All tabs
+
+- **Settings > Telegram: a group upgraded to a supergroup stays linked.** Its new id was not followed, so its commands were ignored and its alerts refused forever; the link now moves with it.
+- **Settings > Telegram: the QR codes stay while they work.** A chat linked just before Link another chat dropped the new code as "Linked"; a code made in another tab left a dead one showing; a clock running fast hid them early.
+- **Settings > Telegram: a chat unlinked elsewhere is read again** instead of answering "No such chat." on every try.
+
 #### Trades tab
 
 - **Price alert: a gain goal on a euro trade was worked out on the purchase's rate** whenever today's was not in yet, a whole currency move off: +$500 on 30,000 EURC fired reading -$3,140.70. Today's rate is asked for first, as the send asks it, and without it the goal is refused.
@@ -50,6 +62,11 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 - **Price alert: a gain goal typed as today's gain waited for a fall** on a small holding (0.1 cbBTC, 0.05 ETH), where a cent of gain spans several of price, and fired below the goal: +$496.63 asked, +$396.63 sent. It is today's price now, waiting for a rise (a fall on a short).
 - **Price alert: a short's price goal was never checked as it was typed**, so "3.500" for $3,500 went unremarked until Save; it is held to its market's range and price now, as a long's.
 - **Price alert: a slow read of the alerts could put back a goal** just saved or deleted, or one read earlier over a newer one; it is dropped when a newer read or a write overtook it, as the Alerts list's already was.
+
+#### Server, scripts and docs
+
+- **Online Docs: corrected steps and behaviour.** Confirming the email, sign-up closed, a part sale (Sold, not Holding) and the theme button now read as the app does; contents light the section clicked; search results close on leaving them and read to a screen reader; the page follows the system theme.
+- **`scripts/shoot-docs.mjs`** opens the demo trades' year (it broke from 2027), stops its server when killed by PID, removes its temp folder, refuses an unknown shot name and prints the demo password.
 
 ## [4.1.0] - 2026-12-11
 

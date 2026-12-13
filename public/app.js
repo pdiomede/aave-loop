@@ -1777,13 +1777,15 @@ function renderTicker() {
       // `ageMs` the server put in the reply: that figure was true when it was
       // written and goes stale sitting in a tab, which is exactly the case the
       // title is for.
-      return `<div class="ticker__row" data-market="${market}" title="${esc(tickerTitle(market))}"><span class="ticker__price">${market}: ${usd(q.price)}</span> ${chips}</div>`;
+      // The tip on the price, not the row: the row is `display: contents`, so a
+      // bubble of its own would be laid out as one more cell of the grid.
+      return `<div class="ticker__row" data-market="${market}"><span class="ticker__price" data-tip="${esc(tickerTitle(market))}">${market}: ${usd(q.price)}</span> ${chips}</div>`;
     });
 
   mount.innerHTML = rows.join('');
 }
 
-/** A ticker row's title: what the price is and how old, as of now. */
+/** A ticker row's tip: what the price is and how old, as of now. */
 const tickerTitle = (market) => `${market} price, fetched ${fetchedAgo(state.prices[market]?.fetchedAt)}.`;
 
 /**
@@ -1793,7 +1795,8 @@ const tickerTitle = (market) => `${market} price, fetched ${fetchedAgo(state.pri
  */
 function refreshTickerTitles() {
   for (const row of document.querySelectorAll('#price-ticker .ticker__row[data-market]')) {
-    row.title = tickerTitle(row.dataset.market);
+    const price = row.querySelector('.ticker__price');
+    if (price) price.dataset.tip = tickerTitle(row.dataset.market);
   }
 }
 
@@ -2898,7 +2901,7 @@ function alertBell(t, d) {
   const label = a ? `Price alert at ${a.market ?? 'ETH'} ${usd(a.goalPrice)}` : 'Set a price alert';
 
   return `<button class="btn btn--ghost btn--sm alert-bell ${a ? 'is-armed' : ''}" type="button"
-    data-alert-trade="${t.id}" aria-label="${esc(label)}" title="${esc(label)}">${BELL_SVG}</button>`;
+    data-alert-trade="${t.id}" aria-label="${esc(label)}" data-tip="${esc(label)}">${BELL_SVG}</button>`;
 }
 
 /* ------------------------------------------------------------ stage cards */
@@ -3638,7 +3641,7 @@ function tradeRow(t, index, total, { readOnly = false, room = [] } = {}) {
       // Four places here (`tableQty`); the hover carries the asset's own.
       // A short's is what it borrowed, from the start.
       isNum(rowQty(t))
-        ? `<span class="asset-cell" title="${esc(assetAmount(rowQty(t), t))}">${assetMark(t)}${tableQty(rowQty(t), t)}<span class="sr-only"> ${esc(tickerOf(t))}</span></span>`
+        ? `<span class="asset-cell" data-tip="${esc(assetAmount(rowQty(t), t))}">${assetMark(t)}${tableQty(rowQty(t), t)}<span class="sr-only"> ${esc(tickerOf(t))}</span></span>`
         : '<span class="muted">-</span>'
     }</td>
     <td data-label="Buy price" class="num">${isNum(d.buyPriceUsd) ? usd(d.buyPriceUsd) : '<span class="muted">-</span>'}</td>

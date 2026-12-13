@@ -56,10 +56,9 @@ import {
   stopFxRefresher,
 } from './fx.js';
 import { telegramConfig, reportConfig, configPath } from './config.js';
-import { alertChatOf, linksOf, newLinkCode, linkQr, unlink, chooseAlertChat } from './tglinks.js';
+import { alertChatOf, linksOf, newLinkCode, linkQr, unlink, chooseAlertChat, openCodeExpiry, sendFollowing } from './tglinks.js';
 import { botUsername } from './bot.js';
 import { marketPrices, marketPrice, cachedMarketPrice, cachedMarketPrices, priceStatus, closingPrices } from './prices.js';
-import { sendTelegramMessage } from './telegram.js';
 import {
   armedAlerts,
   alertLog,
@@ -1595,7 +1594,7 @@ app.post('/api/alerts/test', async (req, res, next) => {
     // Only a test that goes out counts: one refused for want of a chat made
     // the first test after linking one wait.
     lastTestAt.set(req.user.id, Date.now());
-    const sent = await sendTelegramMessage(
+    const sent = await sendFollowing(
       `Test message from the ETH Roundtrip ledger. Price alerts will arrive here, in ${chat.title}.`,
       { chatId: chat.chat_id },
     );
@@ -1692,10 +1691,17 @@ app.get('/api/me/telegram', async (req, res, next) => {
     // `codeOpen`: whether a link code of this account is still waiting. A code
     // sent from a chat already linked is spent with no new chat to show, and
     // the page went on offering it for its ten minutes.
-    const codeOpen = Boolean(
-      prepare('SELECT 1 FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL AND expires_at > ?').get(req.user.id, new Date().toISOString()),
-    );
-    res.json({ ...telegramView(req.user.id), chats: linksOf(req.user.id), codeOpen, botName: await botUsername() });
+    // `codeExpiresAt` names which code: a page whose code was voided by a newer
+    // one, made in another tab, kept offering it for ten minutes, since some
+    // code was open.
+    const codeExpiresAt = openCodeExpiry(req.user.id);
+    res.json({
+      ...telegramView(req.user.id),
+      chats: linksOf(req.user.id),
+      codeOpen: Boolean(codeExpiresAt),
+      codeExpiresAt,
+      botName: await botUsername(),
+    });
   } catch (err) {
     next(err);
   }
@@ -1714,11 +1720,25 @@ app.post('/api/me/telegram/code', async (req, res, next) => {
       throw new BadRequest('Give it a few seconds before asking for another code.', 'telegram');
     }
     lastCodeAt.set(req.user.id, Date.now());
-    const { code, expiresAt } = newLinkCode(req.user.id);
+    const { code, expiresAt, expiresInMs } = newLinkCode(req.user.id);
     const bot = await botUsername();
     const privateUrl = bot ? `https://t.me/${bot}?start=${code}` : null;
     const groupUrl = bot ? `https://t.me/${bot}?startgroup=${code}` : null;
-    res.json({ code, expiresAt, botName: bot, privateUrl, groupUrl, privateQr: linkQr(privateUrl), groupQr: linkQr(groupUrl) });
+    // `known`: the chats linked as the code was made, for the page to tell a
+    // chat this code links from one linked a moment before (its own list lags
+    // a tick). `expiresInMs`, so it times the code on its own clock, not by
+    // the server's `expiresAt`: a computer ten minutes fast never saw one.
+    res.json({
+      code,
+      expiresAt,
+      expiresInMs,
+      known: linksOf(req.user.id).map((c) => c.id),
+      botName: bot,
+      privateUrl,
+      groupUrl,
+      privateQr: linkQr(privateUrl),
+      groupQr: linkQr(groupUrl),
+    });
   } catch (err) {
     next(err);
   }

@@ -234,7 +234,7 @@ const mockServer = http.createServer((req, res) => {
         mock.tgDuring = null;
         during();
       }
-      const [status = 200, description = ''] = mock.tg.shift() ?? [];
+      const [status = 200, description = '', parameters = null] = mock.tg.shift() ?? [];
       // [200, 'html']: a captive portal's page, not Telegram's answer.
       if (status === 200 && description === 'html') {
         res.setHeader('Content-Type', 'text/html');
@@ -246,7 +246,7 @@ const mockServer = http.createServer((req, res) => {
         return res.end('{"ok":true,"result":{}}');
       }
       res.statusCode = status;
-      return res.end(JSON.stringify({ ok: false, error_code: status, description }));
+      return res.end(JSON.stringify({ ok: false, error_code: status, description, ...(parameters ? { parameters } : {}) }));
     }
     // The rate service (Frankfurter), for the exchange-rate checks. A day is
     // answered with the business day on or before it, as the ECB does; `fx`
@@ -4965,6 +4965,34 @@ await check("a chat unlinked, or its account switched off, while a batch is answ
   assert.ok(mock.sentTo.includes('93'));
   assert.ok(!mock.sentTo.includes('94'), 'no report to a switched-off account');
   setWatch(first, false);
+});
+
+await check('a linked group upgraded to a supergroup keeps its link, from its service message or a refused send', async () => {
+  // The upgrade changes the chat's id. Left on the old one, the new group's
+  // commands were ignored as not linked and every alert was refused as a setup
+  // error, put back uncounted, forever.
+  const { sendFollowing, newLinkCode, openCodeExpiry } = await import('../tglinks.js');
+  const bot = await import('../bot.js');
+  const who = addUser('upgraded@example.com');
+  const chatOf = (id) => prepare('SELECT chat_id, kind, alerts FROM telegram_links WHERE id = ?').get(id);
+  const told = linkChat(who, -700, 1);
+  mock.updates.push({ update_id: 7001, message: { chat: { id: -700, type: 'group' }, migrate_to_chat_id: -100700, date: Math.floor(Date.now() / 1000) } });
+  await bot.runBotTick();
+  assert.deepEqual({ ...chatOf(told) }, { chat_id: '-100700', kind: 'supergroup', alerts: 1 });
+
+  const refused = linkChat(addUser('upgraded2@example.com'), -701, 1);
+  mock.sent.length = 0;
+  mock.sentTo.length = 0;
+  mock.tg.push([400, 'Bad Request: group chat was upgraded to a supergroup chat', { migrate_to_chat_id: -100701 }]);
+  const sent = await sendFollowing('Alert', { chatId: '-701' });
+  assert.equal(sent.ok, true);
+  assert.deepEqual(mock.sentTo, ['-100701']);
+  assert.equal(chatOf(refused).chat_id, '-100701');
+
+  // The page tells its own code from a newer one by the expiry the server
+  // holds, so the one answered must be the one stored.
+  const made = newLinkCode(who);
+  assert.equal(openCodeExpiry(who), made.expiresAt);
 });
 
 /* ------------------------------------------------------------------ the end */

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { db, prepare } from './db.js';
 import { escHtml } from './format.js';
 import QRCode from 'qrcode';
+import { sendTelegramMessage } from './telegram.js';
 
 /**
  * Which Telegram chat belongs to which account, since 4.0.0.
@@ -91,15 +92,66 @@ export function linkQr(url) {
  */
 export function newLinkCode(userId) {
   const code = crypto.randomBytes(16).toString('base64url');
+  // One time, stored and answered: the page tells its own code from one made
+  // since in another tab by comparing it with what the server holds.
+  const expiresAt = new Date(Date.now() + CODE_TTL_MS).toISOString();
   db.transaction(() => {
     prepare('DELETE FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL').run(userId);
-    prepare('INSERT INTO telegram_link_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)').run(
-      hashCode(code),
-      userId,
-      new Date(Date.now() + CODE_TTL_MS).toISOString(),
-    );
+    prepare('INSERT INTO telegram_link_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hashCode(code), userId, expiresAt);
   }).immediate();
-  return { code, expiresAt: new Date(Date.now() + CODE_TTL_MS).toISOString() };
+  return { code, expiresAt, expiresInMs: CODE_TTL_MS };
+}
+
+/** When `userId`'s open link code expires, or null when none is waiting. */
+export function openCodeExpiry(userId) {
+  return (
+    prepare('SELECT expires_at FROM telegram_link_codes WHERE user_id = ? AND used_at IS NULL AND expires_at > ?').get(userId, nowISO())
+      ?.expires_at ?? null
+  );
+}
+
+/**
+ * A group upgraded to a supergroup gets a new chat id. The link follows it:
+ * left on the old id, the new group's commands were ignored as not linked and
+ * every alert was refused and put back, uncounted, forever. When the new id is
+ * linked already, the old link goes, its alerts passed on as an unlink does.
+ */
+export function moveChat(fromId, toId) {
+  if (!db.open || fromId == null || toId == null || String(fromId) === String(toId)) return false;
+  return db.transaction(() => {
+    const old = prepare('SELECT * FROM telegram_links WHERE chat_id = ?').get(String(fromId));
+    if (!old) return false;
+    const there = prepare('SELECT * FROM telegram_links WHERE chat_id = ?').get(String(toId));
+    if (!there) {
+      prepare("UPDATE telegram_links SET chat_id = ?, kind = 'supergroup' WHERE id = ?").run(String(toId), old.id);
+      return true;
+    }
+    prepare('DELETE FROM telegram_links WHERE id = ?').run(old.id);
+    if (old.alerts) {
+      const next =
+        there.user_id === old.user_id
+          ? there
+          : prepare('SELECT id FROM telegram_links WHERE user_id = ? ORDER BY created_at, id LIMIT 1').get(old.user_id);
+      if (next) prepare('UPDATE telegram_links SET alerts = 1 WHERE id = ?').run(next.id);
+    }
+    return true;
+  }).immediate();
+}
+
+/**
+ * `sendTelegramMessage`, following a group upgraded to a supergroup: the link
+ * is moved to the id Telegram names and the message sent there, once.
+ */
+export async function sendFollowing(text, options = {}) {
+  const sent = await sendTelegramMessage(text, options);
+  if (sent.ok || !sent.movedTo) return sent;
+  try {
+    moveChat(options.chatId, sent.movedTo);
+  } catch (err) {
+    console.error('Could not move a linked chat to its supergroup:', err.message);
+  }
+  console.log(`Linked chat ${options.chatId} became supergroup ${sent.movedTo}; sent there.`);
+  return sendTelegramMessage(text, { ...options, chatId: sent.movedTo });
 }
 
 /**

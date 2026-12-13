@@ -26,7 +26,7 @@
         </a>
         <span class="docs-top__label">Online Docs</span>
         <div class="header__actions docs-top__actions">
-          <button class="btn btn--icon" id="docs-theme" type="button" title="Switch theme">
+          <button class="btn btn--icon" id="docs-theme" type="button" data-tip="Switch theme">
             <span class="sr-only">Switch theme</span>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" />
@@ -42,10 +42,11 @@
         <div class="docs-search">
           <label class="sr-only" for="docs-search">Search the docs</label>
           <input id="docs-search" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false"
+            role="combobox" aria-expanded="false" aria-autocomplete="list"
             aria-controls="docs-results" aria-keyshortcuts="/ Meta+K Control+K" />
           <kbd class="docs-search__key" id="docs-key">/</kbd>
         </div>
-        <ul class="docs-results" id="docs-results" aria-label="Search results" hidden></ul>
+        <ul class="docs-results" id="docs-results" role="listbox" aria-label="Search results" hidden></ul>
         <button class="btn docs-side__toggle" id="docs-contents" type="button" aria-expanded="false" aria-controls="docs-toc">Contents</button>
         <nav class="docs-toc" id="docs-toc" aria-label="Contents">
           <ol>
@@ -80,10 +81,10 @@
           <h2>Getting started</h2>
           <ol>
             <li>Open <a href="/login#register">Create an account</a>. Enter your name, email and a password of at least 10 characters.</li>
-            <li>Open the email we send you and click the link to confirm.</li>
-            <li>Sign in. Tick <strong>Remember me</strong> to stay signed in on this device for 30 days.</li>
+            <li>Open the link in the email we send you, enter your password again and click <strong>Confirm and sign in</strong>.</li>
+            <li>Next time you sign in, tick <strong>Remember me</strong> to stay signed in on this device for 30 days.</li>
           </ol>
-          <p class="docs-tip">If the page says sign-up is closed, ask the owner of the site for an account.</p>
+          <p class="docs-tip">If the sign-in page has no <strong>Create an account</strong> link, sign-up is closed: ask the owner of the site for an account.</p>
           <figure class="shot">
             <img class="shot__light" src="/docs/img/register-light.webp" alt="The Create an account form" width="444" height="685" loading="lazy" />
             <img class="shot__dark" src="/docs/img/register-dark.webp" alt="The Create an account form" width="444" height="685" loading="lazy" />
@@ -132,7 +133,7 @@
           <p class="docs-tip">On Jupiter and Kamino there is no gas field: it is a fraction of a cent.</p>
 
           <h3 id="sell">3. Sell</h3>
-          <p>Same way, on the <strong>Sold</strong> card. You can sell only part: the trade stays in <strong>Holding</strong> with what you kept.</p>
+          <p>Same way, on the <strong>Sold</strong> card. You can sell only part: the trade then shows <strong>Sold</strong>, under the <strong>Borrowed</strong> filter, and <code>/holding</code> in Telegram still counts what you kept.</p>
 
           <h3 id="repay">4. Repay</h3>
           <p>On the <strong>Repaid</strong> card, enter the date and the amount you paid back. The trade turns <strong>Closed</strong>.</p>
@@ -268,7 +269,7 @@
             <li><strong>Passkeys</strong>: add one per device, rename or remove it.</li>
             <li><strong>Signed-in devices</strong>: see where you are signed in and sign one out.</li>
           </ul>
-          <p class="docs-tip">The sun button at the top switches between light and dark.</p>
+          <p class="docs-tip">The moon button at the top (a sun in dark mode) switches between light and dark.</p>
           <figure class="shot">
             <img class="shot__light" src="/docs/img/settings-light.webp" alt="The Passkeys card in Settings" width="621" height="279" loading="lazy" />
             <img class="shot__dark" src="/docs/img/settings-dark.webp" alt="The Passkeys card in Settings" width="621" height="279" loading="lazy" />

@@ -106,7 +106,10 @@ export async function sendTelegramMessage(text, { parseMode = null, chatId: to =
         /chat not found|upgraded to a supergroup|not a member|bot was kicked|not enough rights|have no rights to send|need administrator rights|CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|TOPIC_CLOSED/i.test(
           described,
         ));
-    return { ok: false, retryable, setup, error: described };
+    // A group upgraded to a supergroup has a new id, which Telegram names in
+    // the refusal: `sendFollowing` (tglinks.js) moves the link and sends again.
+    const movedTo = body?.parameters?.migrate_to_chat_id;
+    return { ok: false, retryable, setup, error: described, ...(movedTo == null ? {} : { movedTo: String(movedTo) }) };
   } catch (err) {
     // No connection at all - refused, no DNS, no route - means the request
     // never reached Telegram, so it certainly did not arrive. `notSent` keeps

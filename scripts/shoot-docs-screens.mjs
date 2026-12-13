@@ -8,6 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+// The year the demo ledger's trades are dated in (scripts/shoot-docs.mjs).
+const SEED_YEAR = '2026';
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const q = JSON.stringify;
 
@@ -133,9 +136,14 @@ async function devtools(chrome, profile) {
     });
   return {
     send,
+    // Waits for Chrome to go: still writing its profile, it kept the run's
+    // folder from being removed.
     close: () => {
       ws.close();
+      if (child.exitCode !== null) return Promise.resolve();
+      const gone = new Promise((resolve) => child.once('exit', resolve));
       child.kill('SIGTERM');
+      return Promise.race([gone, wait(5000)]);
     },
   };
 }
@@ -144,6 +152,13 @@ export async function shoot({ base, demo, out, tmp, chrome }) {
   fs.mkdirSync(out, { recursive: true });
   const browser = await devtools(chrome, path.join(tmp, 'chrome'));
   const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  // A misspelled name retook nothing and still ended as if it had.
+  const names = shots(demo).map((s) => s.name);
+  const unknown = only.filter((n) => !names.includes(n));
+  if (unknown.length) {
+    await browser.close();
+    throw new Error(`No shot named ${unknown.join(', ')}. The shots: ${names.join(', ')}.`);
+  }
   try {
     for (const theme of ['light', 'dark']) {
       for (const shot of shots(demo)) {
@@ -189,6 +204,18 @@ export async function shoot({ base, demo, out, tmp, chrome }) {
               : `document.querySelector('#price-ticker')?.children.length && !/Loading/.test(document.querySelector('main')?.innerText ?? 'Loading')`,
         );
         await run('document.fonts.ready.then(() => true)');
+        // The demo trades are dated in SEED_YEAR, and the Trades and Stats tabs
+        // open on the current year: from 2027 the sample was not drawn and the
+        // run stopped on it. Their year tab is pressed when it is not already.
+        if (!shot.signedOut) {
+          const pressed = await run(`(() => {
+            const tab = document.querySelector('[data-trades-year="${SEED_YEAR}"], [data-stats-year="${SEED_YEAR}"]');
+            if (!tab || tab.classList.contains('is-active')) return false;
+            tab.click();
+            return true;
+          })()`);
+          if (pressed) await wait(400);
+        }
         for (const step of shot.steps ?? []) {
           if (typeof step === 'string') await run(`{ ${step} }`);
           else if (step.pause) await wait(step.pause);
@@ -224,6 +251,6 @@ export async function shoot({ base, demo, out, tmp, chrome }) {
       }
     }
   } finally {
-    browser.close();
+    await browser.close();
   }
 }

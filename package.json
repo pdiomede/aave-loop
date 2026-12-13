@@ -20,5 +20,8 @@
     "express": "^4.21.2",
     "nodemailer": "^10.6.6",
     "qrcode": "^1.5.4"
+  },
+  "allowScripts": {
+    "better-sqlite3": true
   }
 }

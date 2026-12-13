@@ -44,13 +44,13 @@
         <!-- Help, theme and account, kept close: at the header's 28px gap the
              theme button stood apart from the account menu. -->
         <div class="header__actions">
-        <a class="btn btn--icon" id="docs-link" href="/docs" target="_blank" rel="noopener" title="Online Docs (opens in a new window)">
+        <a class="btn btn--icon" id="docs-link" href="/docs" target="_blank" rel="noopener" data-tip="Online Docs (opens in a new window)">
           <span class="sr-only">Online Docs (opens in a new window)</span>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9" /><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4" /><path d="M12 17.3h.01" />
           </svg>
         </a>
-        <button class="btn btn--icon" id="theme-toggle" type="button" title="Switch theme">
+        <button class="btn btn--icon" id="theme-toggle" type="button" data-tip="Switch theme">
           <span class="sr-only">Switch theme</span>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true" id="theme-icon"></svg>
         </button>
@@ -58,7 +58,7 @@
              Log out. Wallets lives here rather than in the nav: the nav holds
              the ledger's views, this menu what belongs to the reader. -->
         <div class="account" id="account">
-          <button class="btn btn--icon" id="account-button" type="button" title="Account" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
+          <button class="btn btn--icon" id="account-button" type="button" data-tip="Account" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
             <span class="sr-only">Account</span>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
               <circle cx="12" cy="8.5" r="3.8" /><path d="M4.5 20.5c1.2-3.6 4.1-5.5 7.5-5.5s6.3 1.9 7.5 5.5" />

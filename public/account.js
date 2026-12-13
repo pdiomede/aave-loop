@@ -778,17 +778,28 @@ function watchCode() {
   // (`known`), not if the list grew: one unlinked meanwhile - the old chat,
   // replaced by the new one - left the count where it was, and the page went
   // on offering the spent code over "No chat is linked yet" for ten minutes.
-  const known = new Set(state.code?.known ?? []);
+  // `known` comes with the code, from the server: the page's own list lags a
+  // tick, and a chat linked just before "Link another chat" was taken for the
+  // new code's, which was dropped as "Linked" while still waiting.
+  const mine = state.code;
+  const known = new Set(mine?.known ?? []);
   codeTimer = setInterval(async () => {
-    if (!state.code || Date.now() > Date.parse(state.code.expiresAt)) {
-      state.code = null;
+    // Timed on this computer's clock from when the code came (`until`): the
+    // server's `expiresAt` against a clock ten minutes fast dropped every code
+    // at the first tick.
+    if (!mine || state.code !== mine || Date.now() > mine.until) {
+      if (state.code === mine) {
+        state.code = null;
+        card('telegram');
+      }
       stopCodeWatch();
-      card('telegram');
       return;
     }
     try {
       // A timer's question, not the reader's (`background` in app.js).
       const t = await api('/api/me/telegram', { background: true });
+      // Another code since, here or in another tab: this tick is not its own.
+      if (state.code !== mine) return;
       const added = t.chats.filter((c) => !known.has(c.id));
       if (added.length) {
         state.telegram = t;
@@ -796,9 +807,10 @@ function watchCode() {
         stopCodeWatch();
         card('telegram');
         toast(`Linked ${added.at(-1).title ?? 'the chat'}.`);
-      } else if (t.codeOpen === false) {
+      } else if (t.codeOpen === false || (t.codeExpiresAt && t.codeExpiresAt !== mine.expiresAt)) {
         // Spent with no new chat - sent from one already linked - or voided
-        // (a password change, a device signed out): no longer worth offering.
+        // (a password change, a device signed out, a newer code made in
+        // another tab): no longer worth offering.
         state.telegram = t;
         forgetCode();
       }
@@ -910,6 +922,13 @@ export function wireAccountView() {
     const fail = (err) => {
       if (box?.isConnected) showError(box, err);
     };
+    // A chat unlinked meanwhile, elsewhere: the list is read again, or the card
+    // went on showing it, and every try answered "No such chat." until a reload.
+    const gone = (err) => {
+      if (err.status !== 404) return fail(err);
+      toast('That chat was already unlinked.');
+      loadTelegram();
+    };
 
     if (t.matches('[data-passkey-add]')) {
       once('passkey-add', t, async () => {
@@ -977,7 +996,11 @@ export function wireAccountView() {
         try {
           const code = await withReauth(() => api('/api/me/telegram/code', { method: 'POST', body: '{}' }));
           if (!code) return;
-          state.code = { ...code, known: (state.telegram?.chats ?? []).map((c) => c.id) };
+          state.code = {
+            ...code,
+            known: code.known ?? (state.telegram?.chats ?? []).map((c) => c.id),
+            until: Date.now() + (code.expiresInMs ?? 10 * 60_000),
+          };
           card('telegram');
           watchCode();
         } catch (err) {
@@ -993,7 +1016,7 @@ export function wireAccountView() {
           card('telegram');
           toast('Alerts will go to that chat.');
         } catch (err) {
-          fail(err);
+          gone(err);
         }
       });
     } else if (t.dataset.chatUnlink) {
@@ -1004,7 +1027,7 @@ export function wireAccountView() {
           card('telegram');
           toast('Chat unlinked.');
         } catch (err) {
-          fail(err);
+          gone(err);
         }
       });
     } else if (t.dataset.sessionRevoke) {
