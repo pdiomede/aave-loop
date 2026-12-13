@@ -7668,12 +7668,36 @@ function refreshAlertPreview(id, { delay = 0 } = {}) {
       head.innerHTML = triggerLine(market, kind, reply);
       head.classList.toggle('modal__trigger--warn', !isNum(reply.goal));
       head.hidden = head.innerHTML === '';
-      live.textContent = reply.text || '';
+      live.innerHTML = reply.text ? previewHtml(reply.text) : '';
       live.hidden = !reply.text;
     } catch (err) {
       if (seq === previewSeq) hide();
     }
   }, delay);
+}
+
+/**
+ * The message as it will arrive, its closing lines - what the position is
+ * worth, owes and gains - set apart from the trade's details in the text's
+ * own colour, and each Gain figure coloured by its sign as printed: green up,
+ * red down (a stop), none at nought, as every figure on the page is. The text
+ * is the server's, word for word; only how it is drawn changes here.
+ */
+function previewHtml(text) {
+  const parts = text.split('\n\n');
+  // Only the figures: a message without them (no price or rate to value the
+  // position at) ends on the trade's details, which stay as they are.
+  const tail = parts.length > 1 && /^(Worth|Owed|Buy back|Gain)/.test(parts.at(-1)) ? parts.pop() : null;
+  const line = (l) => {
+    const m = /^(Gain \([%$]\): )(\S+)/.exec(l);
+    if (!m) return esc(l);
+    const cls = m[2].startsWith('+') ? 'pos' : m[2].startsWith('-') ? 'neg' : 'flat';
+    return `${esc(m[1])}<strong class="${cls}">${esc(m[2])}</strong>${esc(l.slice(m[0].length))}`;
+  };
+  const head = esc(parts.join('\n\n'));
+  return tail === null
+    ? head
+    : `${head}<span class="modal__preview-sum">${tail.split('\n').map(line).join('\n')}</span>`;
 }
 
 /**

@@ -4115,6 +4115,19 @@ th[aria-sort="ascending"] .th-sort__caret {
   color: var(--text-muted);
 }
 
+/* The message's closing lines, its worth and gain, in the text's own colour
+   below the details (which stay muted), the gain figures green or red by
+   sign. A block, so it stands apart where the message's blank line was. */
+.modal__preview-sum {
+  display: block;
+  margin-top: 1.55em;
+  color: var(--text);
+}
+
+.modal__preview-sum strong {
+  font-weight: 600;
+}
+
 /* The message as it will arrive, so nothing reaches the group unread. */
 .modal__preview {
   margin: 12px 0 0;

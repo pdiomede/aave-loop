@@ -20,6 +20,10 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 - **Sign-in: Sign in with a passkey carries a red fingerprint**, as the Mac's Touch ID prompt does, in place of the key, so the second way in is seen at a glance.
 
+#### Trades tab
+
+- **Price alert: the message preview's closing lines stand out**, Worth and Gain in the text's own colour below the trade's details, each gain green or red by its sign; and Gain $ is offered before Gain %.
+
 ## [4.1.0] - 2026-12-11
 
 Privacy mode: the summary's figures hidden behind an eye, remembered in the browser; the sign-in pages' buttons made compact, with icons.
