@@ -21,7 +21,7 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 #### Landing page
 
-- **A Docs link in the header**, to the Online Docs.
+- **A Docs link in the header**, to the Online Docs, and the app's **?** button beside the theme button, which opens them in a new window (on the 404 page too).
 
 #### Server, scripts and docs
 
