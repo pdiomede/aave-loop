@@ -105,9 +105,11 @@ not start.
    config.env (the startup log says they are ignored). Set `REGISTRATION_ENABLED=true`
    and restart only when others should be able to sign up.
 
-## Where it stands (11 Dec)
+## Where it stands (13 Dec)
 
-**The VPS runs 4.1.0 at `90b85d4`** (deployed 11 Dec: privacy mode, the sign-in pages'
+**The VPS runs 4.2.0 at `ceca4e4`** (deployed 13 Dec: price alerts set as a gain, and the
+mail fix on port 587; `/api/version` and the landing footer read 4.2.0). Before it, 4.1.0
+at `90b85d4` (deployed 11 Dec: privacy mode, the sign-in pages'
 compact buttons and the passkey button's dark-theme edge, then the sign-in fixes - no
 second session on a double press, a new screen starts ready, the logo centred on a phone -
 then the sign-in layout: buttons centred, the links under the card at its edges, About
@@ -124,9 +126,9 @@ monitor asks `/api/version` with no authentication (HEAD, 2xx/3xx) since 10 Dec.
 
 Left on the VPS and outside it:
 
-- **Email:** `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `config.env`, deploy the release
-  that sends on port 587 (465 times out from the VPS), then a restart and one real
-  Forgot password. Until then accounts are opened with `account.mjs setup-link`.
+- **Email:** `GMAIL_USER` and `GMAIL_APP_PASSWORD` in `config.env`, then a restart and
+  one real Forgot password; the release that sends on port 587 (465 times out from the
+  VPS) is deployed since 4.2.0. Until then accounts are opened with `account.mjs setup-link`.
 - **A smoke test on production:** sign in with a passkey on a phone, link Telegram and
   send a test alert, open Stats and download the Statement.
 
