@@ -235,6 +235,12 @@ h3 {
   gap: 8px;
 }
 
+/* The docs button is a link drawn as a button. */
+a.btn--icon {
+  color: inherit;
+  text-decoration: none;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -5046,6 +5052,38 @@ th[aria-sort="ascending"] .th-sort__caret {
 .acct-row__actions {
   display: flex;
   gap: 8px;
+}
+
+/* The chat's buttons drawn with an edge, and its label as a tinted chip with a
+   dot: as bare text beside a grey chip, which of the two could be pressed did
+   not show. The edge is the fields', as `.btn`'s own ring barely showed on the
+   dark card; the focus ring is restated, since these outrank it. */
+.acct-row__actions .btn--outline {
+  box-shadow: 0 0 0 1px var(--field-border);
+}
+
+.acct-row__actions .btn--outline:hover {
+  box-shadow: 0 0 0 1px var(--field-border-hover), 0 4px 10px rgba(0, 0, 0, 0.07);
+}
+
+.acct-row__actions .btn--outline:focus-visible {
+  box-shadow: 0 0 0 1px var(--field-border-hover), 0 0 0 4px var(--accent-soft);
+}
+
+.chip--alerts {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.chip--alerts::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
 }
 
 .acct-code {

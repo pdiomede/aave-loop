@@ -170,6 +170,13 @@ those that have entries: All tabs, Trades tab, Stats tab, Alerts tab, Wallets ta
 (Onchain Data and the hash audit included), Telegram bot, Landing page, Server,
 scripts and docs.
 
+**The Online Docs** (`public/docs/`, served open at `/docs`, linked from the header's
+`?`) show the app's screens: a user-visible change updates its section there in the same
+commit, and `node scripts/shoot-docs.mjs` retakes every screenshot (light and dark) from
+a throwaway demo ledger with headless Chrome; `--serve` only starts that ledger, to look
+around, and naming a shot (`node scripts/shoot-docs.mjs alert`) retakes it alone. The
+text is short how-to steps, with no em dashes.
+
 Every user-visible change gets its `CHANGELOG.md` line in the commit that makes it,
 under `## [Unreleased]`, which you rename to the new number by hand at release (the
 bump does not touch `CHANGELOG.md`). A change committed with

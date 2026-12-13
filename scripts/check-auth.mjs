@@ -180,6 +180,13 @@ async function account(email, name = email.split('@')[0]) {
   return b;
 }
 
+await check('the Online Docs are open to a reader with no account', async () => {
+  for (const url of ['/docs', '/docs/', '/docs/docs.js']) {
+    assert.equal((await fetch(BASE + url, { redirect: 'manual' })).status, 200, url);
+  }
+  assert.match(await (await fetch(`${BASE}/docs`)).text(), /How to use ETH Roundtrip/);
+});
+
 /* -------------------------------------------------------------- the gate */
 
 await check('every API route but the version and sign-in answers 401 without a session', async () => {

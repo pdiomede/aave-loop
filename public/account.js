@@ -438,10 +438,10 @@ const DRAW = {
               c.watching ? ' - /watch is on' : ''
             }</div>
           </div>
-          ${c.alerts ? '<span class="chip">Alerts go here</span>' : ''}
+          ${c.alerts ? '<span class="chip chip--alerts">Alerts go here</span>' : ''}
           <div class="acct-row__actions">
-            ${c.alerts ? '' : `<button class="btn btn--ghost btn--sm" type="button" data-chat-alerts="${c.id}">Send alerts here</button>`}
-            <button class="btn btn--ghost btn--sm" type="button" data-chat-unlink="${c.id}">Unlink</button>
+            ${c.alerts ? '' : `<button class="btn btn--sm btn--outline" type="button" data-chat-alerts="${c.id}">Send alerts here</button>`}
+            <button class="btn btn--sm btn--outline" type="button" data-chat-unlink="${c.id}">Unlink</button>
           </div>
         </li>`,
           )

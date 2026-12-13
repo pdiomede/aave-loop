@@ -772,6 +772,28 @@ check('the ledger page has no inline script for the CSP to block', () => {
   assert.deepEqual(inlineScriptHashes('public/index.html'), []);
 });
 
+// The Online Docs: a renamed screenshot or heading leaves a broken picture or a
+// dead link nobody would see until a reader did, and the text holds to its
+// style (no em dashes).
+check('the Online Docs: no inline script, every picture in both themes, every link lands', () => {
+  assert.deepEqual(inlineScriptHashes('public/docs/index.html'), []);
+  const html = readFileSync(new URL('../public/docs/index.html', import.meta.url), 'utf8');
+  const shown = [...html.matchAll(/src="\/docs\/img\/([^"]+)-(light|dark)\.webp"/g)];
+  assert.ok(shown.length > 0, 'the docs show screenshots');
+  for (const [, name] of shown) {
+    for (const theme of ['light', 'dark']) {
+      assert.ok(shown.some((m) => m[1] === name && m[2] === theme), `${name} is not shown in ${theme}`);
+      assert.ok(existsSync(new URL(`../public/docs/img/${name}-${theme}.webp`, import.meta.url)), `${name}-${theme}.webp is missing`);
+    }
+  }
+  const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(id), `nothing on the page is #${id}`);
+  for (const file of ['index.html', 'docs.js', 'docs.css']) {
+    const text = readFileSync(new URL(`../public/docs/${file}`, import.meta.url), 'utf8');
+    assert.ok(!text.includes('\u2014'), `${file} has an em dash`);
+  }
+});
+
 // What the public pages load. Production's nginx serves `/landing/` (and `/`)
 // without its password and everything else behind it, so a resource outside
 // `/landing/` makes the browser ask a visitor to log in on the public page -

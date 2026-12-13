@@ -17,6 +17,13 @@ cd /var/www/aave && git pull --ff-only origin main && npm install --omit=dev --n
 curl -s https://ethroundtrip.com/api/version
 ```
 
+The same pull brings the Online Docs (`/docs`). nginx proxies them to the app and serves
+some images from disk itself, so check one screenshot answers 200:
+
+```bash
+curl -sI https://ethroundtrip.com/docs/img/signin-dark.webp | head -1
+```
+
 The checkout is `paolo`'s, `.git` included (mode 700), so git runs as `paolo`:
 `sudo -u www-data git` cannot read it, as the older sections below still have it.
 The last line should print `{"version":"4.2.0"}`. Then open a held trade's bell, pick

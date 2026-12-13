@@ -41,9 +41,15 @@
           itself every few minutes must not interrupt whatever is being read.
         -->
         <div class="ticker" id="price-ticker" aria-live="off"></div>
-        <!-- Theme and account, kept close: at the header's 28px gap the
+        <!-- Help, theme and account, kept close: at the header's 28px gap the
              theme button stood apart from the account menu. -->
         <div class="header__actions">
+        <a class="btn btn--icon" id="docs-link" href="/docs" target="_blank" rel="noopener" title="Online Docs (opens in a new window)">
+          <span class="sr-only">Online Docs (opens in a new window)</span>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4" /><path d="M12 17.3h.01" />
+          </svg>
+        </a>
         <button class="btn btn--icon" id="theme-toggle" type="button" title="Switch theme">
           <span class="sr-only">Switch theme</span>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true" id="theme-icon"></svg>

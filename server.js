@@ -269,6 +269,15 @@ app.get('/login', (req, res, next) => {
   });
 });
 
+// The Online Docs (public/docs): open to anyone, so they can be read before an
+// account is made. Here, before the static mount, which would answer /docs
+// with a redirect to /docs/ that then found no index.
+app.get('/docs', (_req, res, next) => {
+  res.sendFile(path.join(root, 'public', 'docs', 'index.html'), (err) => {
+    if (err) next(err);
+  });
+});
+
 app.use(express.static(path.join(root, 'public'), { ...staticOptions, index: false }));
 app.use('/lib', express.static(path.join(root, 'lib'), staticOptions));
 // In production nginx serves landing/ itself and requests never arrive here.

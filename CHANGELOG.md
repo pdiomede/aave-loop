@@ -12,11 +12,16 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 #### All tabs
 
+- **Online Docs at /docs**, opened from the new **?** button in the header: short how-to steps with screenshots in light and dark, contents on the left and a search (/ or Cmd/Ctrl+K). Open without signing in.
 - **Settings > Telegram: link a chat by QR code**, one for a private chat and one for a group, in place of the code to type and its two buttons: a phone's camera opens Telegram on the chat, or on the group to pick, with the code already in it; on the phone itself the code is tapped. The typed code is left only for when no QR code can be made.
 
 #### Trades tab
 
 - **Price alert: set the goal as a gain on the trade**, a percentage (+10%) or dollars (+$500) after interest and fees, beside the market's price as before; a loss works as a stop. The window shows the price that reaches it and how far that is from now, above the message as it will read; the goal is saved as that price, worked out on today's interest.
+
+#### Server, scripts and docs
+
+- **`scripts/shoot-docs.mjs`** retakes the docs' screenshots from a throwaway demo ledger, with headless Chrome.
 
 ### Changed
 
@@ -27,6 +32,7 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 - **Confirm it is you: Use a passkey carries the same fingerprint.**
 - **The light and dark button sits beside the account button**, no longer a wide gap away.
 - **Settings > Telegram: the two QR codes stand further apart**, so a camera held to one does not read the other.
+- **Settings > Telegram: Unlink looks like a button and Alerts go here like a chip**, so what can be pressed shows.
 - **Settings > Telegram: Unlink asks first**, naming the chat and, when it takes the alerts, where they go next; one click stopped them.
 
 #### Trades tab
