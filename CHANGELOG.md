@@ -4,7 +4,9 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 Under each heading the entries are grouped by where they show: All tabs, Trades tab, Stats tab, Alerts tab, Wallets tab, Telegram bot, Landing page, Server, scripts and docs.
 
-## [Unreleased]
+## [4.2.0] - 2026-12-13
+
+Price alerts can be set as a gain on the trade, in percent or dollars, as well as a price.
 
 ### Added
 

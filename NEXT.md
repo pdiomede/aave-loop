@@ -3,6 +3,23 @@
 What is left to do on the VPS, and what to build next. Written 20 Nov 2026, after
 the day's bug hunt was pushed to `main`; brought up to date on 9 Dec.
 
+## 4.2.0 (13 Dec): price alerts set as a gain
+
+No new setting, no database change and no nginx change: a gain goal is saved as the
+price that reaches it. It also carries the mail fix (port 587 with STARTTLS), so this
+is the release the Email step below waits on.
+
+```bash
+cd /var/www/aave && ./backupDatabase.sh --dest /home/paolo/backup/aaveloop
+cd /var/www/aave && git pull --ff-only origin main && sudo systemctl restart aaveloop && sudo systemctl status aaveloop --no-pager
+curl -s https://ethroundtrip.com/api/version
+```
+
+The checkout is `paolo`'s, `.git` included (mode 700), so git runs as `paolo`:
+`sudo -u www-data git` cannot read it, as the older sections below still have it.
+The last line should print `{"version":"4.2.0"}`. Then open a held trade's bell, pick
+Gain %, type 10, and check the price it triggers at against the preview's Gain (%).
+
 ## 4.0.1 (10 Dec): Wallets in the account menu, Settings shortcuts, two bug hunts
 
 No new setting and no nginx change. **4.0.0 cannot start on a ledger 4.0.1 has opened**
