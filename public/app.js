@@ -1341,16 +1341,26 @@ async function loadTrades({ background = false } = {}) {
  * just stored, which is put straight into `state.alerts`, so there is no
  * second reply that can arrive late and undo it.
  */
+// Guarded as `loadAlertLog` is (below): the boot's read and a bell's can be
+// in flight together, and a reply overtaken by a newer read, or landing
+// after a save or delete wrote the map, would put back the goals it read.
+let alertsSeq = 0;
+
 async function loadAlerts({ refresh = false } = {}) {
+  const seq = ++alertsSeq;
+  const wroteAt = alertWriteSeq;
   const body = await api(`/api/alerts${refresh ? '?refresh=1' : ''}`);
-  state.alerts = body.alerts || {};
-  state.alertConfig = body.config || null;
-  state.alertPrices = body.prices || {};
   // The same quotes, so the header cannot disagree with the window in front of
   // it. Opening the bell asks for a price no more than a minute old while the
   // ticker settles for five, so this call is regularly the fresher of the two
   // - and the header was left showing the older figure until its next poll.
+  // `adoptQuotes` keeps only what is newer, so even an overtaken reply may.
   adoptQuotes(body.prices);
+  if (seq !== alertsSeq) return;
+  state.alertConfig = body.config || null;
+  state.alertPrices = body.prices || {};
+  if (wroteAt !== alertWriteSeq) return;
+  state.alerts = body.alerts || {};
 }
 
 /**

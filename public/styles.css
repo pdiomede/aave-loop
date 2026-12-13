@@ -4929,6 +4929,30 @@ th[aria-sort="ascending"] .th-sort__caret {
   margin-right: 0;
 }
 
+/* Settings' shortcuts take the accent: on hover, where the chips' own
+   sunken fill matched the bar behind them and showed nothing, and held on
+   the shortcut of the card being read (`aria-current`, `followJump`). */
+.acct-jumps .fchip {
+  --fc-soft: var(--accent-soft);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.acct-jumps .fchip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.acct-jumps .fchip[aria-current] {
+  background: var(--accent-soft);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+}
+
+.acct-jumps .fchip[aria-current]:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft);
+}
+
 /* The title and its shortcuts stay under the header while the cards scroll,
    so any card is one click away from anywhere on the page. The page's colour
    behind them hides the cards passing under; the 12px above, taken back by
@@ -5031,16 +5055,10 @@ th[aria-sort="ascending"] .th-sort__caret {
   word-break: break-all;
 }
 
-.acct-code__links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .acct-code__qrs {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 16px 28px;
 }
 
 .acct-qr {
@@ -5063,6 +5081,14 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 .acct-qr figcaption {
-  color: var(--text-muted);
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  max-width: 180px;
+  text-align: center;
   font-size: 12.5px;
+}
+
+.acct-qr figcaption span {
+  color: var(--text-muted);
 }

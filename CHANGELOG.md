@@ -12,7 +12,7 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 #### All tabs
 
-- **Settings > Telegram: a QR code for each link**, the private chat and the group, beside the code, so a phone's camera opens Telegram on the chat or the group to pick with the code already in it.
+- **Settings > Telegram: link a chat by QR code**, one for a private chat and one for a group, in place of the code to type and its two buttons: a phone's camera opens Telegram on the chat, or on the group to pick, with the code already in it; on the phone itself the code is tapped. The typed code is left only for when no QR code can be made.
 
 #### Trades tab
 
@@ -22,6 +22,7 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 
 #### All tabs
 
+- **Settings: the shortcut of the card being read is marked**, in the accent, as the page scrolls or when one is pressed, and a shortcut lights up under the pointer; the hover was the colour of the bar behind it and showed nothing.
 - **Sign-in: Sign in with a passkey carries a red fingerprint**, as the Mac's Touch ID prompt does, in place of the key, so the second way in is seen at a glance.
 
 #### Trades tab
@@ -36,6 +37,9 @@ Price alerts can be set as a gain on the trade, in percent or dollars, as well a
 - **Price alert: a short's -100% stop was refused** as "a price of nothing"; a short can lose its whole sale and more, so only a long is held to it.
 - **Price alert: break-even read "+$0.00"** in the toast; a figure that prints as zero carries no sign.
 - **A pasted typographic minus (−5) was dropped**, saving a stop as a target; it is read as a minus.
+- **Price alert: a gain goal typed as today's gain waited for a fall** on a small holding (0.1 cbBTC, 0.05 ETH), where a cent of gain spans several of price, and fired below the goal: +$496.63 asked, +$396.63 sent. It is today's price now, waiting for a rise (a fall on a short).
+- **Price alert: a short's price goal was never checked as it was typed**, so "3.500" for $3,500 went unremarked until Save; it is held to its market's range and price now, as a long's.
+- **Price alert: a slow read of the alerts could put back a goal** just saved or deleted, or one read earlier over a newer one; it is dropped when a newer read or a write overtook it, as the Alerts list's already was.
 
 ## [4.1.0] - 2026-12-11
 

@@ -1615,6 +1615,20 @@ check('gain goal, short: its gain rises as the price falls', () => {
   assert.equal(goalForGainUsd(t, d, -1000, 3000), 3543.39);
 });
 
+check('gain goal at today\'s gain: today\'s price, on the side the gain rises, never behind it', () => {
+  // 0.05 ETH for 150, no interest, no fees: c2(0.05p) - 150. At $3,456.78
+  // that is 172.84 - 150 = +22.84. Every price from $3,456.70 (172.835)
+  // prints +22.84 too, and the search took the lowest, below today's price:
+  // saved as a fall, it fired once the gain had dropped under the goal.
+  const small = held({ borrow_amount: 150, buy_amount: 150, buy_eth: 0.05, borrow_apr: 0, borrow_gas_usd: 0, buy_gas_usd: 0 });
+  assert.equal(goalForGainUsd(small, derive(small, AS_OF), 22.84, 3456.78), 3456.78);
+  // The short's 34,500 - c2(10.0164 x 3,450 = 34,556.58) - 8 = -64.58 now.
+  // $3,450 itself would be read as a rise (`directionFor`), so its goal is
+  // the next cent down, $3,449.99: 34,556.48, -64.48.
+  const t = shortOpen();
+  assert.equal(goalForGainUsd(t, derive(t, AS_OF), -64.58, PRICE), 3449.99);
+});
+
 check('gain goal: nothing to work from is no goal', () => {
   const t = held();
   const d = derive(t, AS_OF);

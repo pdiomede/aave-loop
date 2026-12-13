@@ -285,12 +285,50 @@ export function renderAccountView() {
     ).join('');
   }
   for (const [key] of CARDS) card(key);
+  shownJump = null;
+  followJump();
   // A code asked for on an earlier visit is watched again: left unwatched it
   // stayed on screen after its chat was linked, and past its ten minutes.
   if (state.code) watchCode();
   loadPasskeys();
   loadTelegram();
   loadSessions();
+}
+
+/**
+ * The shortcut of the card being read is marked (`aria-current`): the last
+ * card whose top has gone under the shortcuts' bar (sticky on a desktop) or
+ * the header, the last card once the page is at its bottom, since the short
+ * ones there can never reach the bar. A shortcut pressed holds its mark
+ * while its card scrolls in (`jumpHeldUntil`), or the cards passing on the
+ * way would each take it in turn.
+ */
+let shownJump = null;
+let jumpHeldUntil = 0;
+let jumpFrame = 0;
+
+function markJump(key) {
+  if (key === shownJump) return;
+  shownJump = key;
+  for (const b of document.querySelectorAll('#account-jumps [data-acct-jump]')) {
+    if (b.dataset.acctJump === key) b.setAttribute('aria-current', 'location');
+    else b.removeAttribute('aria-current');
+  }
+}
+
+function followJump() {
+  if (!drawnAccountView() || document.getElementById('view-account')?.hidden || Date.now() < jumpHeldUntil) return;
+  const headerH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h')) || 0;
+  const bar = document.querySelector('#view-account > .toolbar')?.getBoundingClientRect().bottom ?? 0;
+  // A card scrolled to sits a scroll-margin below the bar (about 20px).
+  const line = Math.max(headerH, bar) + 48;
+  const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+  let key = CARDS[0][0];
+  for (const [k] of CARDS) {
+    const top = document.getElementById(`acct-${k}-title`)?.closest('section')?.getBoundingClientRect().top;
+    if (Number.isFinite(top) && top <= line) key = k;
+  }
+  markJump(atBottom ? CARDS.at(-1)[0] : key);
 }
 
 /** Called when the view is left, so the next visit reads everything again. */
@@ -403,30 +441,32 @@ const DRAW = {
           )
           .join('')}</ul>`
       : '<p class="acct-note">No chat is linked yet. Link one to get price alerts and to ask the bot about your positions.</p>';
-    const code = state.code
-      ? `<div class="acct-code" role="status">
+    // The QR codes alone when there are some: the typed code, two buttons and
+    // two codes side by side read as five ways to do one thing. A code is a
+    // link too, so on the phone itself it is tapped. The typed code stays as
+    // the way when no QR code could be made (the bot's name not known yet).
+    const qrs =
+      state.code?.privateQr && state.code?.groupQr
+        ? `${qrFigure(state.code.privateUrl, state.code.privateQr, 'Private chat', 'Just you')}${qrFigure(
+            state.code.groupUrl,
+            state.code.groupQr,
+            'Group',
+            'Pick one, the bot joins it',
+          )}`
+        : '';
+    const code = !state.code
+      ? ''
+      : qrs
+        ? `<div class="acct-code" role="status">
+          <div>Scan one with your phone's camera within 10 minutes:</div>
+          <div class="acct-code__qrs">${qrs}</div>
+          <div class="muted">On the phone itself, tap one. This page updates when the chat is linked.</div>
+        </div>`
+        : `<div class="acct-code" role="status">
           <div>Send this to ${t.botName ? `<strong>@${esc(t.botName)}</strong>` : 'the bot'} within 10 minutes:</div>
           <code>/start ${esc(state.code.code)}</code>
-          ${
-            state.code.privateUrl
-              ? `<div class="acct-code__links">
-                  <a class="btn btn--primary btn--sm" href="${esc(state.code.privateUrl)}" target="_blank" rel="noopener noreferrer">Open a private chat</a>
-                  <a class="btn btn--ghost btn--sm" href="${esc(state.code.groupUrl)}" target="_blank" rel="noopener noreferrer">Add to a group</a>
-                </div>`
-              : ''
-          }
-          ${
-            state.code.privateQr && state.code.groupQr
-              ? `<div class="acct-code__qrs">
-                  ${qrFigure(state.code.privateUrl, state.code.privateQr, 'Private chat')}
-                  ${qrFigure(state.code.groupUrl, state.code.groupQr, 'Group')}
-                </div>
-                <div class="muted">Or scan one with your phone's camera.</div>`
-              : ''
-          }
           <div class="muted">This page updates when the chat is linked.</div>
-        </div>`
-      : '';
+        </div>`;
     return `${code}${chats}
       <p class="acct-note">In a linked group, anyone in it can ask the bot for this account's positions.</p>
       <div class="form__actions">
@@ -679,13 +719,13 @@ function qrSvg({ size, bits }, label) {
     <rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/><path fill="#000" d="${d}"/></svg>`;
 }
 
-/** A link's QR code, itself a link to it, under its caption. */
-function qrFigure(url, qr, caption) {
-  const svg = qrSvg(qr, `QR code: ${caption.toLowerCase()}`);
+/** A link's QR code, itself a link to it, under its caption and what it does. */
+function qrFigure(url, qr, caption, note) {
+  const svg = qrSvg(qr, `QR code: link a ${caption.toLowerCase()}`);
   if (!svg) return '';
   return `<figure class="acct-qr">
     <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${svg}</a>
-    <figcaption>${esc(caption)}</figcaption>
+    <figcaption><strong>${esc(caption)}</strong><span>${esc(note)}</span></figcaption>
   </figure>`;
 }
 
@@ -795,7 +835,25 @@ export function wireAccountView() {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     heading.closest('section').scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
     heading.focus({ preventScroll: true });
+    markJump(key);
+    jumpHeldUntil = Date.now() + 1000;
   });
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (jumpFrame) return;
+      jumpFrame = requestAnimationFrame(() => {
+        jumpFrame = 0;
+        followJump();
+      });
+    },
+    { passive: true },
+  );
+  // A wheel or a key while a pressed shortcut's card scrolls in is the
+  // reader taking over: the mark follows them again at once.
+  for (const type of ['wheel', 'touchstart', 'keydown']) {
+    window.addEventListener(type, () => (jumpHeldUntil = 0), { passive: true });
+  }
   mount.addEventListener('submit', (e) => {
     const form = e.target.closest('[data-acct-form]');
     if (!form) return;

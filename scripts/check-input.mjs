@@ -168,6 +168,12 @@ check('an alert goal is within its market\'s own range', () => {
   assert.equal(validateField('goal_price', '96500', { asset: 'cbbtc' }), null);
   assert.equal(validateField('goal_price', '160', { asset: 'sol' }), null);
   assert.equal(validateField('goal_price', '16000', { asset: 'sol' }), slip);
+  // A short's goal by the same rules: its own rules ran first, knew no goal,
+  // and let every price through to Save.
+  const short = { side: 'short', asset: 'eth', market_price: 3450 };
+  assert.equal(validateField('goal_price', '3.500', short), "That is nowhere near ETH's price now, $3,450.00. Check the goal.");
+  assert.equal(validateField('goal_price', '0.5', short), slip);
+  assert.equal(validateField('goal_price', '3300', short), null);
 });
 
 check('the ETH price a purchase implies must be one ETH could trade at', () => {
