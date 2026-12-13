@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 Under each heading the entries are grouped by where they show: All tabs, Trades tab, Stats tab, Alerts tab, Wallets tab, Telegram bot, Landing page, Server, scripts and docs.
 
+## [Unreleased]
+
+### Added
+
+#### Trades tab
+
+- **Price alert: set the goal as a gain on the trade**, a percentage (+10%) or dollars (+$500) after interest and fees, beside the market's price as before; a loss works as a stop. The window shows the price that reaches it and how far that is from now, above the message as it will read; the goal is saved as that price, worked out on today's interest.
+
 ## [4.1.0] - 2026-12-11
 
 Privacy mode: the summary's figures hidden behind an eye, remembered in the browser; the sign-in pages' buttons made compact, with icons.

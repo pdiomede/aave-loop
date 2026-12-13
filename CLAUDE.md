@@ -340,7 +340,14 @@ when the reply left: the page judges a held quote's age against it as it draws
 Its cache window (`PRICE_CACHE_MS`) is a tenth of the poll under the poll, at most
 30 s, and never past the freshness window: a window of the whole poll served every
 other poll from the cache.
-Goals are stored to the cent (`asPrinted`), the figure every view prints. Shutdown
+Goals are stored to the cent (`asPrinted`), the figure every view prints.
+A goal can be typed as the trade's gain (`GOAL_KINDS`: `gain_pct`, `gain_usd`; the
+save and preview take `kind` and `value`), and is stored as the price that reaches
+it (`goalForGainUsd` in `lib/calc.js`, through `goalForTarget` in alerts.js on the
+preview's own day and rate): the first cent on the way from the reference price,
+gain at least the target when short of it, at most when past it, so it never fires
+a cent early. Worked out on today's interest, so the Gain it fires at is a little
+lower each day it waits; nothing of the kind is stored, so the window reopens on the price. Shutdown
 waits for a sweep in flight (`alertSweepDone`, up to 12 s) before closing the
 database, or a claimed alert stays `fired` though its send failed; `stopAlertPoller`
 sets `stopping`, so a sweep claims nothing new once shutdown begins, and `fire` looks

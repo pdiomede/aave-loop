@@ -44,6 +44,8 @@ import {
   asDecimal,
   unsizedShort,
   statusLabel,
+  GOAL_KINDS,
+  gainTargetText,
 } from '/lib/calc.js';
 import { tradesCsv, csvFileName } from '/lib/csv.js';
 import { initAccount, renderAccountView, leaveAccountView, wireAccountView, accountId, noteAccount, markAccountView } from '/account.js';
@@ -2133,6 +2135,7 @@ function field({
   auto = false,
   tip = '',
   required = true,
+  signed = false,
 }) {
   const id = `f-${name}-${Math.random().toString(36).slice(2, 7)}`;
   // The hint line under the control carries its errors too, so the control
@@ -2169,8 +2172,10 @@ function field({
     // field blank with no explanation. As text we keep what was typed, tidy it
     // up, and say what is wrong.
     const isNumeric = type === 'number';
+    // A figure that can be below nought - a gain goal set as a loss - is typed
+    // on the full keyboard: a phone's decimal pad has no minus key.
     const attrs = isNumeric
-      ? `type="text" inputmode="decimal" data-numeric="1"`
+      ? `type="text" inputmode="${signed ? 'text' : 'decimal'}" data-numeric="1"`
       : `type="${type}"${type === 'date' ? ` min="${EARLIEST_DATE}" max="${todayISO()}"` : ''}`;
 
     control = `<div class="${cls}">
@@ -7312,10 +7317,77 @@ const alertDialog = () => document.getElementById('alert-dialog');
 // A round goal in each market's own range, for the empty field.
 const GOAL_PLACEHOLDER = { ETH: '3000', BTC: '100000', WBTC: '100000', SOL: '200', PSOL: '220' };
 
+/**
+ * The ways a goal can be typed (`GOAL_KINDS`): the market's price, or the
+ * trade's gain as a percentage or in dollars, which the server turns into the
+ * price that reaches it. What was typed for each, while the window is open, so
+ * a switch there and back gives it back; and the kind last saved, which a new
+ * goal opens on.
+ */
+let alertGoal = { kind: 'price', values: {} };
+
+function savedAlertKind() {
+  try {
+    const kind = stored('alert-kind');
+    return GOAL_KINDS.includes(kind) ? kind : 'price';
+  } catch (err) {
+    return 'price';
+  }
+}
+
+/** The field a goal of `kind` is typed in, named as the form rules know it. */
+const goalFieldName = (kind) => (kind === 'price' ? 'goal_price' : kind);
+
+function goalField(t, kind, value) {
+  const market = marketOf(t);
+  if (kind === 'gain_pct') {
+    return field({
+      name: 'gain_pct',
+      label: 'Gain goal',
+      tip: `The trade's net gain, after interest and fees, as a percentage of ${isShort(t) ? 'what its sale brought in' : 'what was spent'}: the Gain (%) the message reads. A loss works too, as a stop.`,
+      type: 'number',
+      value,
+      suffix: '%',
+      placeholder: '10',
+      signed: true,
+    });
+  }
+  if (kind === 'gain_usd') {
+    return field({
+      name: 'gain_usd',
+      label: 'Gain goal',
+      tip: "The trade's net gain in dollars, after interest and fees: the Gain ($) the message reads. A loss works too, as a stop.",
+      type: 'number',
+      value,
+      prefix: '$',
+      placeholder: '500',
+      signed: true,
+    });
+  }
+  return field({
+    name: 'goal_price',
+    label: `${market} goal price`,
+    tip: `${market} price in USD that triggers the alert.`,
+    type: 'number',
+    value,
+    prefix: '$',
+    // A round figure in the market's own range: $100,000 suggested for SOL.
+    placeholder: GOAL_PLACEHOLDER[market] ?? '3000',
+  });
+}
+
+function goalKinds(t, kind) {
+  const names = { price: `${marketOf(t)} price`, gain_pct: 'Gain %', gain_usd: 'Gain $' };
+  return `<div class="alert-kinds" role="group" aria-label="Set the goal as">${GOAL_KINDS.map(
+    (k) =>
+      `<button class="fchip fchip--goal" type="button" data-alert-kind="${k}" aria-pressed="${k === kind}">${esc(names[k])}</button>`,
+  ).join('')}</div>`;
+}
+
 function alertDialogBody(t, d, a) {
   const c = t.borrow_currency;
   const cfg = state.alertConfig;
-  const goal = a ? String(a.goalPrice) : '';
+  const kind = alertGoal.kind;
   // The goal is a price of the trade's market - BTC's for cbBTC - and the
   // purchase price beside it is per unit of what was bought.
   const market = marketOf(t);
@@ -7385,7 +7457,7 @@ function alertDialogBody(t, d, a) {
 
   const note = cfg?.configured
     ? `<p class="modal__note">We will send this to
-        <strong>${esc(cfg.chatName)}</strong> on Telegram once, when ${market} reaches this price.
+        <strong>${esc(cfg.chatName)}</strong> on Telegram once, when ${market} reaches the goal's price.
         It will read:</p>`
     : cfg?.bot && !cfg.linked
       ? // The bot works; this account has no chat for it yet, which the
@@ -7409,19 +7481,11 @@ function alertDialogBody(t, d, a) {
     <div class="modal__body">
       <dl class="stage__rows modal__rows">${rows}</dl>
       <form data-alert-form="${t.id}" data-market="${esc(market)}" novalidate>
-        ${field({
-          name: 'goal_price',
-          label: `${market} goal price`,
-          tip: `${market} price in USD that triggers the alert.`,
-          type: 'number',
-          value: goal,
-          prefix: '$',
-          // A round figure in the market's own range: $100,000 suggested for SOL.
-          placeholder: GOAL_PLACEHOLDER[market] ?? '3000',
-          autofocus: true,
-        })}
+        ${goalKinds(t, kind)}
+        <div data-alert-goal>${goalField(t, kind, alertGoal.values[kind] ?? '')}</div>
         ${owed}
         ${noBasis}
+        <p class="modal__trigger" data-alert-trigger hidden></p>
         ${note}
         <p class="modal__preview" data-alert-preview hidden></p>
         <div class="form__actions">
@@ -7494,15 +7558,44 @@ async function openAlertDialog(id) {
   render();
 
   const dlg = alertDialog();
+  // A goal already set opens as the price it is watched at, the one thing
+  // stored; a new one on the kind last saved.
+  const a = alertFor(id);
+  alertGoal = a ? { kind: 'price', values: { price: String(a.goalPrice) } } : { kind: savedAlertKind(), values: {} };
   // Deliberately not touching `state.editing`. Escape closes a dialog by
   // itself, and the page's own Escape handler collapses an open stage form, so
   // claiming to be editing would make one key do two things.
-  dlg.innerHTML = alertDialogBody(t, derive(t), alertFor(id));
+  dlg.innerHTML = alertDialogBody(t, derive(t), a);
   dlg.showModal();
-  const input = dlg.querySelector('input[name="goal_price"]');
+  const input = dlg.querySelector('[data-alert-goal] input');
   input?.focus();
   input?.select();
   refreshAlertPreview(id);
+}
+
+/**
+ * Another kind of goal picked: the field is swapped for that kind's, with what
+ * was typed in it before, and the preview worked out again. Only the field: the
+ * rest of the window, and anything said in it, stays.
+ */
+function pickAlertKind(kind) {
+  const dlg = alertDialog();
+  const form = dlg?.querySelector('[data-alert-form]');
+  if (!form || !GOAL_KINDS.includes(kind) || kind === alertGoal.kind) return;
+  const t = state.trades.find((x) => x.id === Number(form.dataset.alertForm));
+  if (!t) return;
+  const input = form.querySelector('[data-alert-goal] input');
+  if (input) alertGoal.values[alertGoal.kind] = input.value;
+  alertGoal.kind = kind;
+  form.querySelectorAll('[data-alert-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.alertKind === kind)));
+  form.querySelector('[data-alert-goal]').innerHTML = goalField(t, kind, alertGoal.values[kind] ?? '');
+  // A refusal of the other kind's figure says nothing about this one.
+  const error = form.querySelector('[data-form-error]');
+  if (error) error.textContent = '';
+  const next = form.querySelector('[data-alert-goal] input');
+  next?.focus();
+  next?.select();
+  refreshAlertPreview(t.id);
 }
 
 function closeAlertDialog() {
@@ -7551,29 +7644,57 @@ function refreshAlertPreview(id, { delay = 0 } = {}) {
   previewTimer = setTimeout(async () => {
     const dlg = alertDialog();
     const slot = dlg?.querySelector('[data-alert-preview]');
-    const goal = dlg?.querySelector('input[name="goal_price"]')?.value ?? '';
-    if (!slot) return;
-    if (goal.trim() === '') {
+    const trigger = dlg?.querySelector('[data-alert-trigger]');
+    const input = dlg?.querySelector('[data-alert-goal] input');
+    if (!slot || !trigger || !input) return;
+    const kind = alertGoal.kind;
+    const value = input.value;
+    const hide = () => {
       slot.hidden = true;
-      return;
-    }
+      trigger.hidden = true;
+    };
+    if (value.trim() === '') return hide();
     try {
       // With the market the window was drawn in, so a trade switched to the
       // other asset since is not previewed in words this window does not show.
       const market = dlg.querySelector('[data-alert-form]')?.dataset.market ?? '';
-      const { text } = await api(
-        `/api/trades/${id}/alert/preview?goal=${encodeURIComponent(goal)}&market=${encodeURIComponent(market)}`,
-      );
+      const asked = kind === 'price' ? `goal=${encodeURIComponent(value)}` : `kind=${kind}&value=${encodeURIComponent(value)}`;
+      const reply = await api(`/api/trades/${id}/alert/preview?${asked}&market=${encodeURIComponent(market)}`);
       if (seq !== previewSeq || !dlg.open) return;
-      // Re-read the slot: the window may have been rebuilt while this was away.
+      // Re-read the slots: the window may have been rebuilt while this was away.
       const live = dlg.querySelector('[data-alert-preview]');
-      if (!live) return;
-      live.textContent = text || '';
-      live.hidden = !text;
+      const head = dlg.querySelector('[data-alert-trigger]');
+      if (!live || !head) return;
+      head.innerHTML = triggerLine(market, kind, reply);
+      head.classList.toggle('modal__trigger--warn', !isNum(reply.goal));
+      head.hidden = head.innerHTML === '';
+      live.textContent = reply.text || '';
+      live.hidden = !reply.text;
     } catch (err) {
-      if (seq === previewSeq) slot.hidden = true;
+      if (seq === previewSeq) hide();
     }
   }, delay);
+}
+
+/**
+ * The line over the message: the price the goal is watched at and how far
+ * that is from the market now, or why no price will do. For a gain, that it
+ * is worked out on today's interest, which goes on running while it waits.
+ */
+function triggerLine(market, kind, reply) {
+  if (!isNum(reply.goal)) return reply.reason ? esc(reply.reason) : '';
+  const q = state.alertPrices?.[market];
+  const now = isNum(q?.price) && !q.stale ? q.price : null;
+  const way = reply.direction === 'below' ? 'a fall' : 'a rise';
+  const move = isNum(now) && now > 0 ? (reply.goal - now) / now : null;
+  const away =
+    move === null
+      ? ''
+      : asDecimal(Math.abs(move) * 100).toFixed(1) === '0.0'
+        ? ': about the price now'
+        : `: ${(Math.abs(move) * 100).toFixed(1)}% ${move > 0 ? 'above' : 'below'} the price now`;
+  const gain = kind === 'price' ? '' : `<small class="modal__trigger-note">Worked out on today's interest: each day the goal waits, the interest grows and the gain at that price is a little less.</small>`;
+  return `Triggers when ${esc(market)} reaches <strong>${usd(reply.goal)}</strong>${away}, waiting for ${way}.${gain}`;
 }
 
 async function submitAlert(form) {
@@ -7586,15 +7707,24 @@ async function submitAlert(form) {
   const done = beginSubmit(form);
   if (!done) return;
   try {
+    const kind = alertGoal.kind;
+    const typed = form.querySelector(`input[name="${goalFieldName(kind)}"]`)?.value ?? '';
     const alert = await api(`/api/trades/${id}/alert`, {
       method: 'PUT',
       // The market the window was drawn in, for the server to hold the goal to
       // (see the route): typed as an ETH price, it is not to be saved as BTC's.
-      body: JSON.stringify({
-        goal_price: form.querySelector('input[name="goal_price"]').value,
-        market: form.dataset.market,
-      }),
+      // A gain goes as typed; the server turns it into the price that reaches it.
+      body: JSON.stringify(
+        kind === 'price'
+          ? { goal_price: typed, market: form.dataset.market }
+          : { kind, value: typed, market: form.dataset.market },
+      ),
     });
+    try {
+      store('alert-kind', kind);
+    } catch (err) {
+      /* storage blocked: the next window opens on a price */
+    }
     state.alerts = { ...state.alerts, [id]: alert };
     // The save replaces whatever armed alert was on this trade and adds this
     // one, which is exactly what this does. Same reasoning as the map above:
@@ -7626,7 +7756,9 @@ async function submitAlert(form) {
     // goal meant as a fall had been saved to wait for a rise.
     const way = alert.direction === 'below' ? 'fall' : 'rise';
     const mk = alert.market ?? marketOf(state.trades.find((x) => x.id === id) ?? {});
-    toast(`Alert set: waits for ${mk} to ${way} to ${usd(alert.goalPrice)}.`);
+    const target = kind === 'price' ? null : parseAmount(typed);
+    const gain = target === null ? '' : ` (a ${gainTargetText(kind, target)} gain)`;
+    toast(`Alert set: waits for ${mk} to ${way} to ${usd(alert.goalPrice)}${gain}.`);
   } catch (err) {
     // Sold elsewhere while the window was open: the refusal said so in the
     // form, which stayed up for a goal no save could set. Asked of the ledger,
@@ -8364,6 +8496,12 @@ function wire() {
       return;
     }
 
+    const goalKind = e.target.closest('[data-alert-kind]');
+    if (goalKind) {
+      pickAlertKind(goalKind.dataset.alertKind);
+      return;
+    }
+
     const del = e.target.closest('[data-alert-delete]');
     if (del) {
       removeAlert(Number(del.dataset.alertDelete));
@@ -8893,7 +9031,7 @@ function wire() {
   // The message is rebuilt as the goal is typed, a beat behind the keystrokes.
   dlg.addEventListener('input', (e) => {
     const form = e.target.closest('[data-alert-form]');
-    if (form && e.target.name === 'goal_price') {
+    if (form && e.target.closest('[data-alert-goal]')) {
       refreshAlertPreview(Number(form.dataset.alertForm), { delay: 350 });
     }
   });

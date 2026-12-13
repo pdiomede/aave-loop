@@ -46,6 +46,10 @@ import {
   cents,
   sharesOf,
   printsZero,
+  goalForGainUsd,
+  goalForGainPct,
+  gainTargetError,
+  gainTargetText,
 } from '../lib/calc.js';
 import { tradesCsv, csvFileName } from '../lib/csv.js';
 
@@ -1558,6 +1562,78 @@ check('longs and shorts that won, lost and broke even: Stats adds them up and sc
   near(r.bySide.find((b) => b.side === 'short').netGain, 4488 - 1512, 'short side');
   near(r.byCurrency.reduce((a, b) => a + b.borrowed, 0), r.totalBorrowed, 'borrowed adds up');
   near(r.totalBorrowed, 30000 * 2 + 34500 * 3, 'longs at their loan, shorts at their sale');
+});
+
+/* ------------------------------------------------------------- gain goals */
+
+// The held trade's estimate is c2(10p) - 30,000 - 98.63 interest - $8 fees,
+// so c2(10p) - 30,106.63; a gain goal is the price, to the cent, at which that
+// is reached from where it stands at the reference price.
+check('gain goal, long: the lowest price whose printed gain reaches the target', () => {
+  const t = held();
+  const d = derive(t, AS_OF);
+  // From $3,000 (-106.63): +$500 needs 10p >= 30,606.63, so $3,060.67 (+500.07),
+  // where $3,060.66 prints +499.97.
+  assert.equal(goalForGainUsd(t, d, 500, 3000), 3060.67);
+  // +10% of the 30,000 spent is +$3,000: 10p >= 33,106.63, $3,310.67.
+  assert.equal(goalForGainPct(t, d, 10, 3000), 3310.67);
+});
+
+check('gain goal, long, already past it: reached on the way down, never a cent early', () => {
+  const t = held();
+  const d = derive(t, AS_OF);
+  // At $3,450 the gain is +4,393.37. A -$1,000 stop is reached once 10p <=
+  // 29,106.63: $2,910.66 (-1,000.07); at $2,910.67 it is still -999.93.
+  assert.equal(goalForGainUsd(t, d, -1000, PRICE), 2910.66);
+  // +$500, below today's gain, is waited for the same way: $3,060.66.
+  assert.equal(goalForGainUsd(t, d, 500, PRICE), 3060.66);
+  // Break-even: 10p <= 30,106.63, $3,010.66.
+  assert.equal(goalForGainUsd(t, d, 0, PRICE), 3010.66);
+  // A loss bigger than the whole position needs a price below nothing.
+  assert.equal(goalForGainUsd(t, d, -40000, PRICE), null);
+});
+
+check('gain goal, euro long: at today\'s rate, as the message marks it', () => {
+  const t = held(eur(1.05));
+  const d = derive(t, AS_OF);
+  // c2(10p) - 35,100.00 - 115.40 (98.63... at 1.17) - 8 = c2(10p) - 35,223.40.
+  // +$1,000 is 10p >= 36,223.40: $3,622.34 exactly.
+  assert.equal(goalForGainUsd(t, d, 1000, PRICE, { EURC: 1.17 }), 3622.34);
+  // +2% of 30,000 EURC at 1.17, $35,100, is $702: 10p >= 35,925.40, $3,592.54.
+  assert.equal(goalForGainPct(t, d, 2, PRICE, { EURC: 1.17 }), 3592.54);
+});
+
+check('gain goal, short: its gain rises as the price falls', () => {
+  const t = shortOpen();
+  const d = derive(t, AS_OF);
+  // 34,500 - c2(10.0164p) - 8. +$500 needs c2(10.0164p) <= 33,992.00: the
+  // highest such price is $3,393.63 (33,991.96, +500.04); $3,393.64 is
+  // 33,992.06, +499.94.
+  assert.equal(goalForGainUsd(t, d, 500, PRICE), 3393.63);
+  // From $3,000 (+4,442.80) a -$1,000 stop is reached once c2(10.0164p) >=
+  // 35,492.00: $3,543.39 (35,492.01); $3,543.38 is 35,491.91.
+  assert.equal(goalForGainUsd(t, d, -1000, 3000), 3543.39);
+});
+
+check('gain goal: nothing to work from is no goal', () => {
+  const t = held();
+  const d = derive(t, AS_OF);
+  assert.equal(goalForGainUsd(t, d, 500, null), null, 'no reference price');
+  assert.equal(goalForGainUsd(t, d, NaN, PRICE), null);
+  const none = { ...held(), buy_date: null, buy_amount: null, buy_eth: null, buy_gas_usd: null };
+  assert.equal(goalForGainUsd(none, derive(none, AS_OF), 500, PRICE), null, 'nothing bought');
+});
+
+check('gain goal: the rule the form and the server share, and how it reads', () => {
+  assert.equal(gainTargetError('gain_pct', 10), null);
+  assert.equal(gainTargetError('gain_pct', -5), null, 'a stop');
+  assert.equal(gainTargetError('gain_usd', 0), null, 'break-even');
+  assert.match(gainTargetError('gain_pct', -100), /100%/);
+  assert.match(gainTargetError('gain_usd', 2e12), /slipped/);
+  assert.equal(gainTargetText('gain_pct', 10), '+10%');
+  assert.equal(gainTargetText('gain_pct', -2.5), '-2.5%');
+  assert.equal(gainTargetText('gain_usd', -250), '-$250.00');
+  assert.equal(gainTargetText('gain_usd', 1500), '+$1,500.00');
 });
 
 if (process.exitCode) console.error(`\n${passed} passed, some failed.`);

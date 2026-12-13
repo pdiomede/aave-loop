@@ -1232,6 +1232,64 @@ await check('the alert preview reads as the Telegram message will', async () => 
   );
 });
 
+await check('a goal typed as a gain is saved as the price that reaches it', async () => {
+  // t2's estimate is c2(4p) - 10,000 - $4 of fees, no interest yet; ETH at
+  // $3,000 puts it at +1,996. +$2,500 needs 4p >= 12,504: $3,126.00, a rise.
+  const usd = await api('GET', `/api/trades/${t2.id}/alert/preview?kind=gain_usd&value=2500&market=ETH`);
+  assert.equal(usd.data.goal, 3126);
+  assert.match(usd.data.text, /^ETH reached your \$3,126\.00 goal/);
+  assert.match(usd.data.text, /Gain \(\$\): \+\$2,500\.00 after/, 'the message reads the gain asked for');
+  // +30% of the $10,000 spent is +$3,000: 4p >= 13,004, $3,251.00.
+  const pct = await api('PUT', `/api/trades/${t2.id}/alert`, { kind: 'gain_pct', value: '30', market: 'ETH' });
+  assert.equal(pct.status, 200);
+  assert.equal(pct.data.goalPrice, 3251);
+  assert.equal(pct.data.direction, 'above');
+  // Break-even, below today's gain, waits for a fall: 4p <= 10,004, $2,501.00.
+  const even = await api('PUT', `/api/trades/${t2.id}/alert`, { kind: 'gain_usd', value: '0', market: 'ETH' });
+  assert.equal(even.status, 200);
+  assert.equal(even.data.goalPrice, 2501);
+  assert.equal(even.data.direction, 'below');
+  // A price goal still goes as `goal_price`, and as `goal` to the preview.
+  assert.equal((await api('GET', `/api/trades/${t2.id}/alert/preview?goal=2550`)).data.goal, 2550);
+  assert.equal((await api('DELETE', `/api/alerts/${even.data.id}`)).status, 204);
+});
+
+await check('a gain goal no price can reach is refused in its own words, on its own field', async () => {
+  // +5,000% is +$500,000: ETH at $127,501.00, past ETH's whole range.
+  const far = await api('PUT', `/api/trades/${t2.id}/alert`, { kind: 'gain_pct', value: '5000', market: 'ETH' });
+  assert.equal(far.status, 400);
+  assert.equal(far.data.field, 'gain_pct');
+  assert.equal(far.data.error, 'A +5,000% gain would need ETH at $127,501.00, not a price it trades at.');
+  // The preview says the same, and shows no message.
+  const preview = await api('GET', `/api/trades/${t2.id}/alert/preview?kind=gain_pct&value=5000`);
+  assert.equal(preview.data.text, null);
+  assert.equal(preview.data.reason, far.data.error);
+  // A loss of the whole position needs a price below nothing.
+  const gone = await api('PUT', `/api/trades/${t2.id}/alert`, { kind: 'gain_usd', value: '-20000' });
+  assert.equal(gone.status, 400);
+  assert.equal(gone.data.error, 'No ETH price brings this trade a -$20,000.00 gain.');
+  const all = await api('PUT', `/api/trades/${t2.id}/alert`, { kind: 'gain_pct', value: '-100' });
+  assert.equal(all.status, 400);
+  assert.equal(all.data.field, 'gain_pct');
+  assert.equal((await api('PUT', `/api/trades/${t2.id}/alert`, { kind: 'gain', value: '5' })).status, 400);
+  // A half-typed figure previews nothing and says nothing.
+  assert.deepEqual((await api('GET', `/api/trades/${t2.id}/alert/preview?kind=gain_usd&value=`)).data, { text: null, goal: null, reason: null });
+});
+
+await check('a gain goal on a trade whose gain cannot be worked out says so', async () => {
+  // EURC with the rates offline: no dollar cost, so no gain at any price. It
+  // was told no ETH price brought it +10%, as if the goal were the trouble.
+  const e = (await api('POST', '/api/trades', borrow({ borrow_date: today, borrow_currency: 'EURC', borrow_amount: '10000' }))).data;
+  await api('PATCH', `/api/trades/${e.id}`, { asset: 'eth', buy_date: today, buy_amount: '10000', buy_eth: '4', buy_gas_usd: '3' });
+  const r = await api('PUT', `/api/trades/${e.id}/alert`, { kind: 'gain_pct', value: '10', market: 'ETH' });
+  assert.equal(r.status, 400);
+  assert.equal(r.data.error, 'The gain on this trade cannot be worked out yet: set the goal as a price instead.');
+  // A price goal still works on it.
+  const p = await api('PUT', `/api/trades/${e.id}/alert`, { goal_price: '3500', market: 'ETH' });
+  assert.equal(p.status, 200);
+  assert.equal((await api('DELETE', `/api/trades/${e.id}`)).status, 204);
+});
+
 await check('DELETE /api/alerts/ with a trailing slash deletes nothing', async () => {
   assert.equal((await api('PUT', `/api/trades/${t2.id}/alert`, { goal_price: '4000' })).status, 200);
   assert.equal((await api('DELETE', '/api/alerts/')).status, 404);

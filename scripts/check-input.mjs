@@ -130,6 +130,19 @@ check('a date is between Ethereum and today, in stage order', () => {
   );
 });
 
+check('a gain goal can be a gain, a stop or break-even, never a loss of 100%', () => {
+  assert.equal(validateField('gain_pct', '10'), null);
+  assert.equal(validateField('gain_pct', '-5'), null, 'a stop');
+  assert.equal(validateField('gain_pct', '0'), null, 'break-even');
+  assert.equal(validateField('gain_pct', '-100'), 'A loss of 100% or more is a price of nothing. Type a smaller loss.');
+  assert.equal(validateField('gain_usd', '1,500'), null);
+  assert.equal(validateField('gain_usd', '-250'), null);
+  assert.equal(validateField('gain_usd', ''), 'Gain goal is required.');
+  assert.equal(validateField('gain_usd', 'abc'), 'Gain goal must be a number.');
+  // The minus survives typing, a keystroke at a time.
+  assert.equal(sanitizeNumeric('-5'), '-5');
+});
+
 check('an alert goal is within its market\'s own range', () => {
   const slip = 'That looks like a slipped digit. The price is in dollars.';
   assert.equal(validateField('goal_price', '0.5'), slip);

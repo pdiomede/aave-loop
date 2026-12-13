@@ -4070,6 +4070,51 @@ th[aria-sort="ascending"] .th-sort__caret {
   font-weight: 600;
 }
 
+/* How the goal is typed: the market's price, or the trade's gain as a
+   percentage or in dollars. Chips like History's, without the status dot. */
+.alert-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 18px 0 12px;
+}
+
+.fchip--goal {
+  --fc: var(--accent);
+  --fc-soft: var(--accent-soft);
+}
+
+.fchip--goal:not([aria-pressed="true"]) {
+  color: var(--text-muted);
+}
+
+.fchip--goal::before {
+  display: none;
+}
+
+/* The price the goal is watched at, worked out from what was typed. */
+.modal__trigger {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.modal__trigger strong {
+  font-weight: 600;
+}
+
+.modal__trigger--warn {
+  color: var(--warn);
+}
+
+.modal__trigger-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 /* The message as it will arrive, so nothing reaches the group unread. */
 .modal__preview {
   margin: 12px 0 0;

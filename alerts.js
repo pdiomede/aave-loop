@@ -41,6 +41,8 @@ import {
   assetOf,
   qtyAsPrinted,
   shortProceedsUsd,
+  goalForGainUsd,
+  goalForGainPct,
   ASSETS,
   ASSET_META,
 } from './lib/calc.js';
@@ -280,6 +282,9 @@ function referenceFor(trade, price) {
   const basis = d.side === 'short' ? d.sellPriceUsd : d.buyPriceUsd;
   return Number.isFinite(basis) ? basis : null;
 }
+
+/** Which way a goal waits, as `saveAlert` decides it: `price` is a fresh one or null. */
+export const goalDirection = (trade, goal, price = null) => directionFor(goal, referenceFor(trade, price));
 
 const reached = (alert, price) =>
   alert.direction === 'above' ? price >= alert.goal_price : price <= alert.goal_price;
@@ -546,6 +551,34 @@ function shortAlertMessage(trade, alert, price, fxNow, { when, d, market, at, ra
   }
   if (value.length) lines.push('', ...value);
   return lines.join('\n');
+}
+
+/**
+ * A goal typed as a gain on the trade (`GOAL_KINDS`), as the price of its
+ * market at which the gain is reached (`goalForGainUsd`): searched from the
+ * price now, or what was paid when there is none, as the direction is
+ * (`referenceFor`), on the day and the rate the preview's message is written
+ * on (`derivedOn`, `cachedRateToday`), so the price the window shows, the goal
+ * saved and the Gain its message reads agree. A price goal is itself, to the
+ * cent. Null when no price reaches the gain, or the gain cannot be worked out
+ * at all (`gainKnown`): no price and nothing paid to start from, or a coin that
+ * is not a dollar with no rate for its purchase yet.
+ */
+export function gainKnown(trade, price = null) {
+  const ref = referenceFor(trade, price);
+  if (!Number.isFinite(ref)) return false;
+  return estimatedGainUsd(trade, derive(trade, derivedOn(trade)), ref, cachedRateToday(trade)) !== null;
+}
+
+export function goalForTarget(trade, kind, target, price = null) {
+  if (kind === 'price') return asPrinted(target);
+  const ref = referenceFor(trade, price);
+  if (!Number.isFinite(ref)) return null;
+  const d = derive(trade, derivedOn(trade));
+  const fx = cachedRateToday(trade);
+  if (kind === 'gain_pct') return goalForGainPct(trade, d, target, ref, fx);
+  if (kind === 'gain_usd') return goalForGainUsd(trade, d, target, ref, fx);
+  return null;
 }
 
 /**
