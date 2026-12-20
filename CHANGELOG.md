@@ -6,19 +6,19 @@ Under each heading the entries are grouped by where they show: All tabs, Trades 
 
 ## [4.2.1] - 2026-12-20
 
-Net gain shows its percentage.
+Net gain shows its percentage on the trades being held.
 
 ### Added
 
 #### Trades tab
 
-- **Net gain carries its percentage in brackets**, a gain or a loss, open trades and closed: the gain over what the asset cost (a short's, over what its sale brought in). An open trade's is the alert's Gain (%). On Onchain Data's rows too.
+- **Net gain carries its percentage in brackets on a HOLDING trade**, a gain or a loss: the gain over what the asset cost (a short's, over what its sale brought in), as an alert's Gain (%) has it. On Onchain Data's rows too.
 
 ### Changed
 
 #### Trades tab
 
-- **The `est` chip is gone from Net gain:** the HOLDING pill already says the trade is open. The amber one, for a trade whose own exchange rate is not fetched yet, reads `no rate`.
+- **The `est` chip is gone from Net gain:** the status pill already says the trade is open. The amber one, for a trade whose own exchange rate is not fetched yet, reads `no rate`.
 
 ### Fixed
 

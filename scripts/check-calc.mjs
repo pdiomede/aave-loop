@@ -17,7 +17,6 @@ import {
   unrealisedUsd,
   estimatedGainUsd,
   estimatedGainPct,
-  netGainPct,
   hasEstimate,
   estimateNeedsPrice,
   openGainsUsd,
@@ -165,24 +164,6 @@ check('a sale within 0.01% of the purchase is a full exit, its whole cost taken 
 check('held dollar loan: gain % is over the 30,000 spent on the ETH', () => {
   const t = held();
   near(estimatedGainPct(t, derive(t, AS_OF), PRICE), ((34500 - 30000 - INTEREST - 8) / 30000) * 100, 'pct');
-});
-
-check('Net gain %: a closed trade over the cost of what it sold, an open one as the alert prints it', () => {
-  const pctOf = (t, price = PRICE, fx = {}) => netGainPct(t, derive(t, AS_OF), price, fx);
-  // 33,000 less 30,000, $98.63 of interest and $12 of fees is $2,889.37.
-  near(pctOf(closed()), (2889.37 / 30000) * 100, 'closed gain');
-  // Sold for 29,000 instead: -$1,110.63.
-  near(pctOf(closed({ sell_amount: 29000 })), (-1110.63 / 30000) * 100, 'closed loss');
-  // 6 of the 10 sold for 21,000: they had cost 18,000, and the 4 kept are in
-  // neither figure. 21,000 - 18,000 - 98.63 - 12 is $2,889.37.
-  near(pctOf(closed({ sell_amount: 21000, sell_eth: 6 })), (2889.37 / 18000) * 100, 'closed part sale');
-  // Euros at 1.1 throughout: 36,300 - 33,000 - 108.49 - 12 over $33,000.
-  near(pctOf(closed(eur(1.1))), (3179.51 / 33000) * 100, 'closed euro');
-  // Open: at the price given, the closed figure's rule never applied.
-  near(pctOf(held()), ((34500 - 30000 - 98.63 - 8) / 30000) * 100, 'held');
-  near(pctOf(held(), 2900), ((29000 - 30000 - 98.63 - 8) / 30000) * 100, 'held at a loss');
-  assert.equal(pctOf(held(), null), null, 'no price');
-  assert.equal(pctOf(closed(eur(null))), null, 'closed with no rate');
 });
 
 check('a loan with nothing bought has no gain %', () => {
@@ -1422,11 +1403,6 @@ check('short repaid the next day: its interest is no part of the cover cost', ()
   near(b.projectedNetGainUsd, 34500 - 30000 - 1.5 - 12, 'projection');
 });
 
-check('Net gain % of a closed short is over what its sale brought in', () => {
-  const t = shortClosed();
-  near(netGainPct(t, derive(t, AS_OF), PRICE), (4488 / 34500) * 100, 'pct');
-});
-
 check('short bought back past the repayment: the change is not charged', () => {
   // 10.02 bought for 30,012 where 10.0164 was repaid: 30,012 / 10.02 an ETH.
   const t = shortClosed({ buy_amount: 30012, buy_eth: 10.02 });
@@ -1473,7 +1449,6 @@ check('short bought back and not repaid: the projection, whatever the price does
   // just that, and the estimate is what it closes at: 34,500 - 30,000 - 12.
   near(est(t, 9999), 4488, 'projection');
   near(est(t, 9999), derive(shortClosed(), AS_OF).netGainUsd, 'as closed');
-  near(netGainPct(t, d, 9999), (4488 / 34500) * 100, 'pct');
   assert.ok(!estimateNeedsPrice(d));
 });
 

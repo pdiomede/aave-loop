@@ -35,7 +35,7 @@ import {
   gasKey,
   openGainsUsd,
   estimatedGainUsd,
-  netGainPct,
+  estimatedGainPct,
   estimateRate,
   hasEstimate,
   estimateNeedsPrice,
@@ -3249,8 +3249,9 @@ function shownGain(t, d) {
 
 /**
  * A Net gain cell's two parts: the figure (or a dash, or nothing) and the
- * chips that qualify it (or nothing). The figure is the dollars and, in
- * brackets beneath, the same gain as a percentage (`netGainPct`), in one
+ * chips that qualify it (or nothing). The figure is the dollars and, while the
+ * trade is HOLDING and only then (the owner's choice), in brackets beneath, the
+ * same gain as a percentage (`estimatedGainPct`, the alert's Gain (%)), in one
  * colour: the dollars', so +$0.40 (0.00%) is not half green and half grey.
  * Beneath, since beside them it made the table 90px wider than its panel. An estimate
  * carries no chip of its own: the row's pill and its empty Annualized already
@@ -3259,7 +3260,7 @@ function shownGain(t, d) {
 function gainParts(t, d) {
   const gain = shownGain(t, d);
   if (isNum(gain)) {
-    const share = netGainPct(t, d, priceNow(t), state.fxNow);
+    const share = d.status === 'HOLDING' ? estimatedGainPct(t, d, priceNow(t), state.fxNow) : null;
     const fig = `<span class="gain-fig ${gainClass(gain)}">${signedUsd(gain)}${isNum(share) ? `<small>(${signedPct(share)})</small>` : ''}</span>`;
     if (isNum(d.netGainUsd)) return { fig, chips: '' };
     // Both, when both hold: hidden by "old price", a euro estimate on a

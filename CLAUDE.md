@@ -832,13 +832,11 @@ refused blank by a PATCH, and nullable: a trade from before it was asked for has
 until `scripts/set-side.mjs` marks it Long (dry run unless `--apply`), and is worked
 out as a long meanwhile (`isShort` is true only for `'short'`).
 
-**The Net gain column's percentage** (`netGainPct`, in brackets under the dollars, both
-in the dollars' colour) is the gain over what the asset cost: an open trade's is
-`estimatedGainPct`, the alert's Gain (%); a closed one's is over the cost of what was
-*sold* (`costOfSoldEthUsd`; a short's over its sale), so a part sale's is not measured
-against what was kept. It sits under the dollars because beside them the table ran 90px
-past its panel. An estimate carries no chip of its own; `no rate` beside one means
-today's rate stands in for the trade's (`standInChip`).
+**The Net gain column's percentage** is on HOLDING trades only, by the owner's choice:
+`estimatedGainPct`, the alert's Gain (%), in brackets under the dollars and in their
+colour. It sits under them because beside them the table ran 90px past its panel. An
+estimate carries no chip of its own; `no rate` beside one means today's rate stands in
+for the trade's (`standInChip`).
 
 **A short runs the other way** (`deriveShort`, which `derive` hands a short to): it
 borrows the asset, sells it for the stablecoin, buys it back and repays the asset.
