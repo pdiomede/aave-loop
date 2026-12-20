@@ -533,7 +533,9 @@ other callers and the checks.
   `refreshHints` swaps any field marked invalid for its saved value, so no hint is
   worked out from a rejected figure, and `showFormError` reruns it (`rehint`) once a
   field is flagged. The flag survives a redraw (`captureDraft` keeps `flagged`) and
-  an asset pick (`applyAsset` judges the field again in the new asset's words).
+  an asset pick (`applyAsset` judges the field again in the new asset's words), and
+  is judged again as any other field of the form is edited (`rejudgeFlag`), except a
+  refusal of the server's (`refused`), which stands until its own field changes.
 - **`captureDraft`/`restoreDraft`** keep a half-typed stage form alive across
   re-renders. A change that re-renders the table must not discard it. While the
   open form's row is off the page drawn (a save followed another trade to its

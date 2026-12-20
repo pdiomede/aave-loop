@@ -547,6 +547,18 @@ check('a short\'s amount, typed after its quantity, is held to the asset\'s pric
   assert.equal(validateField('sell_amount', '345000', { ...t, sell_eth: null }), null);
 });
 
+check("a long's amount is judged against its quantity too", () => {
+  // The Sold form starts the quantity filled in, below the amount: 65,000
+  // received for 2 ETH was refused only at Save, on the quantity.
+  const t = { asset: 'eth', borrow_currency: 'USDT', buy_amount: 6000, buy_eth: 2, sell_eth: 2 };
+  assert.equal(validateField('sell_amount', '6500', t), null);
+  assert.equal(validateField('sell_amount', '65000', t), 'That is 32,500 USDT per ETH. Check the amount and the ETH.');
+  assert.equal(validateField('buy_amount', '600000', t), 'That is 300,000 USDT per ETH. Check the amount and the ETH.');
+  // With no quantity yet, or no asset picked, there is no price to judge.
+  assert.equal(validateField('sell_amount', '65000', { ...t, sell_eth: null }), null);
+  assert.equal(validateField('buy_amount', '600000', { ...t, asset: null }), null);
+});
+
 check('a purchase starts on no asset: one must be picked, and no quantity is judged as ETH meanwhile', () => {
   // Started on ETH, a SOL purchase on Jupiter left on it was kept as ETH at
   // $150, inside ETH's range, and valued at +$189,960 for a -$40 position.

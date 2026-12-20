@@ -3016,7 +3016,7 @@ function stageSummary(stage, t, d) {
         row('Date', fmtDate(t.borrow_date)) +
         row2('Amount', money(t.borrow_amount, c), fxNote(d.borrowUsd, d.fx.borrow)) +
         row('APR', pct(t.borrow_apr), '', 'stage__row--gap') +
-        row(d.stages.repaid ? 'Loan length' : 'Running for', isNum(d.days) ? `${d.days} day${d.days === 1 ? '' : 's'}` : '') +
+        row(d.stages.repaid ? 'Loan length' : 'Running for', runningDays(t, d)) +
         gasRow('borrow')
       );
     case 'buy':
@@ -3121,7 +3121,7 @@ function shortSummary(stage, t, d, { row, row2, gasRow, c }) {
         row('Date', fmtDate(t.borrow_date)) +
         row('Amount', assetAmount(t.borrow_amount, t)) +
         row('APR', pct(t.borrow_apr), '', 'stage__row--gap') +
-        row(d.stages.repaid ? 'Loan length' : 'Running for', isNum(d.days) ? `${d.days} day${d.days === 1 ? '' : 's'}` : '') +
+        row(d.stages.repaid ? 'Loan length' : 'Running for', runningDays(t, d)) +
         (isNum(d.owed) ? row('Owed now', assetAmount(d.owed, t)) : '') +
         gasRow('borrow')
       );
@@ -3486,11 +3486,28 @@ function focusInView(el) {
   el.scrollIntoView({ block: 'nearest' });
 }
 
+/** The day the trades table was last drawn on (`refreshEstimateCells`). */
+let tableDay = null;
+
+/** "1 day", "19 days". */
+const daysText = (n) => `${n} day${n === 1 ? '' : 's'}`;
+
+/** The Borrowed card's length of the loan, found again on a new day. */
+const runningDays = (t, d) => (isNum(d.days) ? `<span data-running="${t.id}">${daysText(d.days)}</span>` : '');
+
 function refreshEstimateCells() {
   // Onchain Data's rows and each wallet's Est. gain are drawn from the same
   // price and rate; drawn only on a visit, they kept the price they were
   // first drawn at while the header moved on.
   if (state.view === 'wallets') renderOnchainData();
+  // A new day since the table was drawn: its days count one more, and only the
+  // Net gain cells were drawn again, so a tab left open overnight had today's
+  // interest beside yesterday's Days until something else redrew the table.
+  const newDay = state.view === 'trades' && tableDay !== null && tableDay !== todayISO();
+  if (newDay && !underUsersHands()) {
+    render();
+    return;
+  }
   if (resortByEstimate()) return;
   // Every row's cell, not only the estimates: a price going stale puts "old
   // price" on some and widens the table's chip slot (`gainRoom`), which a
@@ -3502,6 +3519,14 @@ function refreshEstimateCells() {
   for (const [tr, t] of rows) {
     const cell = tr.querySelector(':scope > td[data-label="Net gain"]');
     if (cell) setKeepingFocus(cell, gainCellHtml(t, derive(t), room));
+    // Under someone's hands the days alone, where they are printed.
+    if (!newDay) continue;
+    const { days } = derive(t);
+    if (!isNum(days)) continue;
+    const dayCell = tr.querySelector(':scope > td[data-label="Days"]');
+    if (dayCell) dayCell.textContent = days;
+    const running = document.querySelector(`#table-mount [data-running="${t.id}"]`);
+    if (running) running.textContent = daysText(days);
   }
 }
 
@@ -3778,7 +3803,9 @@ function restoreDraft(draft) {
   for (const input of form.querySelectorAll('input[data-auto="1"]')) {
     if (!draft.auto.includes(input.name)) delete input.dataset.auto;
   }
-  if (draft.flagged?.message) showFormError(form, draft.flagged.message, draft.flagged.name, { focus: false });
+  if (draft.flagged?.message) {
+    showFormError(form, draft.flagged.message, draft.flagged.name, { focus: false, refused: draft.flagged.refused });
+  }
   return true;
 }
 
@@ -3878,6 +3905,7 @@ function filterEmptyWords() {
 
 function renderTable() {
   const mount = document.getElementById('table-mount');
+  tableDay = todayISO();
   renderFilterBar();
   if (!state.loaded) {
     mount.innerHTML = LOADING;
@@ -7002,16 +7030,39 @@ function clearFieldError(form, fieldName) {
   const wrap = fieldWrap(form, fieldName);
   if (wrap && wrap.classList.contains('is-invalid')) {
     wrap.classList.remove('is-invalid');
+    delete wrap.dataset.refused;
     fieldControl(wrap)?.removeAttribute('aria-invalid');
     const hint = wrap.querySelector('[data-hint]');
     if (hint) hint.textContent = '';
   }
 }
 
-function showFormError(form, message, fieldName, { focus = true } = {}) {
+/**
+ * Judge the flagged field again once another field of its form is edited. Two
+ * figures are often at fault together - "That is 32,500 USDT per ETH. Check
+ * the amount and the ETH." - and only an edit to the flagged one cleared it:
+ * the amount put right left the quantity red, still naming the old price.
+ */
+function rejudgeFlag(form, trade, edited) {
+  const flagged = flaggedField(form);
+  if (!flagged || flagged.name === edited || flagged.refused) return;
+  const error = validateField(flagged.name, form.elements[flagged.name]?.value ?? '', formContext(form, trade ?? {}, flagged.name));
+  if (!error) {
+    clearFieldError(form, flagged.name);
+    // A field in the card's heading says it on the form's own line.
+    form.querySelector('[data-form-error]').textContent = '';
+  } else if (error !== flagged.message) {
+    showFormError(form, error, flagged.name, { focus: false });
+  }
+}
+
+// `refused` marks the server's own refusal, which the form cannot judge again
+// (`rejudgeFlag`): it stands until its field is edited.
+function showFormError(form, message, fieldName, { focus = true, refused = false } = {}) {
   const outside = form.id ? [...document.querySelectorAll(`[data-field-of="${form.id}"]`)] : [];
   [...form.querySelectorAll('.field.is-invalid'), ...outside].forEach((f) => {
     f.classList.remove('is-invalid');
+    delete f.dataset.refused;
     fieldControl(f)?.removeAttribute('aria-invalid');
     const hint = f.querySelector('[data-hint]');
     if (hint) hint.textContent = '';
@@ -7019,6 +7070,7 @@ function showFormError(form, message, fieldName, { focus = true } = {}) {
   const target = fieldName && fieldWrap(form, fieldName);
   if (target) {
     target.classList.add('is-invalid');
+    if (refused) target.dataset.refused = '1';
     fieldControl(target)?.setAttribute('aria-invalid', 'true');
     // A field in the card's heading has no hint line of its own, so its
     // message goes where the form's own errors do.
@@ -7062,7 +7114,7 @@ function flaggedField(form) {
   if (!wrap) return null;
   const message =
     wrap.querySelector('[data-hint]')?.textContent || form.querySelector('[data-form-error]')?.textContent || '';
-  return { name: wrap.dataset.field, message };
+  return { name: wrap.dataset.field, message, refused: wrap.dataset.refused === '1' };
 }
 
 /**
@@ -7075,7 +7127,11 @@ const formContext = (form, trade, except) => contextFrom(trade, payloadOf(form),
 
 function validateForm(form, trade = {}) {
   const data = payloadOf(form);
-  for (const [name, raw] of Object.entries(data)) {
+  // The field already flagged first: an asset switched under its quantity flags
+  // the quantity, and judged in the form's order the error moved to the amount.
+  const flagged = flaggedField(form)?.name;
+  const fields = Object.entries(data).sort(([a], [b]) => (b === flagged) - (a === flagged));
+  for (const [name, raw] of fields) {
     if (name === 'borrow_currency' || name === 'notes') continue;
     const error = validateField(name, raw, formContext(form, trade, name));
     if (error) {
@@ -7219,7 +7275,7 @@ async function submitStage(form) {
     // the one captured at the click, and the error went into that detached
     // copy: nothing on screen said the save had failed.
     const live = document.querySelector(`[data-stage-form="${stage}"][data-trade="${id}"]`);
-    if (live) showFormError(live, err.message, err.field);
+    if (live) showFormError(live, err.message, err.field, { refused: true });
     else toast(err.message || 'Could not save that stage.');
   } finally {
     done();
@@ -7249,7 +7305,7 @@ async function submitBorrow(form) {
       body: JSON.stringify(payloadOf(form)),
     });
   } catch (err) {
-    showFormError(form, err.message, err.field);
+    showFormError(form, err.message, err.field, { refused: true });
     done();
     return;
   }
@@ -8914,6 +8970,7 @@ function wire() {
     if (!stageForm) {
       if (form.id === 'borrow-form') {
         if (resides) applySide(form, {});
+        else rejudgeFlag(form, {}, input.name);
         refreshHints(form, {}, 'borrow');
       }
       return;
@@ -8923,6 +8980,7 @@ function wire() {
     if (resides && stageForm.dataset.stageForm === 'borrow') applySide(stageForm, trade);
     // Every label, unit and tip on the form follows the asset picked.
     if (input.name === 'asset') applyAsset(stageForm, trade);
+    if (!resides && input.name !== 'asset') rejudgeFlag(stageForm, trade, input.name);
     refreshHints(stageForm, trade, stageForm.dataset.stageForm);
   });
 

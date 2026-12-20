@@ -26,6 +26,10 @@ Net gain shows its percentage on the trades being held.
 
 - **A short bought back and not repaid yet was estimated up to about 15 cents off what it closes at:** its interest was priced to more decimals than are owed and repaid. The header's Open positions and the CSV's estimate had the same.
 - **On a phone, some Net gain figures sat 4px short of the values above and below them.**
+- **A slipped digit in a long's Amount received or Amount spent is flagged as you leave the field:** 65,000 received for 2 ETH was priced at $32,500 in the hint and refused only at Save.
+- **An error about two figures clears when either is put right:** "Check the amount and the ETH" stayed on the quantity, naming the old price, after the amount was corrected.
+- **Days counts on in a tab left open past midnight:** the estimates moved to the new day's interest while Days and Running for stayed on the day before.
+- **The table no longer runs past its panel's right edge on a wide screen** while a Net gain carries a chip (`no rate`, `old price`).
 
 ## [4.2.0] - 2026-12-13
 
