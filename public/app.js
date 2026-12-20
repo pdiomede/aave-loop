@@ -35,6 +35,7 @@ import {
   gasKey,
   openGainsUsd,
   estimatedGainUsd,
+  netGainPct,
   estimateRate,
   hasEstimate,
   estimateNeedsPrice,
@@ -365,7 +366,6 @@ const TIPS = {
     share: "This row's result compared with the largest in the table.",
   },
   noRate: 'No rate yet. Use Fetch rates on Stats.',
-  est: "Estimate: what this trade would net if closed today, at today's price.",
   estToday: "Estimated at today's exchange rate. This trade's own rate is not fetched yet; it is looked up every hour.",
   alerts: {
     trade:
@@ -3249,21 +3249,23 @@ function shownGain(t, d) {
 
 /**
  * A Net gain cell's two parts: the figure (or a dash, or nothing) and the
- * chips that qualify it (or nothing).
+ * chips that qualify it (or nothing). The figure is the dollars and, in
+ * brackets beneath, the same gain as a percentage (`netGainPct`), in one
+ * colour: the dollars', so +$0.40 (0.00%) is not half green and half grey.
+ * Beneath, since beside them it made the table 90px wider than its panel. An estimate
+ * carries no chip of its own: the row's pill and its empty Annualized already
+ * say the trade is open.
  */
 function gainParts(t, d) {
   const gain = shownGain(t, d);
   if (isNum(gain)) {
-    const fig = `<span class="${gainClass(gain)}">${signedUsd(gain)}</span>`;
+    const share = netGainPct(t, d, priceNow(t), state.fxNow);
+    const fig = `<span class="gain-fig ${gainClass(gain)}">${signedUsd(gain)}${isNum(share) ? `<small>(${signedPct(share)})</small>` : ''}</span>`;
     if (isNum(d.netGainUsd)) return { fig, chips: '' };
-    // An estimate on an old price says so in place of the plain `est` - but
-    // not in place of the warning one, which says the trade's own rate is
-    // missing and today's stands in: hidden by "old price", a euro estimate
-    // on a stand-in rate was marked nowhere (Onchain Data's totals had the same
+    // Both, when both hold: hidden by "old price", a euro estimate on a
+    // stand-in rate was marked nowhere (Onchain Data's totals had the same
     // fault).
-    const note = priceNote(t, d);
-    const standIn = !d.fxComplete && estimateRate(t, d, state.fxNow) !== null;
-    return { fig, chips: note ? (standIn ? `${note} ${estChip(t, d)}` : note) : estChip(t, d) };
+    return { fig, chips: [priceNote(t, d), standInChip(t, d)].filter(Boolean).join(' ') };
   }
   // The chip only where a rate is what stands between the row and a figure.
   // A position waiting on its market's price would be sent to fetch rates that
@@ -3286,9 +3288,9 @@ const ghostChips = (html) =>
 /**
  * Every set of chips the Net gain cells of `trades` carry, as room: drawn
  * invisibly under each cell's own chips, they make every cell's chip slot as
- * wide as the widest in the table, so every figure ends on one line. Room for
- * `est` alone left a figure beside "old price" or "no price" (no fresh price)
- * short of the rest by the difference.
+ * wide as the widest in the table, so every figure ends on one line. Without
+ * it a figure beside "old price" or "no price" (no fresh price) ended short of
+ * the rest by the chip's width.
  */
 function gainRoom(trades) {
   return [...new Set(trades.map((t) => ghostChips(gainParts(t, t.derived || derive(t)).chips)).filter(Boolean))];
@@ -3298,7 +3300,7 @@ function gainRoom(trades) {
  * The figure, then a slot holding the cell's chips over the table's room
  * (`gainRoom`), left aligned, so the chips start where the figures end. One
  * span around the lot: below 760px the cell is a flex row, and as two items
- * the figure floated mid-row with `est` pinned to the far edge, apart from the
+ * the figure floated mid-row with its chip pinned to the far edge, apart from the
  * number it qualifies. A cell with no figure ("no rate") has its chip in the
  * slot, where the other rows' chips are.
  */
@@ -3329,19 +3331,12 @@ function closeAlertsOnSale(id, { assetChanged = false } = {}) {
 }
 
 /**
- * The `est` beside an estimate. Marked when today's rate is standing in for a
- * rate the trade itself is missing: the figure is fine as a rough guide, but
- * the trade still needs its own rate before it can close with a real result,
- * and the "no rate" chip that used to say so here gave way to the estimate.
- * The plain one says what an estimate is, on hover or focus, as the warning
- * one does: a bare "est" left the reader to guess what was estimated.
+ * "no rate" beside an estimate whose trade is missing a rate of its own, with
+ * today's standing in: the figure is fine as a rough guide, but the trade still
+ * needs its own rate before it can close with a real result. Empty otherwise.
  */
-function estChip(t, d) {
-  const standIn = !d.fxComplete && estimateRate(t, d, state.fxNow) !== null;
-  const tip = standIn ? TIPS.estToday : TIPS.est;
-  return `<span class="chip${standIn ? ' chip--warn' : ' chip--est'}" tabindex="0" data-tip="${esc(tip)}">est<span class="sr-only">: ${esc(
-    tip,
-  )}</span></span>`;
+function standInChip(t, d) {
+  return !d.fxComplete && estimateRate(t, d, state.fxNow) !== null ? warnChip('no rate', TIPS.estToday) : '';
 }
 
 /**
@@ -3353,7 +3348,7 @@ function estChip(t, d) {
  */
 /**
  * A container's markup rewritten, keeping keyboard focus on the same control
- * in the new markup. The "no rate" and "est" chips are focusable for their
+ * in the new markup. The "no rate" and "old price" chips are focusable for their
  * tooltips, and a price landing every five minutes rewrote the hero and the
  * Net gain cells under them: a keyboard or screen-reader user reading one was
  * dropped to the page, the next Tab starting from the top.

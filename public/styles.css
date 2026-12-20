@@ -2360,15 +2360,6 @@ html {
   box-shadow: none;
 }
 
-/* A plain chip is the hover colour: on a hovered or open row `est` vanished
-   into it, leaving its word floating. There it takes the card's colour. */
-.row:hover .chip:not(.chip--warn),
-.row.is-open .chip:not(.chip--warn),
-.row-static--toggle:hover .chip:not(.chip--warn),
-.row-static--toggle.is-open .chip:not(.chip--warn) {
-  background: var(--surface);
-}
-
 .row__id {
   color: var(--text-faint);
   font-weight: 600;
@@ -2753,6 +2744,20 @@ th[aria-sort="ascending"] .th-sort__caret {
   }
 }
 
+/* The dollars over their percentage, both ending on one line. A grid, so a chip
+   beside it sits by the dollars: an inline block's baseline is its last line. */
+.gain-fig {
+  display: inline-grid;
+  justify-items: end;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.gain-fig small {
+  font-size: 12px;
+  font-weight: 500;
+}
+
 /* A Net gain cell's chips, over the table's room (`gainRoom`): every chip set
    the table carries, stacked invisibly in the one grid cell, so the slot is as
    wide as the widest on every row and the figures before it end on one line.
@@ -2773,6 +2778,12 @@ th[aria-sort="ascending"] .th-sort__caret {
 
 @media (max-width: 760px) {
   .gain-slot__room {
+    display: none;
+  }
+
+  /* Nor the slot without a chip of its own: empty, it and the space before it
+     held the figure 4px short of the values above and below. */
+  .gain-slot:not(:has(.gain-slot__chips)) {
     display: none;
   }
 }
@@ -3689,10 +3700,8 @@ th[aria-sort="ascending"] .th-sort__caret {
 }
 
 /* The no rate chip explains itself wherever it lands: a hero tile, a trades
-   cell, a detail row or the currency table. So does the plain `est` in a Net
-   gain cell (`chip--est`). */
-.chip--warn[data-tip],
-.chip--est[data-tip] {
+   cell, a detail row or the currency table. */
+.chip--warn[data-tip] {
   position: relative;
   cursor: help;
 }
@@ -3700,8 +3709,7 @@ th[aria-sort="ascending"] .th-sort__caret {
 /* Nearly everywhere the chip lands it is at the right hand end of its line, in
    a right aligned cell, a hero tile or a detail row, so the bubble grows
    leftwards by default and cannot run off the screen. */
-.chip--warn[data-tip]::after,
-.chip--est[data-tip]::after {
+.chip--warn[data-tip]::after {
   right: 0;
   max-width: min(260px, calc(100vw - 48px));
 }

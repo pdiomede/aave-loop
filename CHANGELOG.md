@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning follows [SemVer](https://semver.org/).
 Under each heading the entries are grouped by where they show: All tabs, Trades tab, Stats tab, Alerts tab, Wallets tab, Telegram bot, Landing page, Server, scripts and docs.
 
+## [4.2.1] - 2026-12-20
+
+Net gain shows its percentage.
+
+### Added
+
+#### Trades tab
+
+- **Net gain carries its percentage in brackets**, a gain or a loss, open trades and closed: the gain over what the asset cost (a short's, over what its sale brought in). An open trade's is the alert's Gain (%). On Onchain Data's rows too.
+
+### Changed
+
+#### Trades tab
+
+- **The `est` chip is gone from Net gain:** the HOLDING pill already says the trade is open. The amber one, for a trade whose own exchange rate is not fetched yet, reads `no rate`.
+
+### Fixed
+
+#### Trades tab
+
+- **A short bought back and not repaid yet was estimated up to about 15 cents off what it closes at:** its interest was priced to more decimals than are owed and repaid. The header's Open positions and the CSV's estimate had the same.
+- **On a phone, some Net gain figures sat 4px short of the values above and below them.**
+
 ## [4.2.0] - 2026-12-13
 
 Price alerts can be set as a gain on the trade, in percent or dollars, as well as a price.

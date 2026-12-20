@@ -215,7 +215,7 @@ should ask `derive`, not re-implement the test. Several past bugs were exactly t
 drift between a hand-written SQL predicate and `stages()`.
 
 `estimatedGainUsd(t, d, price, fxNow)` is the same for an open position's estimate:
-the header's Open positions tile (`openGainsUsd`), the table's `est` figures and their
+the header's Open positions tile (`openGainsUsd`), the table's estimated Net gain and its
 sort, Telegram's `/holding` and the alert message all print it, so one trade never
 reads two ways. `/holding` lists only trades still holding their asset (`ethHeldNow`), a
 part-sold one with what it kept; a trade sold in full and not repaid is open (the
@@ -831,6 +831,14 @@ new trade (the "open as" picker in the heading, `sideHeadPicker`, starts empty),
 refused blank by a PATCH, and nullable: a trade from before it was asked for has none
 until `scripts/set-side.mjs` marks it Long (dry run unless `--apply`), and is worked
 out as a long meanwhile (`isShort` is true only for `'short'`).
+
+**The Net gain column's percentage** (`netGainPct`, in brackets under the dollars, both
+in the dollars' colour) is the gain over what the asset cost: an open trade's is
+`estimatedGainPct`, the alert's Gain (%); a closed one's is over the cost of what was
+*sold* (`costOfSoldEthUsd`; a short's over its sale), so a part sale's is not measured
+against what was kept. It sits under the dollars because beside them the table ran 90px
+past its panel. An estimate carries no chip of its own; `no rate` beside one means
+today's rate stands in for the trade's (`standInChip`).
 
 **A short runs the other way** (`deriveShort`, which `derive` hands a short to): it
 borrows the asset, sells it for the stablecoin, buys it back and repays the asset.
